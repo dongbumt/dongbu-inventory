@@ -3580,6 +3580,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <option value="식대">식대</option>
           <option value="차량유지비">차량유지비</option>
           <option value="사무용품">사무용품</option>
+          <option value="생산설비">생산설비</option>
           <option value="시설유지보수">시설유지보수</option>
           <option value="위생안전관리">위생안전관리</option>
           <option value="복리후생">복리후생</option>
@@ -21041,7 +21042,7 @@ function updateExpStoreList(){
 const EXP_PAY_COLORS = {
   '우리카드':'#1a7ab5', '비씨카드':'#8e44ad', '주유카드':'#d35400', '통장입금':'#27ae60', '현금':'#e67e22'
 };
-const EXP_CAT_LIST = ['소모품','포장재','원부자재','식대','차량유지비','사무용품','시설유지보수','위생안전관리','복리후생','접대비','공과금','기타'];
+const EXP_CAT_LIST = ['소모품','포장재','원부자재','식대','차량유지비','사무용품','생산설비','시설유지보수','위생안전관리','복리후생','접대비','공과금','기타'];
 const EXP_SORT_KEYS = ['date','paytype','storetype','store','category','item','amount','note'];
 const expenseSort = {key:'date',direction:-1};
 const expenseSortCollator = new Intl.Collator('ko-KR',{numeric:true,sensitivity:'base'});
