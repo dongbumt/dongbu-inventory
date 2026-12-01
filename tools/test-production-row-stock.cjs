@@ -118,6 +118,11 @@ function testSameDayStockOrder() {
   assertStock('',10,2);
   assert.equal(row(ctx,'','물류창고').stockBoxes,0);
   assert.equal(row(ctx,'','물류창고(동부축산)').stockBoxes,2);
+  const neighborReceipt={...oldReceipt,product:common.product+'(작업)',weight:40,boxCount:8};
+  setRows([neighborReceipt,oldReceipt,move('가공장','물류창고','09')]);
+  const sourceBucket=buckets(ctx).find(stock=>stock.product===common.product && stock.stockLocation==='가공장');
+  const otherBucket=buckets(ctx).find(stock=>stock.product===neighborReceipt.product);
+  assert.deepEqual([sourceBucket.stock,sourceBucket.stockBoxes,otherBucket.stock,otherBucket.stockBoxes],[10,2,40,8]);
   console.log('PASS: same-day production receipt and box split before deductions, all payload permutations, true missing counts, source isolation, cutoff and physical baseline');
 }
 

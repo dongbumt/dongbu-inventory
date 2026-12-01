@@ -52,6 +52,13 @@ def check(conn):
     old['stockRowId']=''
     assert rpc('dbmt_erp_save_transactions',token,[one,two,old],[])['ok']
     a,b=transfer(one,5,1),transfer(two,6,None)
+    with psycopg.connect(sslmode='require',connect_timeout=20) as writer:
+        writer.execute('set local role postgres')
+        writer.execute("set local lock_timeout='1s'")
+        # The lock held by a concurrent ordinary legacy posting, without
+        # writing or committing any business rows on that connection.
+        writer.execute('lock table public.transactions in row exclusive mode')
+        rejects([a,b], '다른 재고를 저장 중')
     rejects([a,dict(b,weight=13)], '중량이 부족')
     assert not conn.execute('select 1 from transactions where id=%s',(a['id'],)).fetchone()
     rejects([dict(a,boxCount=3)], '박스수')
