@@ -77,6 +77,7 @@
     lookupImportedMeatExpiry:['transactions','write'],
     saveBulkInbound:['transactions','create'],
     saveBulkOutbound:['transactions','create'],
+    saveBulkTransfer:['transactions','create'],
     saveEditTxn:['transactions','update'],
     loadTxnToForm:['transactions','update'],
     updateTxnPrice:['transactions','update'],
@@ -307,6 +308,7 @@
   function getSessionToken(){ return isPersonal() ? sessionToken() : ''; }
 
   function notifyPermissionSurfaces(){
+    window.DBMTBulkTransfer?.sessionChanged();
     if(typeof window.applyDataChangeLogPermissions === 'function') window.applyDataChangeLogPermissions();
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
     if(window.DBMTProductCatalog) window.DBMTProductCatalog.applyPermissions();

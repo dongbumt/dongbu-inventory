@@ -1,0 +1,222 @@
+/* Exercise the ERP form and persistence code. Network access is confined to fixtures. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const root = path.resolve(__dirname, '..');
+const origin = 'https://transfer.test';
+const korea = '물류창고';
+const dongbu = '물류창고(동부축산)';
+const receipt = (stockRowId, stockLocation, weight, boxCount, price) => ({
+  id:stockRowId, stockRowId, stockLocation, type:'입고', date:'2026-11-19', lot:'TEST-LOT',
+  product:'테스트 목전지', origin:'미국산', brand:'QA', packunit:'10KG', proddate:'2026-11-01',
+  weight, boxCount, price, amount:weight*price, labelProductId:'fixture-product'
+});
+const receipts = [
+  receipt('kr-first',korea,25,5,4000), receipt('kr-second',korea,42,7,5000),
+  receipt('dongbu-separate',dongbu,14,2,4300), receipt('factory-separate','가공장',10,1,4600),
+  {...receipt('legacy-inbound',korea,19,3,3800),stockRowId:'',lot:'TEST-LEGACY'},
+  {...receipt('legacy-lowercase',korea,23,4,3800),stockRowId:'',lot:'TEST-LEGACY',packunit:'10kg'}
+];
+
+async function serveFixture(route){
+  const url = new URL(route.request().url());
+  if(url.origin !== origin) return route.abort();
+  const name = url.pathname.slice(1) || 'index.html';
+  if(name === 'm02-auth.js') return route.fulfill({contentType:'text/javascript',body:`
+    window.canCreateTransfer = true;
+    window.DBMTAuth = {
+      isPersonal:()=>true, canOpenPage:()=>true, getSessionToken:()=>'test-session',
+      can:(menu,action)=>action==='view'||window.canCreateTransfer,
+      canAction:(menu,action)=>action==='view'||window.canCreateTransfer,
+      auditIdentity:()=>({userId:'fixture-user',displayName:'QA'})
+    };`});
+  const filename = path.resolve(root, name);
+  if(!filename.startsWith(root + path.sep) || !fs.existsSync(filename)) return route.fulfill({status:404,body:''});
+  return route.fulfill({path:filename});
+}
+
+async function main(){
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
+  try{
+    const page = await browser.newPage({viewport:{width:1440,height:960}});
+    const errors = [];
+    let cancelNextDialog = false;
+    page.setDefaultTimeout(5000);
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('dialog',dialog=>{
+      if(!cancelNextDialog) return dialog.accept();
+      cancelNextDialog=false;
+      return dialog.dismiss();
+    });
+    await page.route('**/*',serveFixture);
+    async function loadFixture(previous={}){
+      await page.goto(origin);
+      await page.evaluate(({seed,previous})=>{
+        document.body.classList.remove('erp-auth-locked');
+        document.getElementById('m02-login-modal').classList.add('hidden');
+        document.querySelectorAll('.tab-panel').forEach(panel=>panel.classList.toggle('active',panel.id==='p-transactions'));
+        userTransactions = structuredClone(seed);
+        transactions = [...userTransactions];
+        invalidateStockMap();
+        localStorage.setItem(SUPABASE_ENABLED_KEY,'1');
+        window.fixture = {requests:previous.requests || [], committed:new Map(previous.committed || []), outcome:'success', snapshots:0};
+        // Background catalog refresh is unrelated to moving the selected stock.
+        window.DBMTProductCatalog = undefined;
+        window.sbRpc = async (name,body)=>{
+          if(name==='dbmt_erp_save_transactions'){
+            fixture.edits=structuredClone(body.p_rows);
+            return {ok:true};
+          }
+          if(name==='dbmt_erp_get_transfer_legacy_snapshot'){
+            fixture.snapshots++;
+            const liveRows=seed.map(row=>row.id==='legacy-inbound'?{...row,weight:7,amount:7*row.price}:row);
+            return {ok:true,transactions:liveRows.concat(...fixture.committed.values()),legacyRevision:'a'.repeat(32)};
+          }
+          if(name !== 'dbmt_erp_save_stock_transfer_batch') throw new Error('Unexpected RPC: '+name);
+          fixture.requests.push(structuredClone(body));
+          if(fixture.outcome==='rejected') throw Object.assign(new Error('QA 출발지 재고 부족'),{status:400,code:'P0001'});
+          const alreadySaved=fixture.committed.has(body.p_request_id);
+          if(!alreadySaved) fixture.committed.set(body.p_request_id,body.p_rows.map(row=>({...row,transferBatchId:body.p_request_id})));
+          if(fixture.outcome==='lost-response') throw new TypeError('Failed to fetch');
+          const rows=fixture.committed.get(body.p_request_id);
+          return {ok:true,transactions:rows.length,rows:structuredClone(rows),alreadySaved};
+        };
+      },{seed:receipts,previous});
+    }
+    await loadFixture();
+
+    const card=page.locator('#bulk-transfer-card');
+    const row=i=>card.locator('#bulk-transfer-tbody tr').nth(i);
+    const from=card.locator('#bulk-transfer-from'), to=card.locator('#bulk-transfer-to');
+    const button=card.locator('#bulk-transfer-save-btn');
+    const choices=page.locator('#tsp-result-body tr[data-tsp-index]');
+    const calls=()=>page.evaluate(()=>fixture.requests);
+    async function open(i,search='TEST-LOT'){
+      await row(i).locator('.bulk-transfer-search').click();
+      await page.locator('#tsp-search-all').fill(search);
+      return page.evaluate(()=>txnStockPickerRows.map(s=>s.stockRowId));
+    }
+    async function choose(id,packunit=''){
+      const i=await page.evaluate(({id,packunit})=>txnStockPickerRows.findIndex(s=>s.stockRowId===id && (!packunit || packunit===s.packunit)),{id,packunit});
+      assert(i>=0,'missing picker choice '+id);
+      await choices.nth(i).click();
+      await page.locator('#tsp-confirm').click();
+      // The picker returns keyboard focus to the weight input on the next frame.
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+    }
+    const kg=i=>row(i).locator('.bulk-transfer-weight');
+    const boxes=i=>row(i).locator('.bulk-transfer-boxes');
+    await card.locator('#bulk-transfer-toggle').click();
+    await from.selectOption({label:'물류창고(한국푸드)'});
+    await to.selectOption({label:dongbu});
+    await card.locator('#bulk-transfer-date').fill('2026-12-01');
+    assert.deepEqual((await open(0)).sort(),['kr-first','kr-second']);
+    await choose('kr-first');
+    assert.equal(Number(await kg(0).inputValue()),25);
+    assert.equal(Number(await boxes(0).inputValue()),5);
+    // A different original receipt of the very same product and LOT is still selectable.
+    if(await card.locator('#bulk-transfer-tbody tr').count()<2) await card.locator('#bulk-transfer-add').click();
+    assert.deepEqual(await open(1),['kr-second']);
+    await choose('kr-second');
+    await kg(0).fill('13.50');await boxes(0).fill('2');
+    await row(0).locator('.bulk-transfer-note').fill('센터 이동');
+    await kg(1).fill('50');
+    await button.click();
+    assert.equal((await calls()).length,0,'overdrawn row must block the whole batch');
+    assert.match(await card.locator('#bulk-transfer-status').textContent(),/2번째 행.*중량/);
+    assert.equal(await kg(0).inputValue(),'13.50');
+    await kg(1).fill('8.75');await boxes(1).fill('8');
+    await button.click();
+    assert.equal((await calls()).length,0,'box overdraw must block the whole batch');
+    assert.match(await card.locator('#bulk-transfer-status').textContent(),/2번째 행.*박스/);
+    await boxes(1).fill('1');
+    assert.match(await card.locator('#bulk-transfer-total').textContent(),/2건.*22\.25 KG.*3박스/);
+    cancelNextDialog=true;
+    await from.selectOption({label:dongbu});
+    assert.equal(await from.inputValue(),korea,'canceling a route change keeps the original stock selection');
+    assert.equal(await kg(0).inputValue(),'13.50');
+    await page.evaluate(()=>window.canCreateTransfer=false);
+    await page.evaluate(()=>saveBulkTransfer());
+    assert.equal((await calls()).length,0,'missing create permission');
+    await page.evaluate(()=>{window.canCreateTransfer=true;fixture.outcome='rejected';});
+    await button.click();
+    assert.equal((await calls()).length,1);
+    assert.match(await card.locator('#bulk-transfer-status').textContent(),/재고 부족/);
+    assert.equal(await kg(0).inputValue(),'13.50');
+    assert.equal(await row(0).locator('.bulk-transfer-note').inputValue(),'센터 이동');
+    assert.equal(await page.evaluate(()=>userTransactions.filter(t=>t.type==='재고이동').length),0);
+
+    await page.evaluate(()=>fixture.outcome='lost-response');
+    await button.click();
+    assert.equal(await kg(1).inputValue(),'8.75','lost reply keeps entered quantities');
+    assert(await kg(1).isDisabled(),'unconfirmed submission is read-only pending confirmation');
+    assert.match(await button.textContent(),/저장 확인/);
+    assert.equal(await page.evaluate(()=>userTransactions.filter(t=>t.type==='재고이동').length),0);
+    const state=await page.evaluate(()=>({requests:fixture.requests,committed:[...fixture.committed]}));
+    await loadFixture(state);
+    await card.locator('#bulk-transfer-toggle').click();
+    assert.match(await button.textContent(),/저장 확인/,'a page reload recovers the pending request');
+    await button.click();
+    await page.waitForFunction(()=>userTransactions.filter(t=>t.type==='재고이동').length===2);
+    const [lost,retry]=(await calls()).slice(-2);
+    assert.deepEqual(retry,lost,'repeat submission uses the same request and movement IDs');
+    assert.equal(await page.evaluate(()=>fixture.committed.size),1);
+    const moves=await page.evaluate(()=>userTransactions.filter(t=>t.type==='재고이동'));
+    assert(moves.every(t=>t.transferBatchId===retry.p_request_id),'adopt canonical server rows');
+    assert.deepEqual(moves.map(t=>[t.stockRowId,t.weight,t.boxCount,t.stockUnitPrice,t.fromLocation,t.toLocation]).sort(),[
+      ['kr-first',13.5,2,4000,korea,dongbu],['kr-second',8.75,1,5000,korea,dongbu]
+    ]);
+    assert.equal(moves.find(t=>t.stockRowId==='kr-first').note,'센터 이동');
+    assert.equal(await kg(0).inputValue(),'','clear saved rows after confirmation');
+    assert.match(await card.locator('#bulk-transfer-status').textContent(),/2건을 저장/);
+    const balances=await page.evaluate(()=>Object.values(getStockMap()).map(s=>[s.stockRowId,s.stockLocation,s.stock,s.stockBoxes]));
+    for(const expected of [['kr-first',korea,11.5,3],['kr-first',dongbu,13.5,2],['kr-second',korea,33.25,6],['kr-second',dongbu,8.75,1],['factory-separate','가공장',10,1]]){
+      assert.deepEqual(balances.find(s=>s[0]===expected[0]&&s[1]===expected[1]),expected);
+    }
+    assert.deepEqual(await open(0,'TEST-LEGACY'),['','']);
+    assert.deepEqual(await page.evaluate(()=>txnStockPickerRows.map(s=>s.packunit).sort()),['10KG','10kg']);
+    await choose('','10KG');
+    const savedRequests=(await calls()).length;
+    await kg(0).fill('10');await boxes(0).fill('1');
+    await button.click();
+    assert.equal(await page.evaluate(()=>fixture.snapshots),1,'legacy receipt must be rechecked against server stock');
+    assert.equal((await calls()).length,savedRequests,'stale local weight cannot authorize a legacy move');
+    assert.equal(await kg(0).inputValue(),'10');
+    await kg(0).fill('4');await boxes(0).fill('1');
+    await button.click();
+    await page.waitForFunction(()=>userTransactions.filter(t=>t.type==='재고이동').length===3);
+    const legacyBody=(await calls()).at(-1);
+    assert.equal(legacyBody.p_rows[0].stockRowId,'');
+    assert.equal(legacyBody.p_rows[0].weight,4);
+    assert.equal(legacyBody.p_legacy_revision,'a'.repeat(32));
+    const legacyBalances=()=>page.evaluate(()=>Object.values(getStockMap())
+      .filter(s=>s.lot==='TEST-LEGACY').map(s=>[s.stockLocation,s.packunit,s.stock,s.stockBoxes]).sort());
+    assert.deepEqual(await legacyBalances(),[[korea,'10KG',3,2],[korea,'10kg',23,4],[dongbu,'10KG',4,1]].sort());
+    const [original]=legacyBody.p_rows;
+    await page.evaluate(id=>loadTxnToForm(id),original.id);
+    assert.equal(await page.locator('#t-stock-key').inputValue(),original.transferSourceLedgerKey);
+    const editOptions=await page.evaluate(()=>getTxnStockSearchOptions().filter(s=>s.lot==='TEST-LEGACY')
+      .map(s=>[s.packunit,s.stock,s.stockBoxes,s.key]).sort());
+    assert.deepEqual(editOptions.map(values=>values.slice(0,3)),[['10KG',7,3],['10kg',23,4]]);
+    await page.locator('#t-stock-search-wrap button').click();
+    await page.locator('#tsp-search-all').fill('TEST-LEGACY');
+    await choose('','10kg');
+    await page.locator('#t-weight').fill('3');
+    await page.locator('#t-box-count').fill('1');
+    await page.locator('#t-add-btn').click();
+    await page.waitForFunction(()=>fixture.edits?.length===1);
+    const [edited]=await page.evaluate(()=>fixture.edits);
+    assert.equal(edited.id,original.id);
+    assert.equal(edited.transferSourceLedgerKey,editOptions[1][3]);
+    assert.equal(edited.sourceStockKey,original.sourceStockKey,'normalized key remains compatible');
+    assert.equal(edited.transferBatchId,legacyBody.p_request_id);
+    assert.equal(edited.packunit,'10kg');
+    assert.equal(edited.weight,3);
+    assert.deepEqual(await legacyBalances(),[[korea,'10KG',7,3],[korea,'10kg',20,3],[dongbu,'10kg',3,1]].sort());
+    assert.deepEqual(errors,[]);
+    console.log('PASS: warehouses and receipts, validation and permissions, reload/retry, canonical balances, legacy availability and exact-source single-row edits.');
+  }finally{await browser.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -241,15 +241,31 @@ function calculate(transactions, options={}){
   };
 
   const txnDay=t=>cutoff?stockLedgerDateKey(t.date):String(t.date||'').replace(/\//g,'-');
-  const sourceDayKey=(t,date)=>JSON.stringify([String(t.stockRowId),date]);
+  const sourceDayKey=(t,date)=>JSON.stringify([Boolean(t.stockRowId),String(t.stockRowId || t.lot || ''),date]);
   const isReceipt=t=>t.type==='입고'||t.type==='생산입고';
-  const pdaTransferDays=new Set(userTransactions.filter(t=>t.type==='재고이동'&&t._pdaAction==='transfer'&&t.stockRowId)
+  const transferDays=new Set(userTransactions.filter(t=>t.type==='재고이동'&&(t.transferBatchId || (t._pdaAction==='transfer'&&t.stockRowId)))
     .map(t=>sourceDayKey(t,txnDay(t))));
+  const postedAt=t=>Date.parse(t.transferBatchSavedAt || t._serverAudit?.savedAt)||0;
+  const legacyFirstMove=new Map();
+  for(const t of userTransactions){
+    if(t.stockRowId || !t.transferBatchId || !t.transferSourceLedgerKey) continue;
+    const key=JSON.stringify([t.transferSourceLedgerKey,txnDay(t)]);
+    legacyFirstMove.set(key,Math.min(legacyFirstMove.get(key) ?? Infinity,postedAt(t)));
+  }
   const stockTxns = userTransactions
     .map((t, idx)=>{
       const date=txnDay(t);
       const sourceDay=t.stockRowId&&date?sourceDayKey(t,date):null;
-      return {t,idx,date,sourceDay,transferDay:pdaTransferDays.has(sourceDay)};
+      const transferDay=transferDays.size>0 && transferDays.has(sourceDay || sourceDayKey(t,date));
+      let postingOrder=transferDay ? postedAt(t) : 0;
+      if(!sourceDay && transferDay && legacyFirstMove.size && isReceipt(t)){
+        // Editing a receipt changes its audit time, but it still supplied
+        // this exact bucket before the first transfer that consumed it.
+        const key=stockMapKey(t.product,t.lot,getTxnUnitPrice(t),t.origin,t.packunit,getStockTxnProddate(t),getTxnStockLocation(t));
+        const firstMove=legacyFirstMove.get(JSON.stringify([key,date]));
+        if(firstMove!==undefined) postingOrder=Math.min(postingOrder,firstMove-1);
+      }
+      return {t,idx,date,sourceDay,transferDay,postingOrder};
     })
     .filter(x=>['입고','생산입고','출고','사용','재고조정','재고이동','박스기준'].includes(x.t.type))
     .filter(x=>!cutoff || (x.date && x.date <= cutoff))
@@ -257,11 +273,10 @@ function calculate(transactions, options={}){
       const d=a.date.localeCompare(b.date);
       if(d)return d;
       if(a.transferDay!==b.transferDay)return a.transferDay?-1:1;
-      // The server loads same-day rows by ID. For a PDA transfer source, its
+      // The server loads same-day rows by ID. For a transferred source, its
       // receipt and actual posting order determine the destination box balance.
       if(a.transferDay){
-        const savedAt=row=>Date.parse(row.t._serverAudit?.savedAt)||0;
-        return savedAt(a)-savedAt(b)||a.idx-b.idx;
+        return a.postingOrder-b.postingOrder||a.idx-b.idx;
       }
       if(Boolean(a.t._labelWeightSplitId)!==Boolean(b.t._labelWeightSplitId))return a.t._labelWeightSplitId?-1:1;
       return a.idx-b.idx;
@@ -362,10 +377,11 @@ function calculate(transactions, options={}){
       const toLocation = normalizeStockLocation(t.toLocation || '');
       const movePrice = selectedStockPrice || unitPrice;
       const pdaTransfer = t._pdaAction==='transfer'&&Boolean(stockRowId);
-      const tolerance = pdaTransfer ? 0.005 : 0.01;
+      const tolerance = pdaTransfer || t.transferBatchId ? 0.005 : 0.01;
       let remaining = weight;
       const movedBuckets = [];
-      let candidates = Object.values(map)
+      const exactSource = !stockRowId && t.transferBatchId && t.transferSourceLedgerKey;
+      let candidates = (exactSource ? [map[exactSource]].filter(Boolean) : Object.values(map))
         .filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(fromLocation) : sameStockIdentity(s, product, lot, origin, packunit, movePrice, stockProddate, fromLocation)))
         .filter(s=>s.stock>tolerance)
         .sort((a,b)=>String(a.proddate||'').localeCompare(String(b.proddate||'')) || (a.price||0)-(b.price||0));

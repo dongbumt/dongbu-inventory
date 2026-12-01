@@ -107,6 +107,17 @@ function testSameDayStockOrder() {
     {...incoming(baselineSource,100,''),date,boxCount:10}
   ]);
   assertStock(baselineSource,70,7);
+
+  // Same-day legacy transfers must still follow their receipt after a note edit,
+  // and a second transfer must debit the destination reached by the first.
+  const oldReceipt={...trackedInbound('',20,6000),date,boxCount:4,_serverAudit:{savedAt:date+'T12:00:00Z'}};
+  const oldKey=place=>ctx.stockMapKey(common.product,common.lot,6000,common.origin,common.packunit,common.proddate,place);
+  const move=(from,to,hour)=>({...consume('',10,'재고이동'),date,boxCount:2,stockLocation:from,fromLocation:from,toLocation:to,
+    transferBatchId:'qa-batch-'+hour,transferBatchSavedAt:date+'T'+hour+':00:00Z',transferSourceLedgerKey:oldKey(from)});
+  setRows([move('물류창고','물류창고(동부축산)','10'),move('가공장','물류창고','09'),oldReceipt]);
+  assertStock('',10,2);
+  assert.equal(row(ctx,'','물류창고').stockBoxes,0);
+  assert.equal(row(ctx,'','물류창고(동부축산)').stockBoxes,2);
   console.log('PASS: same-day production receipt and box split before deductions, all payload permutations, true missing counts, source isolation, cutoff and physical baseline');
 }
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261201locations"></script>
+<script src="stock-ledger.js?v=20261201bulktransfer"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
@@ -35,6 +35,7 @@ try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
 <link rel="stylesheet" href="styles/main.css?v=20261201locations">
+<link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
 <link rel="stylesheet" href="styles/document-request-detail.css?v=20261020content1">
@@ -1076,6 +1077,41 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <button id="bulk-out-save-btn" class="btn btn-primary" onclick="saveBulkOutbound()" style="margin-left:auto;">💾 출고 일괄 저장</button>
       </div>
       <div id="bulk-out-price-save-status" role="status" style="font-size:12px;color:#555;margin-top:8px;" hidden></div>
+    </div>
+  </div>
+
+  <div class="card" id="bulk-transfer-card">
+    <div class="section-header" style="margin-bottom:10px;">
+      <div class="card-title" style="margin:0;">
+        <div class="ct-bar" style="background:var(--blue);"></div>
+        재고이동 일괄 입력
+      </div>
+      <button type="button" id="bulk-transfer-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('transfer')" aria-controls="bulk-transfer-body" aria-expanded="false">펼치기</button>
+    </div>
+    <div id="bulk-transfer-body" style="display:none;">
+      <fieldset id="bulk-transfer-fields">
+        <div class="form-row bulk-transfer-route">
+          <div class="form-group"><label for="bulk-transfer-date">이동일자</label><input type="date" id="bulk-transfer-date"></div>
+          <div class="form-group"><label for="bulk-transfer-from">출발 지점</label><select id="bulk-transfer-from" onchange="DBMTBulkTransfer.changeFrom()"></select></div>
+          <div class="form-group"><label for="bulk-transfer-to">도착 지점</label><select id="bulk-transfer-to"></select></div>
+        </div>
+        <div class="tbl-wrap bulk-transfer-table-wrap">
+          <table class="bulk-transfer-table">
+            <thead><tr><th>재고 품목 선택</th><th>이력번호</th><th>현재재고</th><th>이동 박스수</th><th>이동 중량(KG)</th><th>비고</th><th aria-label="행 제거"></th></tr></thead>
+            <tbody id="bulk-transfer-tbody"></tbody>
+          </table>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="bulk-transfer-add" class="btn btn-secondary" onclick="DBMTBulkTransfer.addRows(1)">+ 행 추가</button>
+          <button type="button" class="btn btn-secondary" onclick="DBMTBulkTransfer.addRows(5)">+ 5행</button>
+          <button type="button" id="bulk-transfer-clear" class="btn btn-secondary" onclick="DBMTBulkTransfer.clear()">전체 비우기</button>
+        </div>
+      </fieldset>
+      <div class="btn-row bulk-transfer-footer">
+        <strong id="bulk-transfer-total"></strong>
+        <button type="button" id="bulk-transfer-save-btn" class="btn btn-primary" onclick="saveBulkTransfer()">재고이동 일괄 저장</button>
+      </div>
+      <div id="bulk-transfer-status" role="status" aria-live="polite" hidden></div>
     </div>
   </div>
 
@@ -8148,7 +8184,9 @@ function updateOutProductList(){
   // 출고 UI는 재고 팝업을 사용한다. 숨은 select에는 현재 선택값만 유지한다.
   const type = document.getElementById('t-type')?.value || '';
   const locFilter = type === '재고이동' ? getTMoveFromLocation() : '';
-  const stockRows = bulkOutboundStockOptions().filter(stock =>
+  const editTxn = type === '재고이동' ? getEditingTransaction() : null;
+  const options = window.DBMTBulkTransfer?.isBatchMove(editTxn) ? outboundStockOptionsForEdit(editTxn) : bulkOutboundStockOptions();
+  const stockRows = options.filter(stock =>
     !locFilter || stockLocationKey(stock.stockLocation || '') === stockLocationKey(locFilter)
   );
   const sel = document.getElementById('t-product-select');
@@ -8302,6 +8340,7 @@ function excludeSelectedWorkOrderStock(rows, targetInput){
 }
 
 function getTxnStockPickerOptions(){
+  if(txnStockPickerTargetInput?.dataset?.pickerContext==='bulk-transfer')return DBMTBulkTransfer.stockOptions(txnStockPickerTargetInput);
   if(txnStockPickerTargetInput?.dataset?.pickerContext==='workorder-input')return workOrderStockOptions(txnStockPickerTargetInput);
   if(txnStockPickerTargetInput?.closest('#bulk-outbound-tbody > tr')){
     return excludeSelectedBulkOutboundStock(bulkOutboundShipmentStockOptions().filter(isStockProductSelectable),txnStockPickerTargetInput);
@@ -8403,10 +8442,13 @@ function openTxnStockPicker(initialQuery, targetInput=null){
       if(matching)selectedKey=matching.key;
     }
   }
+  if(pickerContext==='bulk-transfer') selectedKey=targetInput.dataset.stockKey || '';
   const sourceValue = targetInput?.value || document.getElementById('t-stock-search')?.value || '';
   if(allSearch) allSearch.value = initialQuery !== undefined ? String(initialQuery || '') : (selectedKey ? '' : sourceValue);
   const title = document.getElementById('txn-stock-picker-title');
-  if(title) title.textContent = pickerContext === 'workorder-input' ? '작업지시 투입 원료육 선택' : (pickerContext === 'production-input' ? '생산 투입 재고 선택' : (targetInput ? '출고일괄 재고 선택' : '출고 재고 선택'));
+  if(title) title.textContent = ({
+    'bulk-transfer':'재고이동 일괄 재고 선택','workorder-input':'작업지시 투입 원료육 선택','production-input':'생산 투입 재고 선택'
+  })[pickerContext] || (targetInput ? '출고일괄 재고 선택' : '출고 재고 선택');
   refreshTxnStockPickerColumns();
   const nameSearch = document.getElementById('tsp-search-name');
   const lotSearch = document.getElementById('tsp-search-lot');
@@ -8561,6 +8603,12 @@ function confirmTxnStockPicker(){
   }
   const targetInput = txnStockPickerTargetInput;
   if(targetInput){
+    if(targetInput.dataset?.pickerContext === 'bulk-transfer'){
+      DBMTBulkTransfer.selectStock(targetInput,latest);
+      closeTxnStockPicker(false);
+      requestAnimationFrame(()=>targetInput.closest('tr')?.querySelector('.bulk-transfer-weight')?.focus());
+      return;
+    }
     if(targetInput.dataset?.pickerContext === 'workorder-input'){
       selectWorkOrderStock(stock.key,targetInput);
       closeTxnStockPicker(false);
@@ -9556,11 +9604,16 @@ async function addTransaction(){
       alert((type === '재고이동' ? '이동할' : (type === '사용' ? '사용할' : '출고할')) + ' 재고를 아래 목록에서 선택해주세요.');
       return;
     }
+    const exactMoveEdit = type==='재고이동' && window.DBMTBulkTransfer?.isBatchMove(editTxn);
+    if(exactMoveEdit && (normalizeStockLocation(selectedStock.stockLocation)!==fromLocation || selectedStock.product!==product ||
+       (selectedStock.lot||'')!==lot || (selectedStock.packunit||'')!==packunit || !sameOriginText(selectedStock.origin,origin))){
+      alert('선택한 출발 지점 또는 재고 정보가 변경되었습니다. 이동할 재고를 다시 선택해주세요.'); return;
+    }
     if(selectedStock.stockRowId && (!samePriceText(selectedStock.product, product) || String(selectedStock.lot || '').trim() !== String(lot || '').trim() || !sameOriginText(selectedStock.origin, origin) || !samePriceText(selectedStock.packunit || '', packunit || ''))){
       alert('선택한 생산 재고의 품목·원산지·이력번호·포장단위가 변경됐습니다. 재고 행을 다시 선택해주세요.'); return;
     }
     const availableStock = availableStockForEdit(selectedStock, editTxn);
-    if(weight > availableStock + 0.01){
+    if(weight > availableStock + (exactMoveEdit ? 0.000001 : 0.01)){
       alert(`현재 선택 재고 ${Number(availableStock||0).toFixed(2)}KG보다 입력중량 ${weight.toFixed(2)}KG가 큽니다.`);
       return;
     }
@@ -9616,7 +9669,9 @@ async function addTransaction(){
       t.stockLocation = selectedStock ? (selectedStock.stockLocation || stockLocation) : stockLocation;
       t.fromLocation = type === '재고이동' ? fromLocation : '';
       t.toLocation = type === '재고이동' ? toLocation : '';
-      t.sourceStockKey = selectedStock ? selectedStock.key : '';
+      t.sourceStockKey = selectedStock ? (selectedStock.sourceStockKey || selectedStock.key) : '';
+      if(type==='재고이동' && selectedStock?.transferSourceLedgerKey) t.transferSourceLedgerKey=selectedStock.transferSourceLedgerKey;
+      else delete t.transferSourceLedgerKey;
       // 수정은 기존 원본 번호를 유지한다. 번호 없는 과거 입고도 기존 집계에 남긴다.
       t.stockRowId = selectedStock ? (selectedStock.stockRowId || '') : retainedInboundStockRowId;
       t.stockTrackingVersion = t.stockRowId ? '1' : '';
@@ -9871,6 +9926,7 @@ function toggleBulkCard(kind, forceOpen){
   if(open){
     if(kind === 'inbound') initBulkInbound();
     if(kind === 'outbound') initBulkOutbound();
+    if(kind === 'transfer') DBMTBulkTransfer.init();
   }
 }
 
@@ -10416,10 +10472,11 @@ function stockOptionFromTransaction(t){
   const proddate = stockDateKey(t.stockProddate || t.sourceProddate || t.proddate || '');
   const price = parseAppNumber(t.stockUnitPrice || t.sourceStockPrice || t.stockPrice || 0);
   const stockLocation = normalizeStockLocation(t.type === '재고이동' ? (t.fromLocation || t.stockLocation || '') : (t.stockLocation || ''));
-  const key = t.stockRowId ? bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation, t.stockRowId) : (t.sourceStockKey || bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation));
-  const originalStock = getStockMap()[stockMapKey(product, lot, price, origin, packunit, proddate, stockLocation, t.stockRowId || '')];
+  const ledgerKey = t.type==='재고이동' ? t.transferSourceLedgerKey : '';
+  const key = ledgerKey || (t.stockRowId ? bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation, t.stockRowId) : (t.sourceStockKey || bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation)));
+  const originalStock = getStockMap()[ledgerKey || stockMapKey(product, lot, price, origin, packunit, proddate, stockLocation, t.stockRowId || '')];
   return {
-    key,
+    key, transferSourceLedgerKey:ledgerKey,
     stockRowId:t.stockRowId || '', stockNote:t.stockNote || '',
     product,
     packunit,
@@ -10437,6 +10494,7 @@ function stockOptionFromTransaction(t){
 
 function sameBulkOutboundStockOption(a, b){
   if(!a || !b) return false;
+  if(a.transferSourceLedgerKey || b.transferSourceLedgerKey) return a.key === b.key;
   if(a.stockRowId || b.stockRowId) return String(a.stockRowId || '') === String(b.stockRowId || '') && stockLocationKey(a.stockLocation || '') === stockLocationKey(b.stockLocation || '');
   if(a.key && b.key && a.key === b.key) return true;
   return bulkOutboundIdentityKey(a.product) === bulkOutboundIdentityKey(b.product) &&
@@ -10449,8 +10507,12 @@ function sameBulkOutboundStockOption(a, b){
 }
 
 function outboundStockOptionsForEdit(editTxn=null){
+  editTxn = editTxn || getEditingTransaction();
+  const editOption = stockOptionFromTransaction(editTxn);
+  if(document.getElementById('t-type')?.value==='재고이동' && window.DBMTBulkTransfer?.isBatchMove(editTxn)){
+    return DBMTBulkTransfer.ledgerOptions(editOption.key);
+  }
   const options = [...bulkOutboundStockOptions()];
-  const editOption = stockOptionFromTransaction(editTxn || getEditingTransaction());
   if(editOption && !options.some(s=>sameBulkOutboundStockOption(s, editOption))){
     options.push(editOption);
   }
@@ -11224,7 +11286,7 @@ function loadTxnToForm(id){
     onOutProductChange();
     const stockKeyEl = document.getElementById('t-stock-key');
     const stockPriceEl = document.getElementById('t-stock-price');
-    if(stockKeyEl) stockKeyEl.value = t.sourceStockKey || '';
+    if(stockKeyEl) stockKeyEl.value = (t.type==='재고이동' && t.transferSourceLedgerKey) || t.sourceStockKey || '';
     if(stockPriceEl) stockPriceEl.value = t.stockUnitPrice || '';
     showTxnStockFromTransaction(t);
   } else if(t.type==='입고'){
@@ -23532,7 +23594,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="label-weight-split.js?v=20261201locations"></script>
 <script src="document-request-detail.js?v=20261026delivery1"></script>
 <script src="outbound-price-save.js?v=20261028save1"></script>
+<script src="bulk-transfer-save.js?v=20261201"></script>
+<script src="bulk-transfer.js?v=20261201"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="m02-auth.js?v=20261125productcopy1"></script>
+<script src="m02-auth.js?v=20261201bulktransfer"></script>
 </body>
 </html>

@@ -1,0 +1,21 @@
+#bulk-transfer-fields{border:0;margin:0;padding:0;min-width:0}
+.bulk-transfer-route{margin-bottom:10px}
+.bulk-transfer-route .form-group{max-width:210px}
+.bulk-transfer-table-wrap{max-height:none;overflow:auto}
+.bulk-transfer-table{width:100%;min-width:730px;font-size:12px}
+.bulk-transfer-table th,.bulk-transfer-table td{padding:6px}
+.bulk-transfer-table th:nth-child(3),.bulk-transfer-table td:nth-child(3),
+.bulk-transfer-table th:nth-child(4),.bulk-transfer-table th:nth-child(5){text-align:right}
+.bulk-transfer-table th:first-child{width:29%}
+.bulk-transfer-table th:nth-child(4),.bulk-transfer-table th:nth-child(5){width:10%}
+.bulk-transfer-table th:last-child{width:35px}
+.bulk-transfer-table input{width:100%;min-width:0;padding:5px 6px;font-size:12px;box-sizing:border-box}
+.bulk-transfer-table input[type=number]{text-align:right}
+.bulk-transfer-picker{display:flex;align-items:center;gap:4px}
+.bulk-transfer-picker button{flex:none}
+.bulk-transfer-stock-meta,.bulk-transfer-balance{font-size:11px;color:var(--color-text-secondary);overflow-wrap:anywhere}
+.bulk-transfer-stock-meta:empty{display:none}
+.bulk-transfer-footer{justify-content:flex-end;align-items:center}
+#bulk-transfer-total,#bulk-transfer-status{font-size:12px}
+#bulk-transfer-status{margin-top:8px}
+#bulk-transfer-status[data-error=true]{color:#a22a24}
