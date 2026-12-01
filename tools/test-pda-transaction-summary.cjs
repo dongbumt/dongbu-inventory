@@ -91,7 +91,7 @@ const server=http.createServer((req,res)=>{
       window.openA4ListPrint=(title,filters,count,table)=>{window.__print={title,filters,count,table};};
     });
     page.on('pageerror',error=>errors.push(error.message));await page.goto(base+'fixture.html');
-    for(const file of ['pda-transaction-summary.js','label-layout.js'])await page.addScriptTag({url:assets+file});
+    for(const file of ['stock-locations.js','pda-transaction-summary.js','label-layout.js'])await page.addScriptTag({url:assets+file});
     await page.addScriptTag({content:`
       var userTransactions=[],transactions=[],EXCEL_TRANSACTIONS=[],pdaTransactionDetailIds=[],today='2026-10-20',STOCK_LOCATION_DEFAULT='가공장',SUPABASE_ENABLED_KEY='qa_enabled';
       const transactionPricePendingIds=new Set();

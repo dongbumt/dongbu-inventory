@@ -39,6 +39,7 @@ const server=http.createServer(async(req,res)=>{
       page.on('pageerror',error=>errors.push(error.message));await page.goto(url);
       await page.evaluate(markup=>{const tpl=document.createElement('template');tpl.innerHTML=markup;for(const id of ['p-labelproducts','p-production','p-transactions','p-stock','p-prices','txn-product-picker-modal','txn-stock-picker-modal'])document.querySelector('main').append(tpl.content.querySelector('#'+id));},html);
       await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
+      await page.addScriptTag({content:fs.readFileSync(path.join(root,'stock-locations.js'),'utf8')});
       await page.addScriptTag({content:`
         let labelProducts=[],dataChangeLogs=[],labelProductSortKey='name',labelProductSortDir='asc',stockSearchActivated=false,stockSearchDirty=true,_stockMapCache=null,stockQuerySnapshot=null;
         let txnProductPickerKind='제품',txnProductPickerRows=[],txnProductPickerIndex=-1,txnProductPickerTargetInput=null,txnProductPickerReturnFocus=null,txnProductPickerBodyOverflow='';
