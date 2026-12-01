@@ -8,9 +8,9 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const kg=value=>Number(value||0).toFixed(2);
   const factory='가공장',warehouse='물류창고';
-  const transferOrigin=()=>$('transfer-direction').value;
-  const transferDestination=from=>from===factory?warehouse:factory;
-  const transferRoute=(from,to=transferDestination(from))=>`${from} → ${to}`;
+  const locationLabel=DBMTStockLocations.label;
+  const direction=DBMTPdaTransferRoutes.createPicker($('transfer-direction'));
+  const transferRoute=DBMTPdaTransferRoutes.format;
   const today=()=>{const parts=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));return `${parts.year}-${parts.month}-${parts.day}`;};
   const action=item=>state.mode==='transfer'?'재고이동':state.mode==='outbound'?(item.productionPending?'가출고 · 원가 미확정':'출고'):item.state==='shipped'?(item.productionPending?'반입 · 원가 미확정':'반입'):(item.productionPending?'생산완료 전 입고 확인':'생산입고 확인');
   const storage={get(key){try{return sessionStorage.getItem(key)||'';}catch(_){return '';}},set(key,value){try{sessionStorage.setItem(key,value);}catch(_){throw Error('임시 저장을 사용할 수 없습니다. 브라우저 저장 권한을 확인해주세요.');}},remove(key){try{sessionStorage.removeItem(key);}catch(_){}}};
@@ -52,15 +52,15 @@
     $('clear-items').disabled=busy||!state.items.length;$('refresh-items').disabled=busy||!state.items.length;$('logout').disabled=state.saving;
     $('partner-fields').hidden=state.mode!=='outbound';
     $('location-field').hidden=transfer;$('transfer-route').hidden=!transfer;
-    $('settings-summary').textContent=[$('work-date').value,transfer?transferRoute(transferOrigin()):$('location').value,state.mode==='outbound'?$('partner').selectedOptions[0]?.textContent:transfer?'재고이동':''].filter(Boolean).join(' · ');
+    $('settings-summary').textContent=[$('work-date').value,transfer?direction.label:locationLabel($('location').value),state.mode==='outbound'?$('partner').selectedOptions[0]?.textContent:transfer?'재고이동':''].filter(Boolean).join(' · ');
     document.querySelector(`input[name="mode"][value="${state.mode}"]`).checked=true;
   }
   async function openWorkspace(session){
     state.user=session.user;state.token=storage.get(SESSION);
     const data=await rpc('dbmt_pda_bootstrap',{p_token:state.token});
     state.canSave=data.canSave===true;state.partners=data.partners||[];
-    $('location').innerHTML=(data.locations||[]).map(name=>`<option>${esc(name)}</option>`).join('');$('location').value=factory;
-    $('transfer-direction').value=factory;renderPartners();
+    DBMTPdaTransferRoutes.showLocations($('location'),data.locations||[]);$('location').value=factory;
+    direction.select(factory,warehouse);renderPartners();
     $('work-date').value=today();$('work-date').max=today();
     $('login-form').hidden=true;$('workspace').hidden=false;$('save-bar').hidden=false;$('history-open').hidden=false;$('logout').hidden=false;
     $('user-name').textContent=state.user.displayName||state.user.loginId;
@@ -70,8 +70,7 @@
         if(!['inbound','outbound','transfer'].includes(saved.body.p_mode))throw Error();
         if(saved.body.p_mode==='transfer'){
           const {p_from_location:from,p_to_location:to}=saved.body;
-          if(![factory,warehouse].includes(from)||to!==transferDestination(from))throw Error();
-          $('transfer-direction').value=from;
+          direction.select(from,to);
         }else $('location').value=saved.body.p_location;
         state.pending=saved.body;state.items=saved.items;state.mode=saved.body.p_mode;
         $('work-date').value=saved.body.p_date;$('partner').value=saved.body.p_trader_id||'';$('note').value=saved.body.p_note||'';
@@ -110,7 +109,7 @@
     if(item.productionPending)return '생산완료 후 재고이동할 수 있습니다.';
     if(item.state==='shipped')return '이미 출고된 라벨입니다.';
     if(item.state!=='in_stock'||!item.location)return '이동 가능한 제품 재고를 확인해주세요.';
-    if(item.location!==transferOrigin())return `현재 재고 지점은 ${item.location}입니다.`;
+    if(item.location!==direction.from)return `현재 재고 지점은 ${locationLabel(item.location)}입니다.`;
     return '';
   }
   async function scanLoop(){
@@ -126,7 +125,7 @@
         }else{
           if(state.mode==='outbound'&&item.state==='shipped')throw Error('이미 출고된 라벨입니다.');
           if(state.mode==='inbound'&&item.registered&&item.state==='in_stock')throw Error('이미 입고 확인된 라벨입니다. 중복 입고하지 않습니다.');
-          if(item.state==='in_stock'&&item.location!==$('location').value)throw Error(`현재 재고 지점은 ${item.location}입니다.`);
+          if(item.state==='in_stock'&&item.location!==$('location').value)throw Error(`현재 재고 지점은 ${locationLabel(item.location)}입니다.`);
         }
         state.items.push(item);$('settings-panel').open=false;status(`${item.product} · ${kg(item.weight)} KG · ${action(item)}`,'ok');
         window.DBMTPdaSound?.play('success');
@@ -165,7 +164,7 @@
     const transfer=state.mode==='transfer',transferError=transfer&&state.items.map(transferItemError).find(Boolean);
     if(transferError){status(transferError,'error');return;}
     $('confirm-title').textContent=transfer?'재고이동 확정':'출고 확정';
-    $('confirm-summary').textContent=[`${$('work-date').value} · ${transfer?transferRoute(transferOrigin()):$('location').value}`,$('total').textContent,transfer?'':$('partner').selectedOptions[0]?.textContent].filter(Boolean).join('\n');
+    $('confirm-summary').textContent=[`${$('work-date').value} · ${transfer?direction.label:locationLabel($('location').value)}`,$('total').textContent,transfer?'':$('partner').selectedOptions[0]?.textContent].filter(Boolean).join('\n');
     $('confirm-items').innerHTML=state.items.map(item=>`<li>${esc(item.product)} · ${kg(item.weight)} KG · ${action(item)}<br>${esc(item.code)}</li>`).join('');
     $('confirm-dialog').showModal();
   });
@@ -177,10 +176,10 @@
   });
   function startSave(){
     if(state.saving||state.pending||state.scanning||state.scans.length||!state.canSave||!state.items.length||!navigator.onLine)return;
-    const transfer=state.mode==='transfer',from=transferOrigin();
+    const transfer=state.mode==='transfer',from=direction.from;
     state.pending={p_request_id:uuid(),p_mode:state.mode,p_date:$('work-date').value,
       p_items:state.items.map(item=>({barcode:item.code,revision:item.revision})),p_note:$('note').value,
-      ...(transfer?{p_from_location:from,p_to_location:transferDestination(from)}:{p_location:$('location').value,p_trader_id:state.mode==='outbound'?$('partner').value:null})};
+      ...(transfer?{p_from_location:from,p_to_location:direction.to}:{p_location:$('location').value,p_trader_id:state.mode==='outbound'?$('partner').value:null})};
     try{pendingStore();savePending();}catch(error){state.pending=null;status(error.message,'error');render();}
   }
   async function savePending(){
@@ -210,7 +209,7 @@
       $('history-list').innerHTML=data.rows.map(row=>{
         const transfer=row.request.mode==='transfer';
         const operation=transfer?'재고이동':row.request.mode==='outbound'?'출고':'입고·반입';
-        const location=transfer?transferRoute(row.request.location,row.request.toLocation):row.request.location;
+        const location=transfer?transferRoute(row.request.location,row.request.toLocation):locationLabel(row.request.location);
         const cancelled=row.result.cancelledTransactionIds||[];
         return `<details class="history-row"><summary>${esc(new Date(row.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))} · ${operation}<br>${esc(location)} · ${row.result.count}개 / ${kg(row.result.weight)} KG${cancelled.length?` · 출고 취소 ${cancelled.length}개`:''}</summary><small>${esc(row.id)}<br>${esc(row.request.note)}</small><ul>${row.result.items.map(item=>`<li>${esc(item.product)} · ${kg(item.weight)} KG<br>${esc(item.code)} · ${cancelled.includes(item.transactionId)?'출고 취소':historyAction[item.action]||'생산입고 확인'}</li>`).join('')}</ul></details>`;
       }).join('')||'처리이력이 없습니다.';

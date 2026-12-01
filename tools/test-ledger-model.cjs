@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict');
+require('../stock-locations.js');
 require('../stock-ledger.js');
 const M=require('../ledger-model.js');
 const products=[{id:'raw',name:'원료',brand:'A',origin:'미국산',productCode:'1'},
@@ -35,6 +36,7 @@ assert.equal(output.closing.weight,6);assert.equal(output.closing.boxes,1);asser
 assert.equal(output.rows.filter(r=>r.kind==='생입').reduce((s,r)=>s+r.weight,0),8,'never add production journal quantities twice');
 assert.equal(output.incoming.weight,9);assert.equal(output.outgoing.weight,3);assert.match(output.notice,/1건/);
 assert.equal(output.rows.find(r=>r.kind==='생입').name,'생산 작업 9');
+assert.equal(output.rows.find(r=>r.kind==='이동입').location,'물류창고(한국푸드)');
 assert.equal(M.product(ctx,{...filters,productId:'out-b'}).closing.weight,10,'same name, different registered brand');
 assert.equal(M.product(ctx,{...filters,productId:'out-a',lot:'ambiguous'}).rows.length,0);
 const raw=M.product(ctx,{...filters,productId:'raw'});assert.equal(raw.closing.weight,79);assert.equal(raw.closing.boxes,8);

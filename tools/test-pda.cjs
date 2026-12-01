@@ -32,7 +32,7 @@ const server=http.createServer((req,res)=>{
       else if(name==='dbmt_erp_logout')data=true;
       else if(name==='dbmt_pda_bootstrap'){
         if(!canView){await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({code:'42501',message:'PDA 입출고 조회·등록 권한을 확인해주세요.'})});return;}
-        data={ok:true,locations:['가공장','물류창고'],partners:[{id:'qa-partner',name:'테스트 매출처'}],canSave};
+        data={ok:true,locations:['가공장','물류창고','물류창고(동부축산)'],partners:[{id:'qa-partner',name:'테스트 매출처'}],canSave};
       }
       else if(name==='dbmt_pda_lookup'){
         lookups.push(body.p_code);if(lookupDelay)await new Promise(resolve=>setTimeout(resolve,lookupDelay));
@@ -145,10 +145,14 @@ const server=http.createServer((req,res)=>{
     const openSettings=async()=>{if(!await page.locator('#settings-panel').evaluate(panel=>panel.open))await page.locator('#settings-summary').click();};
     const transferCount=()=>commits.filter(body=>body.p_from_location).length;
     await page.setViewportSize({width:320,height:533});
-    await transferMode.check();await openSettings();await direction.selectOption('가공장');
+    await transferMode.check();await openSettings();await direction.selectOption('가공장|물류창고');
     assert(await page.locator('#partner-fields').isHidden());
     assert(await page.locator('#location-field').isHidden());
-    assert.deepEqual(new Set(await direction.locator('option').allTextContents()),new Set(['가공장 → 물류창고','물류창고 → 가공장']));
+    assert.deepEqual(new Set(await direction.locator('option').allTextContents()),new Set([
+      '가공장 → 물류창고(한국푸드)','가공장 → 물류창고(동부축산)',
+      '물류창고(한국푸드) → 가공장','물류창고(한국푸드) → 물류창고(동부축산)',
+      '물류창고(동부축산) → 가공장','물류창고(동부축산) → 물류창고(한국푸드)'
+    ]));
     await page.screenshot({path:path.join(artifacts,'product-transfer-settings-320.png'),fullPage:true});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Transfer settings must fit 320px');
     for(const patch of [{location:'물류창고'},{state:'shipped',registered:true},{productionPending:true,productionCost:null,costStatus:'pending'}]){
@@ -174,7 +178,7 @@ const server=http.createServer((req,res)=>{
     assert.equal(await page.locator('#items li').count(),1);await context.setOffline(false);
     await page.locator('#save').click();
     assert.match(await page.locator('#confirm-title').textContent(),/재고이동/);
-    assert.match(await page.locator('#confirm-summary').textContent(),/가공장 → 물류창고/);
+    assert.match(await page.locator('#confirm-summary').textContent(),/가공장 → 물류창고\(한국푸드\)/);
     assert.match(await page.locator('#confirm-items').textContent(),new RegExp(fixture.code));
     await page.locator('#confirm-dialog').screenshot({path:path.join(artifacts,'product-transfer-confirm-320.png')});
     const transferDialogBounds=await page.locator('#confirm-dialog').boundingBox();
@@ -186,18 +190,18 @@ const server=http.createServer((req,res)=>{
       p_date:firstMoveDate,p_items:[{barcode:fixture.code,revision:0}],p_note:'제품 이동 QA'});
     assert.match(firstMove.p_request_id,/^[0-9a-f-]{36}$/);
     await page.reload();await instrumentSound();await page.locator('#workspace').waitFor({state:'visible'});
-    assert.equal(await direction.inputValue(),'가공장');assert(await direction.isDisabled());
+    assert.equal(await direction.inputValue(),'가공장|물류창고');assert(await direction.isDisabled());
     assert.equal(await page.locator('#save').textContent(),'같은 요청 재시도');
     assert.equal(await page.locator('#items li').count(),1);
     await page.locator('#save').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('재고이동 완료'));
     assert.deepEqual(commits.at(-1),firstMove,'Reload must keep the original route, request ID, and item revision');
     assert.equal(saved.size,beforeTransfer+1,'Lost response and retry must create one transfer');
-    assert.match(await page.locator('#status').textContent(),/가공장 → 물류창고/);
+    assert.match(await page.locator('#status').textContent(),/가공장 → 물류창고\(한국푸드\)/);
     await scan();assert.match(await page.locator('#status').textContent(),/현재 재고 지점.*물류창고/);assert.equal(await page.locator('#items li').count(),0);
-    await openSettings();await direction.selectOption('물류창고');await scan();
+    await openSettings();await direction.selectOption('물류창고|가공장');await scan();
     assert.equal(await page.locator('#items li').count(),1,'The same barcode can move from its new site');
     await page.locator('#save').click();
-    assert.match(await page.locator('#confirm-summary').textContent(),/물류창고 → 가공장/);
+    assert.match(await page.locator('#confirm-summary').textContent(),/물류창고\(한국푸드\) → 가공장/);
     await page.locator('#confirm-save').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('재고이동 완료'));
     const secondMove=commits.at(-1);
     assert.notEqual(secondMove.p_request_id,firstMove.p_request_id);
@@ -205,18 +209,35 @@ const server=http.createServer((req,res)=>{
     assert.equal(saved.size,beforeTransfer+2);assert.equal(transferCount(),3);
     await scan();assert.match(await page.locator('#status').textContent(),/현재 재고 지점.*가공장/);assert.equal(await page.locator('#items li').count(),0);
     await page.locator('#history-open').click();await page.locator('#history-list details').last().waitFor();
-    for(const expectedRoute of ['가공장 → 물류창고','물류창고 → 가공장']){
+    for(const expectedRoute of ['가공장 → 물류창고(한국푸드)','물류창고(한국푸드) → 가공장']){
       const entry=page.locator('#history-list details').filter({hasText:expectedRoute});
       assert.equal(await entry.count(),1);
       assert.match(await entry.locator('summary').textContent(),/재고이동/);
       assert.match(await entry.locator('li').textContent(),new RegExp(fixture.code));
     }
     await page.locator('#history-close').click();
-    console.log('PASS: both product PDA transfer directions, original barcode/revision, branch and production guards, offline draft, idempotent retry and 320px layout');
+    const dongbu='물류창고(동부축산)';
+    for(const [from,to] of [['가공장',dongbu],[dongbu,'물류창고'],['물류창고',dongbu],[dongbu,'가공장']]){
+      await openSettings();await direction.selectOption(from+'|'+to);await scan();
+      const retry=from==='물류창고'&&to===dongbu;
+      failAfterSave=retry;
+      await page.locator('#save').click();await page.locator('#confirm-save').click();
+      if(retry){
+        await page.waitForFunction(()=>document.getElementById('save').textContent==='같은 요청 재시도');
+        await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+        assert.equal(await direction.inputValue(),from+'|'+to);
+        await page.locator('#save').click();
+      }
+      await page.waitForFunction(()=>document.getElementById('items').children.length===0);
+      const request=commits.at(-1);
+      if(retry)assert.deepEqual(request,commits.at(-2));
+      assert.deepEqual([request.p_from_location,request.p_to_location,current.location],[from,to,to]);
+    }
+    console.log('PASS: six product PDA transfer routes, original barcode/revision, branch and production guards, offline draft, idempotent retry and 320px layout');
 
     await page.locator('#logout').click();canSave=false;await page.locator('#login-id').fill('qa');await page.locator('#login-password').fill('0000');await page.locator('#login-submit').click();await page.locator('#workspace').waitFor({state:'visible'});
     assert.match(await page.locator('#status').textContent(),/PDA 입출고 등록 권한/);
-    await transferMode.check();await openSettings();await direction.selectOption('가공장');
+    await transferMode.check();await openSettings();await direction.selectOption('가공장|물류창고');
     await scan();assert(await page.locator('#save').isDisabled());
     assert.equal(await page.locator('#items li').count(),1,'Read-only users may inspect a transferable product barcode');
     const readonlyCount=commits.length;await page.evaluate(()=>document.getElementById('save').dispatchEvent(new Event('click')));assert.equal(commits.length,readonlyCount,'Readonly direct submission must not write');

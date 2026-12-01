@@ -96,7 +96,7 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
       document.getElementById('p-workorders').classList.add('active');
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-    for(const file of ['stock-ledger.js','work-order-stock-groups.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
+    for(const file of ['stock-locations.js','stock-ledger.js','work-order-stock-groups.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
     await page.addScriptTag({content:`
       const seed=${JSON.stringify(receipts)};
       let transactions=structuredClone(seed),userTransactions=transactions,workOrders=[],stockMap=DBMTStockLedger.calculate(transactions),busy=false;

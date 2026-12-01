@@ -4,10 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
-<script src="stock-ledger.js?v=20261126receiptorder1"></script>
-<script src="ledger-model.js?v=20261112ledger1"></script>
+<script src="stock-locations.js?v=20261201"></script>
+<script src="stock-ledger.js?v=20261201locations"></script>
+<script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
-<script src="manual-split-outbound.js?v=20261126splitout1"></script>
+<script src="manual-split-outbound.js?v=20261201locations"></script>
 <script src="work-order-stock-groups.js?v=20261126bulk1"></script>
 <script src="work-order-blend.js?v=20261124blend2"></script>
 <script src="stock-receipt-view.js?v=20261123receiptdate1"></script>
@@ -33,7 +34,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261123factorydate1">
+<link rel="stylesheet" href="styles/main.css?v=20261201locations">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
 <link rel="stylesheet" href="styles/document-request-detail.css?v=20261020content1">
@@ -416,7 +417,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-customer-ledger',this)" id="nav-customer-ledger">📒 거래처원장</div>
       <div class="nav-tab" onclick="showPage('p-product-ledger',this)" id="nav-product-ledger">📑 상품원장</div>
       <div class="nav-tab" onclick="showPage('p-stock',this)" id="nav-stock">📊 재고현황</div>
-      <div class="nav-tab" onclick="window.open('pda.html?v=20261126productmove1','_blank');" id="nav-pda">📲 PDA 입출고</div>
+      <div class="nav-tab" onclick="window.open('pda.html?v=20261201warehouses1','_blank');" id="nav-pda">📲 PDA 입출고</div>
       <div class="nav-tab" onclick="showPage('p-invoice',this)" id="nav-invoice">🧾 거래명세서</div>
       <div class="nav-tab" onclick="showPage('p-submaterials',this);" id="nav-submaterials">📦 부자재 관리</div>
       <div class="nav-tab" onclick="showPage('p-cold-storage-request',this)" id="nav-cold-storage-request">📠 냉동창고 요청</div>
@@ -858,7 +859,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <label id="t-stock-location-label">지점</label>
         <select id="t-stock-location" onchange="onTxnLocationChange()">
           <option value="가공장">가공장</option>
-          <option value="물류창고">물류창고</option>
+          <option value="물류창고">물류창고(한국푸드)</option>
+          <option value="물류창고(동부축산)">물류창고(동부축산)</option>
         </select>
       </div>
       <div class="form-group" id="t-move-location-wrap" style="display:none;min-width:320px;">
@@ -866,11 +868,13 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <div style="display:flex;gap:6px;align-items:center;">
           <select id="t-move-from" onchange="onTxnLocationChange()" style="flex:1;">
             <option value="가공장">가공장</option>
-            <option value="물류창고">물류창고</option>
+            <option value="물류창고">물류창고(한국푸드)</option>
+            <option value="물류창고(동부축산)">물류창고(동부축산)</option>
           </select>
           <span style="font-size:12px;color:#888;">→</span>
           <select id="t-move-to" style="flex:1;">
-            <option value="물류창고">물류창고</option>
+            <option value="물류창고">물류창고(한국푸드)</option>
+            <option value="물류창고(동부축산)">물류창고(동부축산)</option>
             <option value="가공장">가공장</option>
           </select>
         </div>
@@ -1424,7 +1428,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <select id="stock-location-filter" style="font-size:12px;padding:7px 10px;width:auto;" onchange="markStockSearchPending()">
           <option value="">전체 지점</option>
           <option value="가공장">가공장</option>
-          <option value="물류창고">물류창고</option>
+          <option value="물류창고">물류창고(한국푸드)</option>
+          <option value="물류창고(동부축산)">물류창고(동부축산)</option>
         </select>
         <select id="stock-filter-status" style="font-size:12px;padding:7px 10px;width:auto;" onchange="markStockSearchPending()">
           <option value="재고">재고있음</option>
@@ -7546,7 +7551,8 @@ const STOCK_LOCATION_DEFAULT = '가공장';
 const STOCK_LOCATION_SECONDARY = '물류창고';
 
 function normalizeStockLocation(value){
-  return String(value || '').trim() || STOCK_LOCATION_DEFAULT;
+  const name = String(value || '').trim();
+  return (globalThis.DBMTStockLocations?.key(name) ?? name) || STOCK_LOCATION_DEFAULT;
 }
 
 function stockLocationKey(value){
@@ -7558,36 +7564,36 @@ function getTxnStockLocation(t){
 }
 
 function getKnownStockLocations(){
-  const set = new Set([STOCK_LOCATION_DEFAULT, STOCK_LOCATION_SECONDARY]);
+  const set = new Set(DBMTStockLocations.all);
   try {
     const masterLocations = typeof DBMTCompanyMaster === 'object' && typeof DBMTCompanyMaster.getInventoryLocations === 'function'
       ? DBMTCompanyMaster.getInventoryLocations() : [];
     masterLocations.forEach(location=>{
       const name = String(location?.name || location?.code || '').trim();
-      if(name) set.add(name);
+      if(name) set.add(DBMTStockLocations.key(name));
     });
   } catch(e) {}
   userTransactions.forEach(t=>{
     [t.stockLocation, t.location, t.fromLocation, t.toLocation].forEach(v=>{
       const loc = String(v || '').trim();
-      if(loc) set.add(loc);
+      if(loc) set.add(DBMTStockLocations.key(loc));
     });
   });
   try {
     Object.values(_stockMapCache || {}).forEach(s=>{
       const loc = String(s.stockLocation || '').trim();
-      if(loc) set.add(loc);
+      if(loc) set.add(DBMTStockLocations.key(loc));
     });
   } catch(e) {}
   return [...set];
 }
 
 function stockLocationOptionsHtml(selected='', includeAll=false, allLabel='전체 지점', knownLocations=null){
-  const cur = includeAll ? String(selected || '') : normalizeStockLocation(selected);
+  const cur = DBMTStockLocations.key(selected) || (includeAll ? '' : STOCK_LOCATION_DEFAULT);
   const opts = Array.isArray(knownLocations) ? [...knownLocations] : getKnownStockLocations();
   if(cur && !opts.includes(cur)) opts.push(cur);
   return (includeAll ? `<option value="" ${cur===''?'selected':''}>${htmlEscape(allLabel)}</option>` : '') +
-    opts.map(loc=>`<option value="${htmlEscape(loc)}" ${loc===cur?'selected':''}>${htmlEscape(loc)}</option>`).join('');
+    opts.map(loc=>`<option value="${htmlEscape(loc)}" ${loc===cur?'selected':''}>${htmlEscape(DBMTStockLocations.label(loc))}</option>`).join('');
 }
 
 function refreshLocationSelectOptions(){
@@ -8355,15 +8361,15 @@ function stockPickerBoxLabel(stock){
 
 function refreshTxnStockPickerFilterOptions(){
   const rows = getTxnStockPickerOptions();
-  const setOptions = (id, values)=>{
+  const setOptions = (id, values, label=value=>value)=>{
     const select = document.getElementById(id);
     if(!select) return;
     const current = select.value;
-    select.innerHTML = '<option value="">전체</option>' + values.map(value=>`<option value="${htmlEscape(value)}">${htmlEscape(value)}</option>`).join('');
+    select.innerHTML = '<option value="">전체</option>' + values.map(value=>`<option value="${htmlEscape(value)}">${htmlEscape(label(value))}</option>`).join('');
     if(values.includes(current)) select.value = current;
   };
   setOptions('tsp-search-origin', [...new Set(rows.map(stock=>normalizeOriginName(stock.origin)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko')));
-  setOptions('tsp-search-location', [...new Set(rows.map(stock=>normalizeStockLocation(stock.stockLocation)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko')));
+  setOptions('tsp-search-location', [...new Set(rows.map(stock=>normalizeStockLocation(stock.stockLocation)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko')), DBMTStockLocations.label);
 }
 
 function onTxnStockPickerInput(){
@@ -8502,7 +8508,7 @@ function renderTxnStockPicker(resetSelection=false){
     <td>${htmlEscape(normalizeOriginName(stock.origin) || '-')}</td>
     <td>${htmlEscape(stockPickerDisplayDate(stock) || '-')}</td>
     <td class="txn-stock-picker-number">${stock.price ? `${Number(stock.price).toLocaleString('ko-KR')}원` : '-'}</td>
-    <td>${htmlEscape(normalizeStockLocation(stock.stockLocation))}</td>
+    <td>${htmlEscape(DBMTStockLocations.label(normalizeStockLocation(stock.stockLocation)))}</td>
     <td class="txn-stock-picker-number"><strong>${Number(stock.stock || 0).toFixed(2)} KG</strong></td>
     <td class="txn-stock-picker-number">${stockPickerBoxLabel(stock)}</td>`;
     return `<tr data-tsp-index="${index}" aria-selected="${index===txnStockPickerIndex?'true':'false'}" class="${index===txnStockPickerIndex?'selected':''}" onclick="setTxnStockPickerIndex(${index})" ondblclick="confirmTxnStockPicker()">
@@ -8522,7 +8528,7 @@ function syncTxnStockPickerSelection(scrollIntoView=true){
   const summary = document.getElementById('tsp-selected-summary');
   const confirmButton = document.getElementById('tsp-confirm');
   if(summary) summary.textContent = stock
-    ? `${stock.product || '-'} · ${stock.lot ? 'LOT ' + stock.lot : 'LOT 없음'} · ${normalizeStockLocation(stock.stockLocation)} · ${Number(stock.stock || 0).toFixed(2)} KG · ${stockPickerBoxLabel(stock)}${stock.stockNote ? ' · '+stock.stockNote : ''}`
+    ? `${stock.product || '-'} · ${stock.lot ? 'LOT ' + stock.lot : 'LOT 없음'} · ${DBMTStockLocations.label(normalizeStockLocation(stock.stockLocation))} · ${Number(stock.stock || 0).toFixed(2)} KG · ${stockPickerBoxLabel(stock)}${stock.stockNote ? ' · '+stock.stockNote : ''}`
     : '선택된 재고 없음';
   if(confirmButton) confirmButton.disabled = !stock;
   if(scrollIntoView && txnStockPickerIndex >= 0){
@@ -8739,7 +8745,7 @@ function onOutProductChange(){
   list.innerHTML = matches.map(s=>{
     const prodDate = s.proddate || '';
     const priceText = s.price ? ` · 원가 ${Number(s.price).toLocaleString('ko-KR')}원` : '';
-    const locText = s.stockLocation ? ` · ${htmlEscape(s.stockLocation)}` : '';
+    const locText = s.stockLocation ? ` · ${htmlEscape(DBMTStockLocations.label(s.stockLocation))}` : '';
     return `
     <div onclick="selectLot(${jsArg(s.lot)},${jsArg(s.origin)},${jsArg(prodDate)},${Number(s.stock)||0},${Number(s.price)||0},${jsArg(s.packunit||'')},${jsArg(s.key)},${jsArg(s.stockLocation||STOCK_LOCATION_DEFAULT)})" style="cursor:pointer;
       background:var(--green-lt);border:1px solid var(--green);border-radius:6px;
@@ -10484,14 +10490,14 @@ function ensureOutProductOption(product, packunit=''){
 
 function bulkOutboundStockLabel(s){
   const pack = s.packunit ? ` / ${s.packunit}` : '';
-  const loc = s.stockLocation ? ` / ${s.stockLocation}` : '';
+  const loc = s.stockLocation ? ` / ${DBMTStockLocations.label(s.stockLocation)}` : '';
   const prod = s.proddate ? ` / 생산일 ${s.proddate}` : '';
   const price = s.price ? ` / 원가 ${Number(s.price).toLocaleString('ko-KR')}` : '';
   return `${s.product}${pack}${loc} / ${s.origin||'-'} / ${s.lot ? 'LOT ' + s.lot : 'LOT 없음'}${prod}${price} / ${Number(s.stock||0).toFixed(2)}KG${s.stockNote ? ' / '+s.stockNote : ''}`;
 }
 
 function bulkOutboundSearchText(s){
-  return `${s.product} ${s.packunit||''} ${s.stockLocation||''} ${s.origin||''} ${s.lot||''} ${s.proddate||''} ${s.inboundDate||''} ${s.price||''} ${s.lot ? '' : 'LOT없음 이력번호없음'} ${s.source||''} ${s.stockRowId||''} ${s.stockNote||''} ${Number(s.stock||0).toFixed(2)}`;
+  return `${s.product} ${s.packunit||''} ${DBMTStockLocations.label(s.stockLocation)} ${s.origin||''} ${s.lot||''} ${s.proddate||''} ${s.inboundDate||''} ${s.price||''} ${s.lot ? '' : 'LOT없음 이력번호없음'} ${s.source||''} ${s.stockRowId||''} ${s.stockNote||''} ${Number(s.stock||0).toFixed(2)}`;
 }
 
 function clearBulkOutboundStockSelection(tr){
@@ -10778,7 +10784,7 @@ async function saveBulkOutbound(){
     const stockInfo = stockByKey[key];
     if(stockInfo && requested[key] > Number(stockInfo.stock||0) + 0.01){
       const lotLabel = stockInfo.lot ? `LOT ${stockInfo.lot}` : 'LOT 없음';
-      const locLabel = stockInfo.stockLocation ? ` / ${stockInfo.stockLocation}` : '';
+      const locLabel = stockInfo.stockLocation ? ` / ${DBMTStockLocations.label(stockInfo.stockLocation)}` : '';
       const prodLabel = stockInfo.proddate ? ` / 생산일 ${stockInfo.proddate}` : '';
       const priceLabel = stockInfo.price ? ` / 원가 ${Number(stockInfo.price).toLocaleString('ko-KR')}` : '';
       errorMsg = `${stockInfo.product} / ${lotLabel}${locLabel}${prodLabel}${priceLabel}: 현재 재고 ${Number(stockInfo.stock||0).toFixed(2)}KG보다 출고 합계 ${requested[key].toFixed(2)}KG가 큽니다.`;
@@ -11031,9 +11037,7 @@ function renderTransactions(){
     const brand = htmlEscape(String(t.brand||'').trim()||productBrands.get(String(t.labelProductId||t.productId||''))||'-');
     const origin = htmlEscape(t.origin || '-');
     const storage = htmlEscape(t.storage || '');
-    const location = t.type === '재고이동'
-      ? `${htmlEscape(normalizeStockLocation(t.fromLocation || t.stockLocation))} → ${htmlEscape(normalizeStockLocation(t.toLocation || ''))}`
-      : htmlEscape(getTxnStockLocation(t));
+    const location = htmlEscape(DBMTStockLocations.transactionLabel(t));
     const lot = htmlEscape(t.lot || '-');
     const note = htmlEscape(DBMTPdaTransactionSummary.note(t) || '-') + (t._productionCostStatus==='pending' ? ' <small style="color:#666;white-space:nowrap;">원가 미확정</small>' : '');
     const weight = Number(t.weight || 0);
@@ -11115,7 +11119,7 @@ function renderPdaTransactionDetails(){
     if(mode==='receipts'){
       document.getElementById('txn-pda-detail-title').textContent='원본 입고 내역';
       if(head)head.innerHTML='<tr><th>제조일</th><th>소비기한</th><th>지점</th><th>박스수</th><th>장부중량(KG)</th><th>단가</th><th>비고</th><th>관리</th></tr>';
-      body.innerHTML=rows.map(row=>`<tr><td>${htmlEscape(row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(row.expdate||'-')}</td><td>${htmlEscape(getTxnStockLocation(row))}</td><td style="text-align:right;">${DBMTPdaTransactionSummary.boxCount(row)}</td><td style="text-align:right;">${Number(row.weight||0).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td><td><button type="button" class="btn btn-secondary btn-sm" onclick="closePdaTransactionDetails();loadTxnToForm(${jsArg(row.id)})">수정</button> <button type="button" class="btn btn-danger btn-sm" onclick="deleteTransaction(${jsArg(row.id)})">삭제</button></td></tr>`).join('');
+      body.innerHTML=rows.map(row=>`<tr><td>${htmlEscape(row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(row.expdate||'-')}</td><td>${htmlEscape(DBMTStockLocations.label(getTxnStockLocation(row)))}</td><td style="text-align:right;">${DBMTPdaTransactionSummary.boxCount(row)}</td><td style="text-align:right;">${Number(row.weight||0).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td><td><button type="button" class="btn btn-secondary btn-sm" onclick="closePdaTransactionDetails();loadTxnToForm(${jsArg(row.id)})">수정</button> <button type="button" class="btn btn-danger btn-sm" onclick="deleteTransaction(${jsArg(row.id)})">삭제</button></td></tr>`).join('');
     }else{
       if(head)head.innerHTML='<tr><th>박스 바코드</th><th>중량(KG)</th><th>단가</th><th>금액</th><th>제조일</th><th>소비기한</th><th>비고</th></tr>';
       body.innerHTML=rows.flatMap(row=>(Array.isArray(row._pdaRawBoxes)?row._pdaRawBoxes:[{barcode:row._pdaCode,weight:row._pdaRawScannedWeight??row.weight}]).map(box=>`<tr><td style="font-family:monospace;max-width:280px;overflow-wrap:anywhere;">${htmlEscape(String(box.barcode||'').replaceAll(String.fromCharCode(29),'|'))}</td><td style="text-align:right;">${Number(box.weight).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td style="text-align:right;">${Math.round(Number(box.weight)*Number(row.price||0)).toLocaleString()}</td><td>${htmlEscape(box.mfgdate||row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(box.expdate||row.expdate||'-')}</td><td>${htmlEscape(row.note||'-')}</td></tr>`)).join('');
@@ -11304,7 +11308,7 @@ function getFilteredProdInputStockOptions(query=''){
   const q = priceKey(query);
   return getStockOptions().filter(s=>{
     if(!q) return true;
-    return priceKey([s.product, s.lot, s.origin, s.packunit, s.stockLocation, s.proddate, s.price, s.source, s.stockNote].join(' ')).includes(q);
+    return priceKey([s.product, s.lot, s.origin, s.packunit, DBMTStockLocations.label(s.stockLocation), s.proddate, s.price, s.source, s.stockNote].join(' ')).includes(q);
   });
 }
 
@@ -11313,7 +11317,7 @@ function getProdInputStockLabel(s){
   const inputPrice = getPriceFromLot(s.product, s.lot, s.origin, source, s.price);
   const priceLabel = source === '생산입고' ? '생산입고단가' : '입고단가';
   const packLabel = s.packunit ? ` / ${s.packunit}` : '';
-  const locLabel = s.stockLocation ? ` / ${s.stockLocation}` : '';
+  const locLabel = s.stockLocation ? ` / ${DBMTStockLocations.label(s.stockLocation)}` : '';
   const prodLabel = s.proddate ? ` / 생산일 ${s.proddate}` : '';
   const noteLabel = s.stockNote ? ` / 비고 ${s.stockNote}` : '';
   return `${s.product}${packLabel}${locLabel} [${s.lot || ''}] ${s.origin || ''}${prodLabel}${noteLabel} (${Number(s.stock||0).toFixed(2)}KG${inputPrice?' / '+priceLabel+' '+Number(inputPrice).toLocaleString()+'원':''})`;
@@ -11491,7 +11495,7 @@ function renderProdInputStockSuggestions(id){
     const inputPrice = getPriceFromLot(s.product, s.lot, s.origin, source, s.price);
     return `<button type="button" onpointerdown="event.preventDefault()" onclick="selectProdInputStock(${id},${jsArg(s.product)},${jsArg(s.lot||'')},${jsArg(s.origin||'')},${jsArg(s.packunit||'')},${Number(s.stock||0)},${jsArg(source)},${Number(inputPrice)||0},${jsArg(s.proddate||'')},${Number(s.price)||0},${jsArg(s.stockLocation||STOCK_LOCATION_DEFAULT)},${jsArg(s.key||'')},${jsArg(s.stockRowId||'')},${jsArg(s.stockNote||'')},${s.stockBoxes == null ? 'null' : Number(s.stockBoxes)})" style="width:100%;display:block;text-align:left;padding:8px 11px;border:0;border-bottom:1px solid #f1f3f5;background:#fff;cursor:pointer;font-family:inherit;">
       <div style="font-size:12px;font-weight:700;color:#2c3e50;">${htmlEscape(s.product || '')}${s.packunit ? ` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(s.packunit)}</span>` : ''}</div>
-      <div style="font-size:11px;color:#777;margin-top:2px;">${htmlEscape(s.lot || '')} · ${htmlEscape(s.origin || '')} · ${htmlEscape(s.stockLocation || STOCK_LOCATION_DEFAULT)}${s.proddate ? ' · 생산일 '+htmlEscape(s.proddate) : ''} · ${Number(s.stock||0).toFixed(2)}KG${inputPrice?' · '+Number(inputPrice).toLocaleString()+'원':''}${s.stockNote ? ' · 비고 '+htmlEscape(s.stockNote) : ''}</div>
+      <div style="font-size:11px;color:#777;margin-top:2px;">${htmlEscape(s.lot || '')} · ${htmlEscape(s.origin || '')} · ${htmlEscape(DBMTStockLocations.label(s.stockLocation || STOCK_LOCATION_DEFAULT))}${s.proddate ? ' · 생산일 '+htmlEscape(s.proddate) : ''} · ${Number(s.stock||0).toFixed(2)}KG${inputPrice?' · '+Number(inputPrice).toLocaleString()+'원':''}${s.stockNote ? ' · 비고 '+htmlEscape(s.stockNote) : ''}</div>
     </button>`;
   }).join('');
   box.style.display = 'block';
@@ -12909,7 +12913,6 @@ function refreshStockLocationFilter(){
   if(!locationEl) return;
   const current = locationEl.value;
   locationEl.innerHTML = stockLocationOptionsHtml(current, true, '전체 지점');
-  locationEl.value = current;
 }
 
 function prepareStockPage(){
@@ -12980,7 +12983,9 @@ function renderStock(){
     const k = stockSortKey;
     if(k==='displayDate')
       return _dir * DBMTStockReceiptView.displayDate(a).localeCompare(DBMTStockReceiptView.displayDate(b));
-    if(k==='product'||k==='brand'||k==='grade'||k==='lot'||k==='origin'||k==='stockLocation')
+    if(k==='stockLocation')
+      return _dir * DBMTStockLocations.label(a[k]).localeCompare(DBMTStockLocations.label(b[k]),'ko');
+    if(k==='product'||k==='brand'||k==='grade'||k==='lot'||k==='origin')
       return _dir * String(a[k]||'').localeCompare(String(b[k]||''),'ko');
     if(k==='stock_amount')
       return _dir * (DBMTStockReceiptView.amount(a) - DBMTStockReceiptView.amount(b));
@@ -13031,7 +13036,7 @@ function renderStock(){
     const rowBg=isMinus?'background:#fff5f5;':'';
     const detailButton=grouped?`<button type="button" class="stock-receipt-toggle" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">입고묶음 상세</button>`:'';
     return `<tr style="${rowBg}">
-      <td class="stock-col-location"><span class="stock-location-badge">${htmlEscape(s.stockLocation || STOCK_LOCATION_DEFAULT)}</span></td>
+      <td class="stock-col-location"><span class="stock-location-badge">${htmlEscape(DBMTStockLocations.label(s.stockLocation || STOCK_LOCATION_DEFAULT))}</span></td>
       <td>${htmlEscape(s.product||'')}${s.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(s.packunit)}</span>`:''}${detailButton}</td>
       <td>${htmlEscape(s.brand||'-')}</td>
       <td>${htmlEscape(s.grade||'-')}</td>
@@ -13101,7 +13106,7 @@ function openStockAdjust(product, lot, origin, price, stock, proddate='', packun
   set('stock-adj-origin', origin || '');
   set('stock-adj-price', Number(price)||0);
   set('stock-adj-date', localDateString());
-  set('stock-adj-location-view', loc);
+  set('stock-adj-location-view', DBMTStockLocations.label(loc));
   set('stock-adj-product-view', product || '');
   set('stock-adj-packunit-view', packunit || '-');
   set('stock-adj-lot-view', lot || '');
@@ -13204,7 +13209,7 @@ function openStockBoxBaseline(serialized){
   const set=(id,value)=>{ const el=document.getElementById(id); if(el) el.value=value; };
   set('stock-box-identity',serialized);
   set('stock-box-date',localDateString());
-  set('stock-box-product',[identity.product,identity.packunit,identity.lot,identity.stockLocation].filter(Boolean).join(' / '));
+  set('stock-box-product',[identity.product,identity.packunit,identity.lot,DBMTStockLocations.label(identity.stockLocation)].filter(Boolean).join(' / '));
   set('stock-box-weight',Number(identity.stock||0).toFixed(2));
   set('stock-box-current',identity.stockBoxes === null ? '미기록' : boxCountDisplay(identity.stockBoxes));
   set('stock-box-actual','');
@@ -15785,9 +15790,7 @@ function printFilteredTransactions(){
   if(productQ) filters.push(`품목명: ${productQ}`);
   if(lotQ) filters.push(`이력번호: ${lotQ}`);
   const body=rows.map(t=>{
-    const location=t.type==='재고이동'
-      ? `${normalizeStockLocation(t.fromLocation || t.stockLocation)} → ${normalizeStockLocation(t.toLocation || '')}`
-      : getTxnStockLocation(t);
+    const location=DBMTStockLocations.transactionLabel(t);
     const originInfo=[t.origin,t.storage,location].map(v=>String(v||'').trim()).filter(Boolean).join(' / ');
     const productInfo=[t.product,t.packunit ? `(${t.packunit})` : ''].filter(Boolean).join(' ');
     return `<tr>
@@ -15982,7 +15985,7 @@ function exportStockCSV(){
   if(!snapshot) return;
   const header=['기준일','지점','품목명','포장규격','브랜드','등급','이력번호','입고(생산)일','원산지','총입고(KG)','총사용(KG)','총출고(KG)','조정(KG)','재고(KG)','재고(박스)','단가','재고금액','비고'];
   const rows=snapshot.rows.map(r=>[
-    snapshot.filters.asOfDate || '현재',r.stockLocation||STOCK_LOCATION_DEFAULT,r.product,r.packunit||'',r.brand||'',r.grade||'',r.lot||'',DBMTStockReceiptView.displayDate(r),r.origin||'',
+    snapshot.filters.asOfDate || '현재',DBMTStockLocations.label(r.stockLocation||STOCK_LOCATION_DEFAULT),r.product,r.packunit||'',r.brand||'',r.grade||'',r.lot||'',DBMTStockReceiptView.displayDate(r),r.origin||'',
     Number(r.total_in||0).toFixed(2),
     Number(r.total_use||0).toFixed(2),
     Number(r.total_out||0).toFixed(2),
@@ -22202,9 +22205,8 @@ function autoSetWorkOrderExpiry(){
 
 function workOrderStockOptions(targetInput=null){
   const role=targetInput?.closest('.wo-source-row')?.dataset.blendRole;
-  const warehouseKey=stockLocationKey(STOCK_LOCATION_SECONDARY);
   const rows=excludeSelectedWorkOrderStock(bulkOutboundStockOptions().filter(isStockProductSelectable),targetInput)
-    .filter(stock=>stockLocationKey(stock.stockLocation)!==warehouseKey)
+    .filter(stock=>!DBMTStockLocations.isWarehouse(stock.stockLocation))
     .filter(stock=>!role||workOrderBlendStockMatches(role,stock));
   return window.DBMTWorkOrderStockGroups?DBMTWorkOrderStockGroups.group(rows,typeof transactions==='undefined'?[]:transactions):rows;
 }
@@ -22243,7 +22245,7 @@ function workOrderStockLabel(s){
     s.product || '',
     brand ? `브랜드 ${brand}` : '',
     s.packunit ? s.packunit : '',
-    s.stockLocation ? s.stockLocation : '',
+    DBMTStockLocations.label(s.stockLocation),
     s.lot ? `LOT ${s.lot}` : 'LOT 없음',
     s.origin || '',
     s.proddate ? `생산일 ${s.proddate}` : '',
@@ -22505,7 +22507,7 @@ function setWorkOrderListToday(){
 
 function workOrderSearchText(row){
   return [row.date, row.title, row.product, row.origin, row.lot, row.ingredients,
-    ...workOrderSourceInputs(row).flatMap(source=>[source.sourceStock?.product,source.sourceStock?.lot,source.sourceStock?.origin,source.sourceStock?.stockLocation])
+    ...workOrderSourceInputs(row).flatMap(source=>[source.sourceStock?.product,source.sourceStock?.lot,source.sourceStock?.origin,DBMTStockLocations.label(source.sourceStock?.stockLocation)])
   ].join(' ');
 }
 
@@ -23509,9 +23511,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="cold-storage-request.js?v=20260827requiredlogin1"></script>
 <script src="meatwatch-lookup.js?v=20260826bulktrace1"></script>
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
-<script src="trace-integration.js?v=20260827m05preview1"></script>
+<script src="trace-integration.js?v=20261201locations"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
-<script src="stock-report.js?v=20261123receiptdate1"></script>
+<script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
 <script src="driver-temperature-office.js?v=20260908temp1"></script>
 <script src="driver-place-label.js?v=20261105place1"></script>
@@ -23527,7 +23529,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="distribution-products.js?v=20261119catalog1"></script>
 <script src="manual-label.js?v=20261124blend2"></script>
 <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
-<script src="label-weight-split.js?v=20261113split1"></script>
+<script src="label-weight-split.js?v=20261201locations"></script>
 <script src="document-request-detail.js?v=20261026delivery1"></script>
 <script src="outbound-price-save.js?v=20261028save1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>

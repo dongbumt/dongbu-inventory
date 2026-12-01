@@ -51,7 +51,8 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
       document.getElementById('p-production').classList.add('active');
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-    await page.addScriptTag({content:fs.readFileSync(path.join(root,'stock-ledger.js'),'utf8')});await page.addScriptTag({content:moduleText});
+    for(const file of ['stock-locations.js','stock-ledger.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
+    await page.addScriptTag({content:moduleText});
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'pda-transaction-summary.js'),'utf8')});
     await page.addScriptTag({content:`
       const seedReceipts=${JSON.stringify(receipts)},seedEntry=${JSON.stringify(entry)},seedPostings=${JSON.stringify(postings(entry))};
@@ -142,7 +143,7 @@ async function checkMobile(browser){
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin==='http://mobile.test'){
-      const name=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1),allowed=['mobile-admin.html','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','mobile-production.js','styles/mobile-production.css'];
+      const name=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1),allowed=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','mobile-production.js','styles/mobile-production.css'];
       if(!allowed.includes(name))throw Error('Unexpected asset: '+name);
       return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(path.join(root,name),'utf8')});
     }

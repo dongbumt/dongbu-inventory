@@ -84,7 +84,7 @@ const server=http.createServer((req,res)=>{
     await erp.route(local+'/qa-erp',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="ko"><meta charset="utf-8"><body></body></html>'}));await erp.goto(local+'/qa-erp');
     await erp.evaluate(html=>{const t=document.createElement('template');t.innerHTML=html;const panel=t.content.querySelector('#p-label');panel.classList.add('active');document.body.append(panel);},fs.readFileSync(path.join(repo,'index.html'),'utf8'));
     for(const file of ['styles/main.css','styles/label-weight-split.css'])await erp.addStyleTag({url:local+'/'+file});
-    for(const file of ['vendor/jsbarcode/JsBarcode.code128.min.js','label-layout.js','label-print-document.js'])await erp.addScriptTag({url:local+'/'+file});
+    for(const file of ['stock-locations.js','vendor/jsbarcode/JsBarcode.code128.min.js','label-layout.js','label-print-document.js'])await erp.addScriptTag({url:local+'/'+file});
     await erp.addScriptTag({content:`
       var signedIn=false,canWrite=false,session='erp-qa',userTransactions=[],EXCEL_TRANSACTIONS=[],transactions=[],coreRevision=0,localWrites=[];
       var DBMTAuth={isPersonal:()=>signedIn,can:(menu,action)=>action==='view'||canWrite,getSessionToken:()=>signedIn?session:'',auditIdentity:()=>({userId:'qa-office'})};

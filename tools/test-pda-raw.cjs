@@ -37,7 +37,8 @@ const server=http.createServer((req,res)=>{
       registered.set(item.id,{registered:true,state:'in_stock',revision:1,location,stockRowId:source.id,
         product:product.name,productId:product.id,lot:source.lot,weight:item.weight,origin:product.origin});
     }
-    const inventory=new Map([[warehouseSource.id,{'물류창고':65.5,'가공장':0}],[factorySource.id,{'물류창고':0,'가공장':50}]]);
+    const branches=['물류창고','가공장','물류창고(동부축산)'];
+    const inventory=new Map([[warehouseSource.id,{'물류창고':65.5,'가공장':0,'물류창고(동부축산)':0}],[factorySource.id,{'물류창고':0,'가공장':50,'물류창고(동부축산)':0}]]);
     const transferSources=[],transfers=[];
     const balances=source=>['물류창고','가공장'].map(location=>inventory.get(source.id)[location]);
     let canSave=true,loseResponse=false,denyCommit=false,lookupDelay=0,commitDelay=0;
@@ -55,12 +56,12 @@ const server=http.createServer((req,res)=>{
       const fail=message=>route.fulfill({status:400,headers,contentType:'application/json',body:JSON.stringify({code:'P0001',message})});
       if(name==='dbmt_erp_login'||name==='dbmt_erp_session')data={ok:true,token:'qa-token',user};
       else if(name==='dbmt_erp_logout')data={ok:true};
-      else if(name==='dbmt_pda_raw_bootstrap')data={ok:true,canSave,locations:['가공장','물류창고'],products:[product],partners:[{id:'qa-partner',name:'테스트 거래처',tradeType:'매입/매출'},{id:'sales-only',name:'매출 전용',tradeType:'매출'}],rules:[{key:cases[1].ruleKey,label:'사진 검증 국내산',length:26}]};
+      else if(name==='dbmt_pda_raw_bootstrap')data={ok:true,canSave,locations:['가공장','물류창고','물류창고(동부축산)'],products:[product],partners:[{id:'qa-partner',name:'테스트 거래처',tradeType:'매입/매출'},{id:'sales-only',name:'매출 전용',tradeType:'매출'}],rules:[{key:cases[1].ruleKey,label:'사진 검증 국내산',length:26}]};
       else if(name==='dbmt_pda_raw_sources')data={ok:true,rows:[{id:'qa-existing',date:'2026-10-20',lot:'QA-EXISTING',available:100}]};
       else if(name==='dbmt_pda_raw_transfer_sources'){
         transferSources.push(body);
         const from=body.p_from_location??'물류창고';
-        assert(['물류창고','가공장'].includes(from));
+        assert(branches.includes(from));
         const rows=[warehouseSource,factorySource].flatMap(source=>{
           const available=inventory.get(source.id)[from];
           if(available<=0)return [];
@@ -107,7 +108,7 @@ const server=http.createServer((req,res)=>{
           assert.equal(body.p_product_id,product.id);
           assert.equal(body.p_lot,stockSource.lot);
           const from=body.p_from_location??'물류창고',to=body.p_to_location??'가공장';
-          assert([from,to].sort().join(',')==='가공장,물류창고');
+          assert(branches.includes(from)&&branches.includes(to)&&from!==to);
           const quantities=inventory.get(stockSource.id);
           const weight=Math.round(body.p_items.reduce((sum,scan)=>sum+scan.labelWeight,0)*100)/100;
           if(weight>quantities[from])return fail(`${from} 재고가 부족합니다.`);
@@ -326,7 +327,7 @@ const server=http.createServer((req,res)=>{
     const transferDirection=page.locator('#transfer-direction');
     await page.setViewportSize({width:480,height:800});
     await transferMode.check();
-    assert.equal(await transferDirection.inputValue(),'물류창고','Keep the original movement direction as the default');
+    assert.equal(await transferDirection.inputValue(),'물류창고|가공장','Keep the original movement direction as the default');
     assert.match(await page.locator('#settings-panel').innerText(),/물류창고[\s\S]*가공장/);
     assert(await partner.isHidden(),'Internal movement needs no sale or purchase partner');
     await scan(warehouseScan.code);await idle();
@@ -363,7 +364,7 @@ const server=http.createServer((req,res)=>{
     assert.equal(await page.locator('#items li').count(),2,'Ignore a duplicate scanned box');
     await page.locator('#damaged-open').click();
     await page.locator('#damaged-weight').fill('40');await page.locator('#damaged-add').click();
-    assert.match(await page.locator('#damaged-error').innerText(),/물류창고 현재 재고/);
+    assert.match(await page.locator('#damaged-error').innerText(),/물류창고\(한국푸드\) 현재 재고/);
     await page.locator('#damaged-weight').fill('9.75');
     await page.locator('#damaged-add').click();
     assert.match(await page.locator('#total').innerText(),/3박스 · 44\.27 KG/);
@@ -399,7 +400,7 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual([rawLookup.p_mode,rawLookup.p_product_id,rawLookup.p_trader_id],['inbound',product.id,null]);
     await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
     assert(await transferMode.isChecked(),'Pending movement restores the transfer mode');
-    assert.equal(await transferDirection.inputValue(),'물류창고');
+    assert.equal(await transferDirection.inputValue(),'물류창고|가공장');
     assert.match(await page.locator('#total').innerText(),/3박스 · 44\.27 KG/);
     await page.locator('#save').click();
     await page.waitForFunction(()=>document.getElementById('items').children.length===0);
@@ -427,7 +428,7 @@ const server=http.createServer((req,res)=>{
     await transferMode.check();
     await warehouseOption.waitFor({state:'attached'});
     await sourceSelect.selectOption(warehouseSource.id);
-    await transferDirection.selectOption('가공장');
+    await transferDirection.selectOption('가공장|물류창고');
     const factoryOption=sourceSelect.locator('option[value="qa-factory"]');
     await factoryOption.waitFor({state:'attached'});
     assert.equal(transferSources.at(-1).p_from_location,'가공장');
@@ -463,7 +464,7 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual(reverse.p_items.map(({revision,labelWeight})=>[revision,labelWeight]),[[1,17.26],[0,17.26]]);
     await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
     assert(await transferMode.isChecked());
-    assert.equal(await transferDirection.inputValue(),'가공장','Refresh restores the unsettled direction');
+    assert.equal(await transferDirection.inputValue(),'가공장|물류창고','Refresh restores the unsettled direction');
     assert(await transferDirection.isDisabled(),'Pending retry cannot change the direction');
     await page.locator('#save').click();
     await page.waitForFunction(()=>document.getElementById('items').children.length===0);
@@ -485,6 +486,17 @@ const server=http.createServer((req,res)=>{
     await reverseHistory.locator('summary').click();
     assert.match(await reverseHistory.innerText(),/가공장[\s\S]*물류창고/);
     await page.locator('#history-close').click();
+    const dongbu='물류창고(동부축산)';
+    for(const [from,to] of [['물류창고',dongbu],[dongbu,'가공장'],['가공장',dongbu],[dongbu,'물류창고']]){
+      await transferDirection.selectOption(from+'|'+to);await sourceSelect.selectOption(factorySource.id);
+      assert.equal(transferSources.at(-1).p_from_location,from);
+      await scan(factoryScan.code);await idle();await confirm();
+      await page.waitForFunction(()=>document.getElementById('items').children.length===0);
+      const request=transfers.at(-1);
+      assert.deepEqual([request.p_from_location,request.p_to_location,registered.get(factoryScan.id).location],[from,to,to]);
+    }
+    assert.equal(inventory.get(factorySource.id)[dongbu],0);
+    assert.deepEqual(balances(factorySource),[34.52,15.48]);
     await page.locator('[name="mode"][value="outbound"]').check();
     await page.locator('#location').selectOption('물류창고');
     await scan(factoryScan.code);await idle();
@@ -504,7 +516,7 @@ const server=http.createServer((req,res)=>{
     });
     await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
     assert(await transferMode.isChecked());
-    assert.equal(await transferDirection.inputValue(),'물류창고','An old pending request restores the original fixed direction');
+    assert.equal(await transferDirection.inputValue(),'물류창고|가공장','An old pending request restores the original fixed direction');
     await page.locator('#save').click();
     await page.waitForFunction(()=>document.getElementById('items').children.length===0);
     assert.deepEqual(transfers.at(-1),legacyRequest,'Resend the exact old request shape without injecting direction fields');

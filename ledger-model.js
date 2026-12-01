@@ -3,6 +3,7 @@
 'use strict';
 const text=v=>String(v??'').trim();
 const key=v=>text(v).replace(/\s+/g,' ').toLocaleLowerCase('ko-KR');
+const locationName=v=>root.DBMTStockLocations?.label(v) ?? text(v);
 const number=v=>Number(String(v??'').replace(/,/g,''))||0;
 const round=v=>Math.round((v+Number.EPSILON)*100)/100;
 function date(v){const s=text(v).split(/[T ]/)[0].replace(/\//g,'-'),m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);if(!m)return '';const d=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`,parsed=new Date(d+'T00:00:00Z');return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===d?d:'';}
@@ -78,12 +79,12 @@ function movements(ctx){
     if(!t.date||t._pdaProvisional===true)return;
     const p=productFor(t,ctx),prod=ctx.production.get(text(t._prodId));
     const base={...t,raw:t,productId:p?.id||'',brand:t.brand??p?.brand??'',boxes:boxes(t.boxCount),weight:Math.abs(number(t.weight)),
-      price:number(t.price),amount:Math.abs(amount(t)),location:text(t.stockLocation)||'가공장',order:t._order,
+      price:number(t.price),amount:Math.abs(amount(t)),location:locationName(t.stockLocation)||'가공장',order:t._order,
       name:prod?`${prod.job_type||'생산'} 작업 ${prod.job_no||''}`.trim():(t.trader||''),
       note:[t.stockNote,t.note,prod?.note].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')};
     if(t.type==='재고이동'){
-      rows.push({...base,id:t.id+':from',kind:'이동출',direction:-1,location:t.fromLocation||base.location,name:t.toLocation?`${t.toLocation}로 이동`:'재고 이동'});
-      rows.push({...base,id:t.id+':to',kind:'이동입',direction:1,location:t.toLocation||'가공장',name:`${t.fromLocation||base.location}에서 이동`});
+      rows.push({...base,id:t.id+':from',kind:'이동출',direction:-1,location:locationName(t.fromLocation)||base.location,name:t.toLocation?`${locationName(t.toLocation)}로 이동`:'재고 이동'});
+      rows.push({...base,id:t.id+':to',kind:'이동입',direction:1,location:locationName(t.toLocation)||'가공장',name:`${locationName(t.fromLocation)||base.location}에서 이동`});
     }else if(t.type==='박스기준')rows.push({...base,kind:'박스기준',direction:0,weight:0,boxes:null,amount:0,note:[base.note,`실사 ${t.boxCountAfter??'—'} BOX`].filter(Boolean).join(' / ')});
     else if(t.type==='재고조정')rows.push({...base,kind:number(t.weight)<0?'조정출':'조정입',direction:number(t.weight)<0?-1:1});
     else if(t.type==='사용'||t._isProdUse)rows.push({...base,kind:'생출',direction:-1});

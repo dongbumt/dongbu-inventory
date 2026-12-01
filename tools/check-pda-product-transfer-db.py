@@ -78,6 +78,21 @@ def check(conn):
     assert (result['count'], result['weight'], result['fromLocation'], result['toLocation']) == (2, 10, FACTORY, WAREHOUSE)
     assert result['requestId'] == str(request) and {item['action'] for item in result['items']} == {'transfer'}
     assert balances(source) == (5, 10)
+    with conn.transaction(force_rollback=True):
+        dongbu = '물류창고(동부축산)'
+        warehouse_scan, request_id = scan(0), uuid.uuid4()
+        result_at_dongbu = move([warehouse_scan], WAREHOUSE, dongbu, request=request_id)
+        assert result_at_dongbu['weight'] == 5 and move([warehouse_scan], WAREHOUSE, dongbu, request=request_id)['alreadySaved']
+        assert lookup(0)['location'] == dongbu and lookup(0)['stockRowId'] == source
+        assert balances(source) == (5, 5)
+        assert conn.execute('select pda_private.balance(%s,%s), pda_private.product_transfer_box_balance(%s,%s)',
+                            (source, dongbu, source, dongbu)).fetchone() == (5, 1)
+        reject(lambda: move([scan(0)], WAREHOUSE, FACTORY))
+        assert move([scan(0)], dongbu, FACTORY)['weight'] == 5
+        assert move([scan(0)], FACTORY, dongbu)['weight'] == 5
+        assert commit('outbound', [0], location=dongbu)['shipped'] == 1
+        assert conn.execute('select pda_private.balance(%s,%s)', (source, dongbu)).fetchone()[0] == 0
+    print('PASS: product warehouse-to-warehouse and factory routes preserve barcode, stock source, independent balances, boxes and idempotence')
     for index, item in enumerate(result['items']):
         current = lookup(index)
         assert current['registered'] and current['state'] == 'in_stock' and current['stockRowId'] == source
@@ -152,7 +167,7 @@ with psycopg.connect('', sslmode='require', connect_timeout=20, application_name
         connection.execute("set local lock_timeout='5s'")
         connection.execute("set local statement_timeout='60s'")
         if os.environ.get('DBMT_PDA_PRODUCT_TRANSFER_DEPLOYED') != '1':
-            migration = next((ROOT / 'supabase/migrations').glob('*_pda_product_bidirectional_transfer.sql'))
+            migration = next((ROOT / 'supabase/migrations').glob('*_pda_dongbu_warehouse_transfers.sql'))
             connection.execute(migration.read_text(encoding='utf-8-sig'))
         check(connection)
     finally:

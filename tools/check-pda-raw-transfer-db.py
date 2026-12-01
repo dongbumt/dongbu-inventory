@@ -9,7 +9,7 @@ import psycopg
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION = next((ROOT / 'supabase/migrations').glob('*_pda_raw_bidirectional_transfer.sql'))
+MIGRATION = next((ROOT / 'supabase/migrations').glob('*_pda_dongbu_warehouse_transfers.sql'))
 
 
 def transfer_checks(conn, fixture):
@@ -198,6 +198,25 @@ def transfer_checks(conn, fixture):
     assert rpc('dbmt_erp_save_transactions', token, [erp_move], [])['ok']
     assert balance(relocated) == (Decimal('30'), Decimal('30'))
     assert sources('물류창고')[relocated]['unlinkedWeight'] == 30
+    with conn.transaction(force_rollback=True):
+        dongbu = '물류창고(동부축산)'
+        erp_to_dongbu = dict(erp_move, id='tx_qa_' + uuid.uuid4().hex, stockLocation='물류창고',
+                              fromLocation='물류창고', toLocation=dongbu)
+        assert rpc('dbmt_erp_save_transactions', token, [erp_to_dongbu], [])['ok']
+        assert relocated not in sources('물류창고') and sources(dongbu)[relocated]['unlinkedWeight'] == 30
+        new_scan, request_id = manual(), uuid.uuid4()
+        route = (dongbu, '물류창고')
+        result = transfer([new_scan], relocated, 'QA-ERP-TRANSFER', request=request_id, route=route)
+        assert result['items'][0]['newlyLinked'] and transfer([new_scan], relocated, 'QA-ERP-TRANSFER', request=request_id, route=route)['alreadySaved']
+        barcode = new_scan['barcode']
+        assert lookup(barcode)['location'] == '물류창고' and lookup(barcode)['stockRowId'] == relocated
+        assert sources(dongbu)[relocated]['available'] == 7.68 and sources('물류창고')[relocated]['available'] == 22.32
+        transfer([scan(barcode)], relocated, 'QA-ERP-TRANSFER', route=('물류창고', dongbu))
+        assert lookup(barcode)['location'] == dongbu and sources(dongbu)[relocated]['linkedBoxes'] == 1
+        assert rpc('dbmt_pda_raw_commit', token, uuid.uuid4(), 'outbound', dongbu, partner, '2026-11-10',
+                   [scan(barcode)], None, '', None, 0, 'QA third warehouse shipment')['count'] == 1
+        assert sources(dongbu)[relocated]['available'] == 7.68
+    print('PASS: independent warehouse balances, raw scan binding after ERP relocation, warehouse-to-warehouse movement, retry and destination shipment')
     box_after_erp_move = manual()
     pda_return = transfer([box_after_erp_move], relocated, 'QA-ERP-TRANSFER', route=inbound_route)
     assert pda_return['items'][0]['newlyLinked'] and balance(relocated) == (Decimal('7.68'), Decimal('52.32'))

@@ -19,7 +19,7 @@
       section.style.cssText = 'min-width:0;margin:0 0 10px;padding:10px;border:1px solid var(--border);border-radius:6px';
       const legend = document.createElement('legend');
       legend.style.cssText = 'font-weight:700;padding:0 4px;overflow-wrap:anywhere';
-      legend.textContent = `${review.row.product} · ${review.row.lot || '-'} · ${review.source.location}`;
+      legend.textContent = `${review.row.product} · ${review.row.lot || '-'} · ${DBMTStockLocations.label(review.source.location)}`;
       const info = document.createElement('p');
       const available = Math.max(0,cents(review.source.quantity)-cents(review.source.heldWeight));
       info.textContent = `${review.row.trader ? review.row.trader + ' · ' : ''}출고 ${kg(cents(review.row.weight))} · 바코드 미연결 ${kg(available)}`;

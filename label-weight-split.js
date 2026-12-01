@@ -35,7 +35,7 @@
   }
   function select(row,values=['','']){
     s.selected=row;s.last=null;el('results').hidden=true;el('history').hidden=true;el('editor').hidden=false;el('saved').hidden=true;
-    el('selected').innerHTML=`<strong>${esc(row.product)} · ${kg(row.weight)} KG</strong><code>${esc(row.printCode||DBMTLabelLayout.encodePrintCode(row.code))}</code><p>이력번호 ${esc(row.lot)} · 생산일 ${esc(row.mfgdate)} · 소비기한 ${esc(row.expdate)} · ${esc(row.location)}</p>`;
+    el('selected').innerHTML=`<strong>${esc(row.product)} · ${kg(row.weight)} KG</strong><code>${esc(row.printCode||DBMTLabelLayout.encodePrintCode(row.code))}</code><p>이력번호 ${esc(row.lot)} · 생산일 ${esc(row.mfgdate)} · 소비기한 ${esc(row.expdate)} · ${esc(DBMTStockLocations.label(row.location))}</p>`;
     el('weights').replaceChildren();values.forEach(weightRow);message('');sync();el('weights').querySelector('input')?.focus();
   }
   async function search(offset=0){
@@ -134,7 +134,9 @@
     const epoch=s.epoch,key=authKey();
     try{
       const data=await request('dbmt_label_weight_search',{...auth(),p_query:'',p_location:'가공장',p_product:'',p_offset:0});if(!current(epoch,key))return;
-      el('location').innerHTML=(data.locations||[]).map(name=>`<option>${esc(name)}</option>`).join('');el('location').value='가공장';
+      const locations = new Set((data.locations||[]).map(DBMTStockLocations.key).filter(Boolean));
+      el('location').replaceChildren(...Array.from(locations,name=>new Option(DBMTStockLocations.label(name),name)));
+      el('location').value='가공장';
       const pending=JSON.parse(sessionStorage.getItem(s.storageKey)||'null');
       if(pending){select(pending.item,pending.body.p_weights);s.pending=pending.body;el('location').value=pending.body.p_location;message('이전 분할의 저장 결과를 같은 요청 재시도로 확인해주세요.',true);}
     }catch(error){if(current(epoch,key))message(error.message||String(error),true);}

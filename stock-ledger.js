@@ -54,7 +54,8 @@ function sameOriginText(a, b){
 }
 
 function normalizeStockLocation(value){
-  return String(value || '').trim() || STOCK_LOCATION_DEFAULT;
+  const name = String(value || '').trim();
+  return (root.DBMTStockLocations?.key(name) ?? name) || STOCK_LOCATION_DEFAULT;
 }
 
 function stockLocationKey(value){
@@ -499,7 +500,7 @@ function filterRows(items, {status='재고', query='', location=''}={}){
     if(status==='재고' && !(row.stock>0.01 || row.stock<-0.005)) return false;
     if(status==='소진' && !(row.stock>=-0.005 && row.stock<=0.01)) return false;
     if(location && stockLocationKey(row.stockLocation)!==stockLocationKey(location)) return false;
-    return !q || (row.stockLocation+row.product+(row.brand||'')+(row.grade||'')+(row.packunit||'')+row.lot+(row.proddate||'')+row.origin+String(row.price||'')+(row.stockNote||'')+(row.stockRowId||'')).toLowerCase().includes(q);
+    return !q || ((root.DBMTStockLocations?.label(row.stockLocation) ?? row.stockLocation)+row.product+(row.brand||'')+(row.grade||'')+(row.packunit||'')+row.lot+(row.proddate||'')+row.origin+String(row.price||'')+(row.stockNote||'')+(row.stockRowId||'')).toLowerCase().includes(q);
   });
 }
 function summarize(items){

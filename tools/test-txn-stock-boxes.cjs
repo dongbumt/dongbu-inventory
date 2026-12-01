@@ -54,6 +54,7 @@ const context = {
   autoFillTxnPrice:()=>{},toast:()=>{},refreshBulkOutboundPrice:()=>{},updateBulkOutboundAmount:()=>{}
 };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'..','stock-locations.js'),'utf8'),context);
 for(const name of [
   'parseOptionalBoxCount','boxCountDisplay','availableStockForEdit','availableBoxesForEdit',
   'getTxnStockSearchOptions','stockPickerDisplayDate','stockPickerBoxLabel','refreshTxnStockPickerColumns',

@@ -2,9 +2,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),os=require('node:os');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const files=['stock-ledger.js','work-order-stock-groups.js','stock-receipt-view.js'];
+const files=['stock-locations.js','stock-ledger.js','work-order-stock-groups.js','stock-receipt-view.js'];
 const receipts=require('./pda-raw-receipt-fixture.cjs').map(row=>({...row,price:5300,amount:Math.round(row.weight*5300)}));
-const pure={window:{}};for(const file of files)vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),pure);
+const pure={};pure.window=pure;for(const file of files)vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),pure);
 const view=pure.window.DBMTStockReceiptView,ledger=pure.DBMTStockLedger;
 const stock=transactions=>ledger.rows(ledger.calculate(transactions));
 const group=transactions=>view.groupRows(stock(transactions),transactions);

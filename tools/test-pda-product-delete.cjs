@@ -14,7 +14,7 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.evaluate(markup=>{const template=document.createElement('template');template.innerHTML=markup;const panel=template.content.querySelector('#p-transactions');panel.classList.add('active');document.querySelector('main').append(panel);document.body.append(template.content.querySelector('#txn-pda-detail-dialog'));},html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-    for(const file of ['pda-transaction-summary.js','stock-ledger.js','label-layout.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
+    for(const file of ['pda-transaction-summary.js','stock-locations.js','stock-ledger.js','label-layout.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
     await page.addScriptTag({content:`
       const base={date:'2026-11-11',product:'돈사태(작업)',lot:'L12611114894030',origin:'국내산',packunit:'5KG',stockLocation:'가공장',stockRowId:'qa-source',weight:12,boxCount:1,trader:'동원홈푸드',price:7500,amount:90000,_isUser:true};
       const source={...base,id:'qa-source-tx',type:'생산입고',weight:500,boxCount:40,price:5000,_prodId:'qa-production'};

@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
     await page.evaluate(markup=>{const template=document.createElement('template');template.innerHTML=markup;const panel=template.content.querySelector('#p-transactions');panel.classList.add('active');document.querySelector('main').append(panel);},html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'pda-transaction-summary.js'),'utf8')});
-    await page.addScriptTag({content:fs.readFileSync(path.join(root,'stock-ledger.js'),'utf8')});
+    for(const file of ['stock-locations.js','stock-ledger.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
     await page.addScriptTag({content:`
       const seed={id:'qa-out-0',date:'2026-11-11',type:'출고',product:'돈사태(작업)',labelProductId:'qa-product',packunit:'5KG',origin:'국내산',storage:'냉동',lot:'L12611114894030',stockLocation:'가공장',stockRowId:'qa-source',
         trader:'동원홈푸드',traderId:'qa-old-customer',weight:12,boxCount:1,price:7500,amount:90000,note:'',stockUnitPrice:null,productionCost:null,_productionCostStatus:'pending',_pdaProvisional:true,_isUser:true,_pdaAction:'ship',_pdaRequestId:'qa-request',_pdaLabelId:'qa-label-0',_pdaCode:'qa-barcode-0'};

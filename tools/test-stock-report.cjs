@@ -10,7 +10,7 @@ const repo = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(repo, 'index.html'), 'utf8');
 const printSource = fs.readFileSync(path.join(repo, 'stock-report.js'), 'utf8');
 const auth = fs.readFileSync(path.join(repo, 'm02-auth.js'), 'utf8');
-const functions = ['stock-ledger.js','work-order-stock-groups.js','stock-receipt-view.js'].map(file=>fs.readFileSync(path.join(repo,file),'utf8')).join('\n') + '\nvar DBMTStockReceiptView=window.DBMTStockReceiptView;\n' + [
+const functions = ['stock-locations.js','stock-ledger.js','work-order-stock-groups.js','stock-receipt-view.js'].map(file=>fs.readFileSync(path.join(repo,file),'utf8')).join('\n') + '\nvar DBMTStockReceiptView=window.DBMTStockReceiptView;\n' + [
   'localDateString','normProdDate','priceKey','priceProductKey','samePriceText','samePriceProductText',
   'normalizeOriginName','originKey','sameOriginText','normalizeStockLocation','stockLocationKey','getTxnStockLocation',
   'parseAppNumber','stockPriceKey','stockDateKey','stockMapKey','sameStockIdentity','getTxnUnitPrice','getStockTxnProddate',
@@ -69,7 +69,8 @@ function harness(){
     elements[id] = {value:'', innerHTML:'', textContent:'', disabled:false, style:{}, classList:{add(){},remove(){}}};
   }
   elements['stock-filter-status'].value = '재고';
-  const context = {document:{getElementById:id=>elements[id]}, window:{}, elements, setTimeout, clearTimeout, performance, console};
+  const context = {document:{getElementById:id=>elements[id]}, elements, setTimeout, clearTimeout, performance, console};
+  context.window = context;
   vm.createContext(context);
   vm.runInContext(setup + functions + printSource, context);
   return context;

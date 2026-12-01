@@ -63,7 +63,7 @@
 
   function movementText(row){
     if(row.transactionType === '재고이동'){
-      return [row.fromLocation || '-', row.toLocation || '-'].join(' → ');
+      return [row.fromLocation, row.toLocation].map(v=>DBMTStockLocations.label(v) || '-').join(' → ');
     }
     return row.trader || '-';
   }

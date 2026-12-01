@@ -177,7 +177,8 @@
     </section>
   </main>
 
-  <script src="stock-ledger.js?v=20261126receiptorder1"></script>
+  <script src="stock-locations.js?v=20261201"></script>
+  <script src="stock-ledger.js?v=20261201locations"></script>
   <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
   <script src="work-order-stock-groups.js?v=20261119allocation1"></script>
   <script src="stock-receipt-view.js?v=20261123receiptdate1"></script>
@@ -252,7 +253,7 @@
     function prepareFilters(){
       const now=localDate(),from=monthStart();['tx-from','prod-from'].forEach(id=>{if(!document.getElementById(id).value)document.getElementById(id).value=from});['tx-to','prod-to'].forEach(id=>{if(!document.getElementById(id).value)document.getElementById(id).value=now});
       if(!document.getElementById('schedule-month').value)document.getElementById('schedule-month').value=now.slice(0,7);if(!document.getElementById('expense-month').value)document.getElementById('expense-month').value=now.slice(0,7);if(!document.getElementById('driver-week').value)document.getElementById('driver-week').value=monday(now);
-      const locations=[...new Set(stockRows.map(row=>row.stockLocation).filter(Boolean))].sort();document.getElementById('stock-location').innerHTML='<option value="">전체 지점</option>'+locations.map(v=>`<option>${text(v)}</option>`).join('');
+      const locations=[...new Set(stockRows.map(row=>row.stockLocation).filter(Boolean))].sort();document.getElementById('stock-location').innerHTML='<option value="">전체 지점</option>'+locations.map(v=>`<option value="${text(v)}">${text(DBMTStockLocations.label(v))}</option>`).join('');
       const categories=[...new Set(getAppData('expenseList').map(row=>String(row.category||'').trim()).filter(Boolean))].sort();document.getElementById('expense-category').innerHTML='<option value="">전체 카테고리</option>'+categories.map(v=>`<option>${text(v)}</option>`).join('');
     }
 
@@ -332,7 +333,7 @@
         const date=DBMTStockReceiptView.displayDate(row);
         return `<div class="row">
         <div class="row-top"><div class="row-title">${text(row.product||'-')}</div><div class="row-value ${DBMTStockReceiptView.hasNegative(row)?'warning':''}">${qty(row.stock)}kg</div></div>
-        <div class="meta"><span>${text(row.stockLocation)}</span><span>${text(row.origin||'-')}</span><span>LOT ${text(row.lot||'-')}</span>
+        <div class="meta"><span>${text(DBMTStockLocations.label(row.stockLocation))}</span><span>${text(row.origin||'-')}</span><span>LOT ${text(row.lot||'-')}</span>
           ${row.packunit?`<span>포장 ${text(row.packunit)}</span>`:''}
           ${date?`<span>${row.factoryProductionDate?'생산':'입고'} ${text(date)}</span>`:''}
           ${row.price?`<span>${money(row.price)}원/kg</span>`:''}<span>박스수 ${DBMTStockReceiptView.boxText(row.stockBoxes,'미기록')}</span>

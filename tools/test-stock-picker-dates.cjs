@@ -32,6 +32,7 @@ const helpers=['parseAppNumber','normProdDate','priceKey','priceProductKey','sam
   'bulkOutboundSourceKey','bulkOutboundRawAvailability','bulkOutboundAvailableGroup','bulkOutboundSearchKey','bulkOutboundSearchText','bulkOutboundStockLabel','getEditingTransaction','stockOptionFromTransaction','sameBulkOutboundStockOption','outboundStockOptionsForEdit','availableStockForEdit','availableBoxesForEdit','getTxnStockSearchOptions','selectTxnStock','workOrderStockOptions'];
 const pickerStart=html.indexOf('let txnStockPickerRows ='),pickerEnd=html.indexOf('function selectTxnStock(',pickerStart);
 const setup=`
+${fs.readFileSync(path.join(root,'stock-locations.js'),'utf8')}
 var userTransactions=${JSON.stringify(tx)},transactions=[...userTransactions],EXCEL_STOCK=[],labelProducts=[],STOCK_LOCATION_DEFAULT='가공장',STOCK_LOCATION_SECONDARY='물류창고',_stockMapCache=null,_editTxnId=null;
 var bulkOutboundStockOptionsCacheMap=null,bulkOutboundStockOptionsCacheRows=null,bulkOutboundShipmentOptionsSource=null,bulkOutboundShipmentOptionsCache=null,notices=[];
 function getTMoveFromLocation(){return ''}
@@ -198,7 +199,7 @@ async function checkPdaBulkOutbound(page){
   assert.equal(await choices.count(),5,'Only the matching PDA receipts collapse into a single picker row');
   assert.deepEqual(await choices.evaluateAll(rows=>rows.map(row=>Array.from(row.cells).slice(4,9).map(cell=>cell.innerText)).sort()),[
     ['2026-11-24','5,300원','가공장','37.33 KG','3 박스'],['2026-11-24','5,300원','가공장','4.00 KG','1 박스'],
-    ['2026-11-24','5,300원','물류창고','3.00 KG','1 박스'],['2026-11-24','5,361원','가공장','2.00 KG','1 박스'],
+    ['2026-11-24','5,300원','물류창고(한국푸드)','3.00 KG','1 박스'],['2026-11-24','5,361원','가공장','2.00 KG','1 박스'],
     ['2026-11-25','5,300원','가공장','1.00 KG','1 박스']
   ].sort());
   await page.evaluate(()=>closeTxnStockPicker(false));

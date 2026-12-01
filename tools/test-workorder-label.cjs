@@ -16,6 +16,7 @@ async function checkWorkOrderStockChoices(page){
       {...base,key:'choice-b',stockRowId:'source-b',proddate:'2026-10-02'},
       {...base,key:'choice-c',proddate:'2026-10-03'},
       {...base,key:'choice-a-logistics',stockRowId:'source-a',stockLocation:'물류창고',proddate:'2026-10-01'},
+      {...base,key:'choice-a-dongbu',stockRowId:'source-a',stockLocation:'물류창고(동부축산)',proddate:'2026-10-01'},
       {...base,key:'choice-a-external',stockRowId:'source-a',stockLocation:'외부창고',proddate:'2026-10-01'},
       {...base,key:'choice-other',lot:'LOT-OTHER',proddate:'2026-10-04'}];
     resetWorkOrderForm();addWorkOrderSourceRow();addWorkOrderSourceRow();
@@ -35,9 +36,11 @@ async function checkWorkOrderStockChoices(page){
   assert.ok((await shown()).includes('choice-b')&&(await shown()).includes('choice-c'),'Other receipts with the same product and LOT stay selectable');
   const location=page.locator('#tsp-search-location');
   assert.equal(await location.locator('option[value="물류창고"]').count(),0);
+  assert.equal(await location.locator('option[value="물류창고(동부축산)"]').count(),0);
   await location.selectOption('');
   assert.ok(!(await shown()).includes('choice-a-logistics'),'All locations excludes logistics stock even when the product and LOT match');
   assert.equal(await page.evaluate(()=>findWorkOrderStock('choice-a-logistics')),null);
+  assert.equal(await page.evaluate(()=>findWorkOrderStock('choice-a-dongbu')),null);
   await page.locator('#tsp-search-location').selectOption('외부창고');
   assert.ok((await shown()).includes('choice-a-external'),'Another location remains selectable');
   await page.evaluate(()=>closeTxnStockPicker(false));
@@ -76,6 +79,7 @@ async function checkWorkOrderStockChoices(page){
   await page.evaluate(()=>{closeTxnStockPicker(false);openTxnStockPicker('2026-10-01');});
   assert.ok((await shown()).includes('choice-a'),'Single transaction choices remain independent of the work-order draft');
   assert.ok((await shown()).includes('choice-a-logistics'),'Logistics stock remains available for shipment');
+  assert.ok((await shown()).includes('choice-a-dongbu'),'Dongbu logistics stock remains available for shipment');
   await page.evaluate(()=>{
     closeTxnStockPicker(false);
     const sourceStock=stocks.find(stock=>stock.key==='choice-a-logistics');
@@ -88,7 +92,7 @@ async function checkWorkOrderStockChoices(page){
   await page.evaluate(()=>{
     workOrders=workOrders.filter(order=>order.id!=='qa-historical-logistics');
     resetWorkOrderForm();
-    stocks=['가공장','물류창고'].flatMap(stockLocation=>[
+    stocks=['가공장','물류창고','물류창고(동부축산)'].flatMap(stockLocation=>[
       {product:'전각',origin:'미국산',lot:'CHUCK',key:'chuck-'+stockLocation,stockLocation,stock:85},
       {product:'한우지방',origin:'국내산',lot:'FAT',key:'fat-'+stockLocation,stockLocation,stock:15}
     ]);
@@ -122,6 +126,7 @@ const server=http.createServer((req,res)=>{
       document.getElementById('p-workorders').classList.add('active');
     },index);
     await page.addStyleTag({content:fs.readFileSync(path.join(repo,'styles/main.css'),'utf8')});
+    await page.addScriptTag({content:fs.readFileSync(path.join(repo,'stock-locations.js'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'label-weight.js'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'label-product-selection.js'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'work-order-blend.js'),'utf8')});
@@ -198,11 +203,13 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await openStock();await page.locator('#tsp-search-lot').fill('222');await page.locator('#tsp-search-lot').press('Enter');
     await openStock();await page.locator('#txn-stock-picker-modal').screenshot({path:path.join(artifacts,'stock-picker.png')});await page.locator('#tsp-search-all').press('Escape');
     assert.equal(await page.locator('.wo-source-row:first-child .wo-stock-key').inputValue(),'raw-2');
+    await page.waitForFunction(()=>document.activeElement?.matches('.wo-stock-search'));
     await page.locator('#wo-product').press('F4');assert.equal(await page.locator('#tpp-kind-product').getAttribute('aria-pressed'),'true');
     await page.locator('#tpp-search-brand').selectOption('B');await page.locator('#txn-product-picker-modal').screenshot({path:path.join(artifacts,'product-picker.png')});
     await page.locator('#tpp-result-body tr').dblclick();assert.equal(await page.locator('#wo-label-product-id').inputValue(),'prod-b');
     assert.equal(await page.locator('#wo-itemno').inputValue(),'202502930936');assert.equal(await page.locator('#wo-temptype').inputValue(),'냉장');
     assert.equal(await page.locator('#wo-lot').inputValue(),'LOT-222');
+    await page.waitForFunction(()=>document.activeElement?.id==='wo-origin');
     await primary.locator('.wo-input-box-count').fill('');
     const optionalBoxes=await page.evaluate(()=>collectWorkOrderForm());
     assert.equal(optionalBoxes.sourceInputs[0].boxCount==null,true,'An omitted box count is never interpreted as zero');

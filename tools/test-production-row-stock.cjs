@@ -23,7 +23,7 @@ const stockFunctions = [
   'parseAppNumber', 'stockPriceKey', 'stockDateKey', 'stockMapKey', 'sameStockIdentity', 'getTxnUnitPrice',
   'getStockTxnProddate', 'stockLedgerDateKey', 'parseOptionalBoxCount', 'boxCountDisplay', 'getStockMap', 'invalidateStockMap', 'htmlEscape', 'jsArg'
 ];
-const stockSource = fs.readFileSync(path.join(repo, 'stock-ledger.js'), 'utf8') + '\n' + stockFunctions.map(source).join('\n');
+const stockSource = ['stock-locations.js','stock-ledger.js'].map(file=>fs.readFileSync(path.join(repo,file),'utf8')).join('\n') + '\n' + stockFunctions.map(source).join('\n');
 const common = {
   product: '가상 돈등심 생산품', productId: 'qa-product', labelProductId: 'qa-product',
   origin: '국내산', lot: 'QA-LOT-0001', packunit: '5 KG', price: 6000,
@@ -296,14 +296,12 @@ async function testTransactionFlows(page, artifacts) {
     for (const id of ['p-transactions', 'stock-adjust-modal', 'stock-box-baseline-modal']) document.querySelector('main').append(template.content.querySelector('#' + id));
     document.getElementById('p-production').classList.remove('active');
     document.getElementById('p-transactions').classList.add('active');
-    for (const id of ['t-stock-location', 't-move-from', 't-move-to']) {
-      document.getElementById(id).innerHTML = '<option>가공장</option><option>물류창고</option>';
-    }
     document.getElementById('t-origin-managed').style.display = 'none';
     document.getElementById('t-origin-display').style.display = '';
   }, html);
   const names = [
     'getTProduct', 'getTOrigin', 'getTStorage', 'getTPackunit', 'getTLabelProductId', 'getTStockLocation',
+    'getKnownStockLocations', 'stockLocationOptionsHtml', 'refreshLocationSelectOptions',
     'getTMoveFromLocation', 'getTMoveToLocation', 'getEditingTransaction', 'stockOptionFromTransaction',
     'bulkOutboundIdentityKey', 'bulkOutboundKeyFromValues', 'bulkOutboundStockOptions', 'sameBulkOutboundStockOption',
     'outboundStockOptionsForEdit', 'availableStockForEdit', 'availableBoxesForEdit', 'ensureOutProductOption', 'bulkOutboundStockLabel',
@@ -332,7 +330,14 @@ async function testTransactionFlows(page, artifacts) {
     async function saveTransactionRows(rows){savedTransactionCalls.push(JSON.parse(JSON.stringify(rows)));invalidateStockMap();}
     async function sbRpc(name, body){adjustCalls.push({name,body});return {ok:true,transaction:body.p_record};}
     ${names.map(source).join('\n')}
+    refreshLocationSelectOptions();
   `});
+  for(const id of ['t-move-from','t-move-to']){
+    const options=await page.locator('#'+id+' option').evaluateAll(nodes=>nodes.map(node=>[node.value,node.textContent]));
+    assert.deepEqual(options.filter(([key])=>key.startsWith('물류창고')),[
+      ['물류창고','물류창고(한국푸드)'],['물류창고(동부축산)','물류창고(동부축산)']
+    ]);
+  }
   await page.evaluate(rows => {userTransactions = rows; userProdEntries = []; invalidateStockMap();}, [{...incoming('action-A', 30, '삼성 / 3mm'),boxCount:3}, {...incoming('action-B', 70, '일반 / 5mm'),boxCount:7}]);
   await page.evaluate(() => {
     document.getElementById('t-date').value = '2026-09-14';
@@ -425,6 +430,28 @@ async function testTransactionFlows(page, artifacts) {
   await page.evaluate(() => saveStockBoxBaseline());
   assert.equal(await page.evaluate(() => Object.values(getStockMap()).find(item=>item.stockRowId==='action-A').stockBoxes),4);
   assert.equal(await page.evaluate(() => savedTransactionCalls.at(-1).boxCountAfter),4);
+  const dongbu='물류창고(동부축산)';
+  for(const [from,to] of [['물류창고',dongbu],[dongbu,'물류창고']]){
+    const balances=await page.evaluate(async ({from,to})=>{
+      document.getElementById('t-type').value='재고이동';
+      document.getElementById('t-move-from').value=from;
+      const stock=bulkOutboundStockOptions().find(row=>row.stockRowId==='action-B'&&row.stockLocation===from);
+      selectTxnStock(stock.key);
+      document.getElementById('t-move-to').value=to;
+      document.getElementById('t-weight').value='13';
+      document.getElementById('t-box-count').value='1';
+      await addTransaction();
+      const movement=savedTransactionCalls.at(-1);
+      const affected=Object.values(getStockMap()).filter(row=>row.stockRowId==='action-B');
+      return {
+        move:[movement.fromLocation,movement.toLocation,movement.weight,movement.boxCount],
+        destination:affected.filter(row=>row.stockLocation===to).map(row=>[row.stock,row.stockBoxes]),
+        source:affected.filter(row=>row.stockLocation===from).reduce((sum,row)=>sum+Math.abs(row.stock)+Math.abs(row.stockBoxes),0),
+        factory:affected.find(row=>row.stockLocation==='가공장').stock
+      };
+    },{from,to});
+    assert.deepEqual(balances,{move:[from,to,13,1],destination:[[13,1]],source:0,factory:50});
+  }
   await page.screenshot({path: path.join(artifacts, 'transaction-stock-rows.png'), fullPage: true});
   console.log('PASS: actual single outbound, general use, branch transfer, bulk outbound and adjustment DOM save paths preserve row IDs and stock notes');
 }
@@ -600,7 +627,7 @@ async function testBrowser() {
     const extraFunctions = ['autoSetJobNo', 'getProdEntryNote', 'getProdJobType', 'makeProductionTxnId', 'getWeightedTxnPrice', 'getPriceFromLot'];
     if (html.includes('function normalizeSamsungMeta(')) extraFunctions.push('normalizeSamsungMeta');
     await page.addScriptTag({content: `
-      var STOCK_LOCATION_DEFAULT='가공장', EXCEL_STOCK=[], EXCEL_PROD=[], EXCEL_TRANSACTIONS=[], today='2026-09-13';
+      var STOCK_LOCATION_DEFAULT='가공장', STOCK_LOCATION_SECONDARY='물류창고', EXCEL_STOCK=[], EXCEL_PROD=[], EXCEL_TRANSACTIONS=[], today='2026-09-13';
       var userProdEntries=[], userTransactions=[], transactions=[], _stockMapCache=null, stockSearchDirty=true, stockQuerySnapshot=null;
       var labelProducts=[{id:'qa-product',name:${JSON.stringify(common.product)},packunit:'5 KG',origin:'국내산'}];
       var DBMT_PERF={record:()=>{}}, testSequence=0, saveCalls=[], notices=[], modalIds=[];

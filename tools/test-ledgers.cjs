@@ -46,12 +46,13 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
    window.showPage=(id,button)=>{document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active',p.id===id));document.querySelectorAll('.nav-tab').forEach(p=>p.classList.toggle('active',p===button));return DBMTLedgers.init(id==='p-customer-ledger'?'customer':'product');};
    window.confirm=()=>true;window.open=()=>({closed:false,opener:null,document:{write:html=>control.prints.push(html),close:()=>{}},focus:()=>{},print:()=>{}});
   },snapshot);
-  for(const file of ['stock-ledger.js','ledger-model.js','ledgers.js'])await page.addScriptTag({content:fs.readFileSync(path.join(repo,file),'utf8')});
+  for(const file of ['stock-locations.js','stock-ledger.js','ledger-model.js','ledgers.js'])await page.addScriptTag({content:fs.readFileSync(path.join(repo,file),'utf8')});
   await page.locator('#nav-customer-ledger').click();await page.waitForFunction(()=>!document.querySelector('#cl-entity').disabled);
   await page.locator('#cl-from').fill('2026-11-01');await page.locator('#cl-to').fill('2026-11-12');
   await page.locator('#cl-entity').fill('테스트');await page.locator('#cl-suggestions button').click();
   assert.match(await page.locator('#cl-message').textContent(),/기초잔액 미등록/);assert.match(await page.locator('#cl-totals').textContent(),/500원/);
   await page.locator('#cl-finance summary').click();await page.locator('#cl-opening-ar').fill('500');await page.locator('#cl-opening-ap').fill('200');await page.locator('#cl-entry-amount').fill('100');
+  await page.locator('#cl-entry-date').fill('2026-11-12');
   await page.locator('[data-ledger-action="save-account"]').click();await page.waitForFunction(()=>document.querySelector('#cl-message').textContent.includes('서버 저장을 완료'));
   assert.equal(await page.locator('#cl-entry-amount').inputValue(),'100','saving opening balance preserves the separate cash draft');assert.match(await page.locator('#cl-totals').textContent(),/800원/);
   await page.evaluate(()=>control.throwAfterSave=true);await page.locator('[data-ledger-action="save-entry"]').click();await page.waitForFunction(()=>document.querySelector('#cl-message').textContent.includes('lost network response'));
