@@ -158,11 +158,36 @@ async function browserCheck(){
     assert.equal(await button('stock','rib').textContent(),'7 kg');
     assert.equal(await issues.count(),2);
     assert.equal(await button('review').count(),0);
+    const raw={id:'raw',kind:'원료육',name:'돈등심',productCode:'QA-RAW',brand:'테스트브랜드'};
+    const finished={id:'finished',kind:'제품',name:raw.name,productCode:'QA-FIN'};
+    const note='원물 납품처';
+    const rawSnapshot={ok:true,products:[raw,finished,{...raw,id:'retired',productCode:'QA-OLD',isActive:false}],
+      specs:[{...specs[2],id:'rawSpec'},{...specs[1],sales_product_id:finished.id,sales_product_name:finished.name,preset:note}],
+      ledger:[
+        tx('raw-in','입고','raw-source',100,'',{product:raw.name,labelProductId:'',productId:raw.id,note}),
+        sale('raw-out','raw-source',22,'',{product:raw.name,labelProductId:''}),
+        tx('fin-in','생산입고','finished-source',10,note,{product:finished.name,labelProductId:finished.id}),
+        sale('fin-out','finished-source',4,note,{product:finished.name,labelProductId:finished.id})
+      ]};
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},rawSnapshot);
+    await button('settings','rawSpec').click();await el('sku-query').fill(raw.name);
+    assert.deepEqual((await el('sku').locator('option').evaluateAll(os=>os.map(o=>o.value))).sort(),['','finished','raw']);
+    assert.match(await el('sku').locator('[value="raw"]').textContent(),/원료육|원물/);
+    assert.match(await el('sku').locator('[value="finished"]').textContent(),/제품/);
+    await el('sku-query').fill('원물');
+    assert.deepEqual(await el('sku').locator('option').evaluateAll(os=>os.map(o=>o.value)),['','raw']);
+    await el('sku-query').fill(raw.productCode);await el('sku').selectOption(raw.id);await el('preset').fill(note);
+    await button('save-map').click();
+    assert.equal(await page.evaluate(()=>remote.specs[0].sales_product_id),raw.id);
+    assert.equal(await button('stock','rawSpec').textContent(),'78 kg');
+    assert.equal(await button('sales','rawSpec').textContent(),'22 kg');
+    assert.equal(await button('stock','rib').textContent(),'6 kg');
+    assert.equal(await button('sales','rib').textContent(),'4 kg');
     await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
     assert.equal(await button('settings').count(),0);
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});
     assert.equal(await el('rows').textContent(),'');
-    console.log('PASS: browser report, sales/stock drilldown, confirm typo alias, rep filter, initial SKU mapping, monthly selection, permission and session cleanup.');
+    console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, finished and raw SKU selection, same-name stock separation, inactive SKU exclusion, monthly selection, permissions.');
   }finally{await browser.close();}
 }
 browserCheck().catch(error=>{console.error(error);process.exitCode=1;});

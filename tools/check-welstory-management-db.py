@@ -1,6 +1,5 @@
 """Verify the management RPCs with a temporary user and fixtures. Everything rolls back."""
 import argparse
-import json
 import time
 import uuid
 from pathlib import Path
@@ -52,11 +51,16 @@ def check(conn):
     first = spec(customer,'목전지(갈비)','삼성웰스토리')
     second = spec('QA 거 래 처'+uid,'목전지(제육)','삼성 웰스토리')
     third = spec(customer,'기타','직납')
+    raw_spec = spec(customer,'목전지 원물','삼성웰스토리')
     sku = 'wsm-product-'+uid
     product_name = 'QA 목전지 '+uid
     conn.execute("update public.app_data set payload=payload||%s where key='labelProducts'",
                  (Jsonb([dict(id=sku,name=product_name,kind='제품',brand='QA',secretCost=1234),
-                        dict(id=sku+'raw',name=product_name,kind='원료육')]),))
+                        dict(id=sku+'raw',name=product_name,kind='원료육',brand='원물브랜드'),
+                        dict(id=sku+'legacy',name=product_name),
+                        dict(id=sku+'blank',name=product_name,kind=' '),
+                        dict(id=sku+'inactive',name=product_name,kind='원료육',isActive=False),
+                        dict(id=sku+'other',name=product_name,kind='부자재')]),))
     def write(item, preset, aliases, revision=0, product=sku):
         return rpc('save_welstory_mapping',token,item,product,preset,aliases,revision)
     rep = lambda item,name,rev: rpc('save_welstory_rep',token,item,name,rev)
@@ -64,7 +68,10 @@ def check(conn):
     conn.execute("update public.erp_role_permissions set can_view=false where menu_code='production' and role_id=%s", (role,))
     conn.execute("update public.erp_role_permissions set can_update=true where menu_code='welstory_management' and role_id=%s", (role,))
     reject(lambda:write(third,'푸드박스',[]),'삼성웰스토리 제품스펙')
-    reject(lambda:write(first,'푸드박스',[],product=sku+'raw'),'납품 제품')
+    for suffix in ['inactive','other','unknown']:
+        reject(lambda:write(raw_spec,'푸드박스',[],product=sku+suffix),'납품 품목')
+    for rev,suffix in enumerate(['legacy','blank','raw']):
+        assert write(raw_spec,'푸드박스(갈비)',[],rev,product=sku+suffix)['mapping_revision']==rev+1
     assert write(first,'푸드박스(갈비)',['푸드박스갈비'])['mapping_revision']==1
     reject(lambda:write(first,'푸드박스(갈비)',[]),'다른 사용자')
     reject(lambda:write(second,'푸드박스（갈비）',[]),'이미 사용')
@@ -92,7 +99,9 @@ def check(conn):
         movement('_prod','생산입고',100,product_name,'개별 담당',labelProductId=sku,stockRowId=source,stockNote='푸드박스(갈비)',welstorySpecId=str(first),_prodId=production),
         movement('_ship','출고',70,product_name,'삼성(평택센터)',labelProductId=sku,stockRowId=source,stockNote='푸드박스(갈비)'),
         movement('_changed','출고',10,'원본과 다른 옛 이름','테스트 비공개 납품처',stockRowId=source),
-        movement('_unassigned','출고',2,'다른 상품','삼성(광주센터)')]
+        movement('_unassigned','출고',2,'다른 상품','삼성(광주센터)'),
+        movement('_raw_in','입고',30,product_name,'원물 매입처',productId=sku+'raw',stockRowId=source+'raw',stockNote='푸드박스(갈비) 입고'),
+        movement('_raw_out','출고',12,product_name,'삼성(평택센터)',productId=sku+'raw',stockRowId=source+'raw')]
     hidden=movement('_secret','출고',7,'비공개 제품','다른 거래처')
     start=time.monotonic()
     snapshot=rpc('get_welstory_management',token)
@@ -106,8 +115,15 @@ def check(conn):
     assert all(i in records for i in collect) and hidden not in records
     assert records[collect[0]]['welstorySpecId']==str(first) and records[collect[0]]['stockNote']=='푸드박스(갈비)'
     assert records[collect[1]]['trader']=='삼성(평택센터)' and 'trader' not in records[collect[2]]
+    assert spec_map[str(raw_spec)]['sales_product_id']==sku+'raw'
+    assert records[collect[4]]['stockNote']=='푸드박스(갈비) 입고'
+    assert all(records[i]['labelProductId']==sku+'raw' and records[i]['stockRowId']==source+'raw' for i in collect[4:])
     assert all('amount' not in records[i] and 'price' not in records[i] and '_serverAudit' not in records[i] for i in collect)
-    assert all(p.get('kind')=='제품' and 'secretCost' not in p for p in snapshot['products'])
+    catalog={p['id']:p for p in snapshot['products']}
+    assert all(p['kind'] in ('제품','원료육') and 'secretCost' not in p for p in catalog.values())
+    assert catalog[sku]['kind']=='제품' and catalog[sku+'raw']['brand']=='원물브랜드'
+    assert all(catalog[sku+s]['kind']=='원료육' for s in ('raw','legacy','blank','inactive'))
+    assert catalog[sku+'inactive']['isActive'] is False and sku+'other' not in catalog
     assert write(first,'',[],1,product='')['mapping_revision']==2
     assert conn.execute('select stock_qty from public.product_specs where id=%s',(first,)).fetchone()[0]==567
     assert write(second,'푸드박스(갈비)',[],1)['ok']
@@ -117,7 +133,7 @@ def check(conn):
     assert not any(p['spec_id']==str(second) for p in rpc('get_welstory_presets',token)['presets'])
     for name in ['welstory_private.spec_links','welstory_private.account_reps']:
         assert conn.execute("select has_table_privilege('anon',%s,'select') or has_table_privilege('authenticated',%s,'update')",(name,name)).fetchone()[0] is False
-    print(f'PASS: authorized isolated snapshots, conflicts, stale revisions, aliases, account sharing, cleared mappings, private grants. {len(snapshot["ledger"])} ledger rows, {len(json.dumps(snapshot,ensure_ascii=False).encode()):,} bytes, {elapsed:.2f}s.')
+    print(f'PASS: raw and finished items, receipt/dispatch identity, legacy kinds, inactive/unknown rejection, authorized snapshots, conflicts, revisions and grants. {len(snapshot["ledger"])} ledger rows, {elapsed:.2f}s.')
 
 
 if __name__=='__main__':
@@ -130,8 +146,10 @@ if __name__=='__main__':
             conn.execute('set local role postgres')
             conn.execute("set local lock_timeout='5s'")
             if not args.deployed:
-                for name in ['*_welstory_spec_management.sql','*_welstory_snapshot_mode_validation.sql']:
-                    conn.execute(next(migrations.glob(name)).read_text(encoding='utf-8'))
+                if not conn.execute("select to_regprocedure('welstory_private.snapshot(text,boolean)')").fetchone()[0]:
+                    for name in ['*_welstory_spec_management.sql','*_welstory_snapshot_mode_validation.sql']:
+                        conn.execute(next(migrations.glob(name)).read_text(encoding='utf-8'))
+                conn.execute(next(migrations.glob('*_welstory_raw_delivery_items.sql')).read_text(encoding='utf-8'))
             check(conn)
         finally:
             conn.rollback()

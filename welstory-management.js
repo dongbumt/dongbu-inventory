@@ -137,17 +137,18 @@
         const valid=can('update')&&issue.memo&&(!issue.ambiguous||issue.overlappingPresets)&&!issue.explicit&&issue.options.length;
         const control=valid?(issue.overlappingPresets?'여러 스펙과 일치 · ':'')+'<select aria-label="연결할 스펙 선택" data-ws-issue="'+i+'"><option value="">선택</option>'+
           issue.options.map(s=>'<option value="'+esc(s.id)+'">'+esc(specLabel(s))+'</option>').join('')+'</select> '+btn('review','별칭 검토','data-index="'+i+'"'):
-          (issue.ambiguous?'여러 스펙과 일치':!issue.options.length?'납품 제품 연결 필요':!issue.memo?'원본 비고 확인':'연결 확인 필요');
+          (issue.ambiguous?'여러 스펙과 일치':!issue.options.length?'납품 품목 연결 필요':!issue.memo?'원본 비고 확인':'연결 확인 필요');
         return '<tr><td>'+esc(issue.productName||'—')+'</td><td>'+esc(issue.memo||'비고 없음')+'</td><td>'+qty(issue.sales)+' kg</td><td>'+qty(issue.stock)+' kg</td><td>'+control+'</td></tr>';
       }).join('')+'</tbody></table></div>';
   }
   function specLabel(s){return [s.trader,s.material,s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].filter(Boolean).join(' · ');}
   function fillProducts(){
     const query=model.key(el('sku-query').value),selected=state.editor.product;
-    const list=state.data.products.filter(p=>p.kind==='제품' && (String(p.id)===selected ||
-      (p.isActive!==false && (!query || [p.name,p.productCode,p.brand,p.origin,p.packunit,p.grade].some(v=>model.key(v).includes(query))))));
+    const list=state.data.products.filter(p=>String(p.id)===selected ||
+      (p.isActive!==false && (!query || [p.name,p.productCode,p.brand,p.origin,p.packunit,p.grade,p.kind,
+        p.kind==='원료육'?'원물':''].some(v=>model.key(v).includes(query)))));
     const select=el('sku');
-    select.innerHTML='<option value="">납품 제품 선택</option>'+list.map(p=>'<option value="'+esc(p.id)+'">'+esc(
+    select.innerHTML='<option value="">납품 품목 선택</option>'+list.map(p=>'<option value="'+esc(p.id)+'">['+esc(p.kind)+'] '+esc(
       [p.name,p.productCode,p.brand,p.origin,p.packunit,p.grade,p.isActive===false?'중지':''].filter(Boolean).join(' · '))+'</option>').join('');
     if(selected&&!list.some(p=>String(p.id)===selected)){
       const spec=state.data.specs.find(s=>String(s.id)===state.editor.id);
@@ -175,13 +176,13 @@
     const aliases=[...(s.aliases||[])];
     if(alias&&!aliases.some(a=>model.key(a)===model.key(alias)))aliases.push(alias);
     box.innerHTML='<div class="ws-list-head"><strong>'+esc(specLabel(s))+'</strong>'+btn('close-editor','닫기')+'</div>'+
-      '<div class="ws-edit-grid">'+label('납품 제품 검색','<input data-ws-el="sku-query" type="search" placeholder="제품명·품목코드·브랜드">')+
-      label('납품 제품','<select data-ws-el="sku"></select>')+
+      '<div class="ws-edit-grid">'+label('납품 품목 검색','<input data-ws-el="sku-query" type="search" placeholder="품목명·품목코드·브랜드">')+
+      label('납품 품목','<select data-ws-el="sku"></select>')+
       label('표준 재고 비고','<input data-ws-el="preset" list="ws-observed-notes" maxlength="160" value="'+esc(s.preset||'')+'" placeholder="예: 푸드박스(제육)"><datalist id="ws-observed-notes" data-ws-el="observed"></datalist>')+
       label('기존 비고 별칭 (한 줄에 하나)','<textarea rows="2" maxlength="4000" data-ws-el="aliases" placeholder="예: 푸드박스제육">'+esc(aliases.join('\n'))+'</textarea>')+
-      '</div><p class="ws-rule-scope">선택한 제품의 재고 비고에 표준 재고 비고가 포함되면 연결됩니다. 예: 푸드박스(제육) → 푸드박스(제육) 12월 납품분</p>'+
-      (alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 제품에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
-      '<div class="ws-actions">'+btn('save-map','제품·비고 연결 저장')+
+      '</div><p class="ws-rule-scope">선택한 품목의 재고 비고에 표준 재고 비고가 포함되면 연결됩니다. 예: 푸드박스(제육) → 푸드박스(제육) 12월 납품분</p>'+
+      (alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 품목에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
+      '<div class="ws-actions">'+btn('save-map','품목·비고 연결 저장')+
       (s.sales_product_id?btn('remove-map','연결 해제'):'')+'</div>';
     fillProducts();fillObserved();
     box.scrollIntoView?.({block:'nearest'});(alias?el('aliases'):el('sku-query')).focus();
@@ -219,12 +220,12 @@
     const args={p_token:session,p_spec_id:editor.id};
     if(rep){args.p_rep=el('rep-input').value.trim();args.p_revision=editor.repRevision;}
     else{
-      if(remove&&!root.confirm('이 스펙의 납품 제품과 비고 연결을 해제할까요?'))return;
+      if(remove&&!root.confirm('이 스펙의 납품 품목과 비고 연결을 해제할까요?'))return;
       args.p_product_id=remove?'':el('sku').value;
       args.p_preset=remove?'':el('preset').value.trim();
       args.p_aliases=remove?[]:el('aliases').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
       args.p_revision=editor.mappingRevision;
-      if(!remove && (!args.p_product_id||!args.p_preset)){message('납품 제품을 선택하고 표준 비고를 입력해주세요.',true);return;}
+      if(!remove && (!args.p_product_id||!args.p_preset)){message('납품 품목을 선택하고 표준 비고를 입력해주세요.',true);return;}
     }
     state.saving=true;el('editor').inert=true;message('저장 중…');
     try{
