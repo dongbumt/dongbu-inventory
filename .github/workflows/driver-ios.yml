@@ -1,0 +1,34 @@
+name: 배송기사 iOS 앱 빌드
+
+on:
+  push:
+    paths:
+      - 'apps/driver-ios/**'
+      - '.github/workflows/driver-ios.yml'
+  pull_request:
+    paths:
+      - 'apps/driver-ios/**'
+      - '.github/workflows/driver-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: iOS 시뮬레이터 빌드
+        run: >-
+          xcodebuild
+          -project apps/driver-ios/DriverAttendance.xcodeproj
+          -scheme DriverAttendance
+          -configuration Debug
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/driver-attendance"
+          CODE_SIGNING_ALLOWED=NO
+          build

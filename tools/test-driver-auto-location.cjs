@@ -21,7 +21,8 @@ const server = http.createServer((request,response) => {
 });
 
 async function testDriver(browser,driverUrl){
-  const base = new URL('.',driverUrl);
+  const base = new URL('.',driverUrl), webUrl = new URL(driverUrl);
+  webUrl.searchParams.set('native','1');
   const context = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
   const page = await context.newPage(), errors = [], requests = [], recordedLocations = [];
   page.setDefaultTimeout(9000);
@@ -93,7 +94,7 @@ async function testDriver(browser,driverUrl){
     });
 
     await page.clock.install({time:new Date(timestamp)});
-    await page.goto(driverUrl);
+    await page.goto(webUrl.href);
     const records = () => requests.filter(request => request.name==='dbmt_driver_record_location');
     const gpsCount = () => page.evaluate(() => qaGps.counts.gps);
     const status = page.locator('#auto-location-status');
@@ -255,6 +256,189 @@ async function testDriver(browser,driverUrl){
     console.log('PASS: driver automatic GPS requires a confirmed open shift, visible and online state, ten-minute samples across resume/reload, no backfill, and stops on clock-out, logout or revoked access.');
   } finally {
     allowClockOut?.();
+    await context.close();
+  }
+}
+
+async function testNativeDriver(browser,driverUrl,platform){
+  const nativeUrl = new URL(driverUrl), base = new URL('.',driverUrl);
+  nativeUrl.searchParams.set('native','1');
+  const context = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  const page = await context.newPage(), errors = [], clockRequests = [];
+  const sessionToken = 'ab'.repeat(32);
+  const clockReturnsAttendanceId = platform==='android';
+  const attendanceId = number => `10000000-2000-4000-8000-${String(number).padStart(12,'0')}`;
+  const nativeShift = number => ({...shift(number),id:attendanceId(number)});
+  page.setDefaultTimeout(9000);
+  let current = null, rejectClock = true, recordRequests = 0, expired = false;
+  let stateGate = null, releaseState, clockGate = null, releaseClock;
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', dialog => dialog.accept());
+
+  try {
+    await context.addInitScript(platform=>{
+      let visible = true, gps = 0;
+      const messages = [];
+      const bridge = {postMessage(value){messages.push(JSON.parse(value));}};
+      if(platform==='android') window.DBMTDriverNative = bridge;
+      else window.webkit = {messageHandlers:{DBMTDriverNative:bridge}};
+      Object.defineProperty(document,'visibilityState',{get:()=>visible?'visible':'hidden'});
+      Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition(success){
+        gps++;
+        queueMicrotask(()=>success({coords:{latitude:37.512345,longitude:127.012345,accuracy:9},timestamp:Date.now()}));
+      }}});
+      window.qaNative = {
+        messages,
+        gps:()=>gps,
+        visible(value){visible=value;document.dispatchEvent(new Event('visibilitychange'));},
+        showStatus(detail){window.dispatchEvent(new CustomEvent('dbmt-native-tracking-status',{detail}));}
+      };
+    },platform);
+
+    await context.route('**/*', async route=>{
+      const request = route.request(), url = new URL(request.url());
+      if(url.origin===base.origin&&url.pathname.startsWith(base.pathname)&&request.method()==='GET')return route.continue();
+      if(url.hostname==='api.bigdatacloud.net')return route.fulfill({json:{principalSubdivision:'경기도',city:'테스트시'}});
+      const name = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/)?.[1];
+      if(!name||request.method()!=='POST')return route.abort();
+      if(name==='dbmt_driver_login')return route.fulfill({json:{ok:true,token:sessionToken}});
+      if(name==='dbmt_driver_logout')return route.fulfill({json:{ok:true}});
+      if(name==='dbmt_temperature_record_list')return route.fulfill({json:{records:[]}});
+      if(name==='dbmt_driver_state'){
+        const snapshot=current;
+        if(stateGate)await stateGate;
+        if(expired)return route.fulfill({status:401,json:{code:'28000',message:'로그인이 만료되었습니다.'}});
+        return route.fulfill({json:{ok:true,account:{id:'qa-driver-id',employeeName:'테스트 기사'},current:snapshot,weekStart:'2026-11-30',todayEvents:[],weekEntries:[]}});
+      }
+      if(name==='dbmt_driver_clock'){
+        const body=request.postDataJSON();
+        clockRequests.push(body);
+        if(clockGate)await clockGate;
+        if(rejectClock)return route.fulfill({status:400,json:{message:'테스트 근태 저장 거절'}});
+        current=body.p_action==='start'?nativeShift(1):null;
+        const result={ok:true,message:'저장 완료'};
+        if(clockReturnsAttendanceId&&current)result.attendanceId=current.id;
+        return route.fulfill({json:result});
+      }
+      if(name==='dbmt_driver_record_location')recordRequests++;
+      else errors.push(`Unexpected native-view RPC: ${name}`);
+      return route.abort();
+    });
+
+    await page.clock.install({time:new Date(timestamp)});
+    await page.goto(nativeUrl.href);
+    const login = async()=>{
+      await page.locator('#login-id').fill('qa-driver');
+      await page.locator('#login-password').fill('0123');
+      await page.locator('#login-btn').click();
+      await page.locator('#app-view').waitFor({state:'visible'});
+    };
+    const clock = page.locator('#clock-btn'), status = page.locator('#auto-location-status');
+    const gps = ()=>page.evaluate(()=>qaNative.gps());
+    const messages = type=>page.evaluate(type=>qaNative.messages.filter(message=>message.type===type),type);
+    const waitMessage = (type,count)=>page.waitForFunction(({type,count})=>qaNative.messages.filter(message=>message.type===type).length>=count,{type,count});
+    const requestState = ()=>page.waitForRequest(request=>request.url().endsWith('/dbmt_driver_state'));
+    const waitClock = label=>page.waitForFunction(label=>document.querySelector('#clock-btn').textContent===label&&!document.querySelector('#clock-btn').disabled,label);
+
+    await login();
+    assert.equal((await messages('start')).length,0,'Native GPS must stay stopped while off duty');
+    assert.equal(await gps(),0);
+    await clock.click();
+    await waitClock('출근 등록');
+    assert.match(await page.locator('#clock-message').textContent(),/테스트 근태 저장 거절/);
+    assert.equal((await messages('start')).length,0,'A rejected clock-in cannot start native GPS');
+
+    rejectClock=false;
+    stateGate=new Promise(resolve=>{releaseState=resolve;});
+    clockGate=new Promise(resolve=>{releaseClock=resolve;});
+    const confirmedStart=requestState();
+    const pendingStart=page.waitForRequest(request=>request.url().endsWith('/dbmt_driver_clock')&&request.postDataJSON()?.p_action==='start');
+    await clock.click();
+    await pendingStart;
+    assert.equal((await messages('start')).length,0,'No location collection before the ERP accepts clock-in');
+    releaseClock(); clockGate=null;
+    await confirmedStart;
+    if(clockReturnsAttendanceId)await waitMessage('start',1);
+    else assert.equal((await messages('start')).length,0,'Wait for the state RPC if clock-in does not return the confirmed shift ID');
+    releaseState(); stateGate=null;
+    await waitMessage('start',1);
+    await waitClock('퇴근 등록');
+    const start=(await messages('start')).at(-1);
+    assert.equal(start.attendanceId,attendanceId(1));
+    assert.equal(start.token,sessionToken);
+    assert.equal(clockRequests.at(-1).p_latitude,37.512345,'The shell still records the clock-in’s manual fix');
+
+    await page.evaluate(attendanceId=>qaNative.showStatus({state:'permission_required',attendanceId}),start.attendanceId);
+    await page.locator('#auto-location-retry').click();
+    await page.waitForFunction(()=>qaNative.messages.some(message=>message.type==='start'&&message.interactive===true));
+    const retry=(await messages('start')).at(-1);
+    assert.equal(retry.attendanceId,start.attendanceId);
+    assert.equal(retry.token,start.token);
+    await page.evaluate(detail=>qaNative.showStatus(detail),{state:'tracking',recordedAt:timestamp,attendanceId:start.attendanceId});
+    await page.waitForFunction(()=>document.querySelector('#auto-location-status').textContent.includes('09:42'));
+    assert(await status.isVisible());
+    const beforeHidden=await gps(), stopsWhileWorking=(await messages('stop')).length;
+    await page.evaluate(()=>{qaNative.visible(false);window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('offline'));});
+    await page.clock.fastForward(2*elapsedInterval);
+    assert.equal((await messages('stop')).length,stopsWhileWorking,'Hiding or losing connectivity cannot stop a native shift');
+    assert.equal(await gps(),beforeHidden,'Only the native collector requests automatic GPS fixes');
+    assert.equal(recordRequests,0);
+    await page.evaluate(()=>{window.dispatchEvent(new Event('pageshow'));qaNative.visible(true);window.dispatchEvent(new Event('online'));});
+    await waitClock('퇴근 등록');
+
+    rejectClock=true;
+    await clock.click();
+    await waitClock('퇴근 등록');
+    assert.match(await page.locator('#clock-message').textContent(),/테스트 근태 저장 거절/);
+    assert.equal((await messages('stop')).length,stopsWhileWorking,'A rejected clock-out keeps the native shift active');
+    rejectClock=false;
+    clockGate=new Promise(resolve=>{releaseClock=resolve;});
+    const pendingEnd=page.waitForRequest(request=>request.url().endsWith('/dbmt_driver_clock')&&request.postDataJSON()?.p_action==='end');
+    await clock.click();
+    await pendingEnd;
+    assert.equal((await messages('stop')).length,stopsWhileWorking,'Wait for clock-out to be accepted before stopping the collector');
+    releaseClock(); clockGate=null;
+    await waitMessage('stop',stopsWhileWorking+1);
+    await waitClock('출근 등록');
+    assert.equal(recordRequests,0);
+
+    current={...nativeShift(2),source:'admin'};
+    await page.reload();
+    await page.locator('#app-view').waitFor({state:'visible'});
+    await waitMessage('stop',1);
+    assert.equal((await messages('start')).length,0,'Attendance entered by the office cannot start native collection');
+
+    current=nativeShift(3);
+    const restore=requestState();
+    await page.reload();
+    await restore;
+    await waitMessage('start',1);
+    assert.equal((await messages('start')).at(-1).attendanceId,attendanceId(3));
+    const startsBeforeLogout=(await messages('start')).length, stopsBeforeLogout=(await messages('stop')).length;
+    stateGate=new Promise(resolve=>{releaseState=resolve;});
+    const stale=requestState();
+    await page.evaluate(()=>{qaNative.visible(false);qaNative.visible(true);});
+    await stale;
+    await page.locator('#logout-btn').click();
+    await waitMessage('stop',stopsBeforeLogout+1);
+    releaseState(); stateGate=null;
+    await page.locator('#login-view').waitFor({state:'visible'});
+    await page.clock.fastForward(elapsedInterval);
+    assert.equal((await messages('start')).length,startsBeforeLogout,'A late response cannot start a logged-out shift');
+
+    await login();
+    await waitMessage('start',startsBeforeLogout+1);
+    const stopsBeforeExpiry=(await messages('stop')).length;
+    expired=true;
+    await page.evaluate(()=>{qaNative.visible(false);qaNative.visible(true);});
+    await waitMessage('stop',stopsBeforeExpiry+1);
+    await page.locator('#login-view').waitFor({state:'visible'});
+    assert.equal(recordRequests,0,'The web page never writes automatic points when the native bridge is available');
+    assert.deepEqual(errors,[]);
+    console.log(`PASS: ${platform} native-view bridge starts only verified mobile shifts, survives hidden state, reports Seoul recording time, and stops on confirmed clock-out or session loss.`);
+  } finally {
+    releaseState?.();
+    releaseClock?.();
     await context.close();
   }
 }
@@ -514,6 +698,8 @@ async function testOffice(browser,index,officeUrl){
   const browser=await chromium.launch({headless:true,executablePath});
   try {
     await testDriver(browser,url);
+    await testNativeDriver(browser,url,'android');
+    await testNativeDriver(browser,url,'ios');
     const officeUrl=process.env.DBMT_DRIVER_TRACKING_OFFICE_URL;
     let index=fs.readFileSync(path.join(repo,'index.html'),'utf8');
     if(officeUrl){

@@ -1,0 +1,177 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        D8B711EE0000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8B711EE0000000000000006 /* AppDelegate.swift */; };
+        D8B711EE0000000000000002 /* DriverViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8B711EE0000000000000007 /* DriverViewController.swift */; };
+        D8B711EE0000000000000003 /* DriverLocationTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8B711EE0000000000000008 /* DriverLocationTracker.swift */; };
+        D8B711EE0000000000000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D8B711EE000000000000000A /* Assets.xcassets */; };
+        D8B711EE0000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D8B711EE000000000000001A /* PrivacyInfo.xcprivacy */; };
+
+        D8B711EE0000000000000006 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+        D8B711EE0000000000000007 /* DriverViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverViewController.swift; sourceTree = "<group>"; };
+        D8B711EE0000000000000008 /* DriverLocationTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverLocationTracker.swift; sourceTree = "<group>"; };
+        D8B711EE0000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        D8B711EE000000000000000A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+        D8B711EE000000000000000B /* DriverAttendance.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DriverAttendance.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        D8B711EE000000000000001A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+
+        D8B711EE000000000000000C = {
+            isa = PBXGroup;
+            children = (D8B711EE000000000000000D /* DriverAttendance */, D8B711EE000000000000000E /* Products */,);
+            sourceTree = "<group>";
+        };
+        D8B711EE000000000000000D /* DriverAttendance */ = {
+            isa = PBXGroup;
+            children = (
+                D8B711EE0000000000000006 /* AppDelegate.swift */,
+                D8B711EE0000000000000007 /* DriverViewController.swift */,
+                D8B711EE0000000000000008 /* DriverLocationTracker.swift */,
+                D8B711EE0000000000000009 /* Info.plist */,
+                D8B711EE000000000000000A /* Assets.xcassets */,
+                D8B711EE000000000000001A /* PrivacyInfo.xcprivacy */,
+            );
+            path = DriverAttendance;
+            sourceTree = "<group>";
+        };
+        D8B711EE000000000000000E /* Products */ = {
+            isa = PBXGroup;
+            children = (D8B711EE000000000000000B /* DriverAttendance.app */,);
+            name = Products;
+            sourceTree = "<group>";
+        };
+
+        D8B711EE000000000000000F /* Sources */ = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (
+                D8B711EE0000000000000001 /* AppDelegate.swift in Sources */,
+                D8B711EE0000000000000002 /* DriverViewController.swift in Sources */,
+                D8B711EE0000000000000003 /* DriverLocationTracker.swift in Sources */,
+            );
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        D8B711EE0000000000000010 /* Frameworks */ = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        D8B711EE0000000000000011 /* Resources */ = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (
+                D8B711EE0000000000000004 /* Assets.xcassets in Resources */,
+                D8B711EE0000000000000005 /* PrivacyInfo.xcprivacy in Resources */,
+            );
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+
+        D8B711EE0000000000000012 /* DriverAttendance */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = D8B711EE0000000000000017 /* Target configurations */;
+            buildPhases = (D8B711EE000000000000000F /* Sources */, D8B711EE0000000000000010 /* Frameworks */, D8B711EE0000000000000011 /* Resources */,);
+            buildRules = ();
+            dependencies = ();
+            name = DriverAttendance;
+            productName = DriverAttendance;
+            productReference = D8B711EE000000000000000B /* DriverAttendance.app */;
+            productType = "com.apple.product-type.application";
+        };
+        D8B711EE0000000000000013 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {
+                LastSwiftUpdateCheck = 1600;
+                LastUpgradeCheck = 1600;
+                TargetAttributes = {
+                    D8B711EE0000000000000012 = {CreatedOnToolsVersion = 16.0; };
+                };
+            };
+            buildConfigurationList = D8B711EE0000000000000016 /* Project configurations */;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = ko;
+            hasScannedForEncodings = 0;
+            knownRegions = (ko, en, Base,);
+            mainGroup = D8B711EE000000000000000C;
+            productRefGroup = D8B711EE000000000000000E /* Products */;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (D8B711EE0000000000000012 /* DriverAttendance */,);
+        };
+
+        D8B711EE0000000000000014 /* Debug project */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ENABLE_TESTABILITY = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+                SDKROOT = iphoneos;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+                SWIFT_VERSION = 5.0;
+            };
+            name = Debug;
+        };
+        D8B711EE0000000000000015 /* Release project */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_VERSION = 5.0;
+                VALIDATE_PRODUCT = YES;
+            };
+            name = Release;
+        };
+        D8B711EE0000000000000016 /* Project configurations */ = {
+            isa = XCConfigurationList;
+            buildConfigurations = (D8B711EE0000000000000014 /* Debug project */, D8B711EE0000000000000015 /* Release project */,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        D8B711EE0000000000000017 /* Target configurations */ = {
+            isa = XCConfigurationList;
+            buildConfigurations = (D8B711EE0000000000000018 /* Debug target */, D8B711EE0000000000000019 /* Release target */,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        D8B711EE0000000000000018 /* Debug target */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                INFOPLIST_FILE = DriverAttendance/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
+                MARKETING_VERSION = 1.0.0;
+                PRODUCT_BUNDLE_IDENTIFIER = kr.co.dongbumt.erp.driver;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+            name = Debug;
+        };
+        D8B711EE0000000000000019 /* Release target */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                INFOPLIST_FILE = DriverAttendance/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
+                MARKETING_VERSION = 1.0.0;
+                PRODUCT_BUNDLE_IDENTIFIER = kr.co.dongbumt.erp.driver;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+            name = Release;
+        };
+    };
+    rootObject = D8B711EE0000000000000013 /* Project object */;
+}

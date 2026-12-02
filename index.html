@@ -2839,6 +2839,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="card-title" style="margin:0;"><div class="ct-bar" style="background:#0f766e;"></div>배송기사 근태관리</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-secondary btn-sm" onclick="copyDriverMobileUrl()">접속주소 복사</button>
+        <a class="btn btn-secondary btn-sm" href="apps/driver-android/dongbumt-driver.apk" download>Android 앱 받기</a>
         <button class="btn btn-primary btn-sm" onclick="openDriverMobile()">모바일 화면 열기</button>
       </div>
     </div>
@@ -6662,7 +6663,7 @@ const driverLocationTimeFormat = new Intl.DateTimeFormat('ko-KR', {
 });
 
 function driverMobileUrl(){
-  return new URL('driver-attendance.html?v=20261202location2', window.location.href).href;
+  return new URL('driver-attendance.html?v=20261202native1', window.location.href).href;
 }
 
 function driverMondayValue(date=new Date()){
