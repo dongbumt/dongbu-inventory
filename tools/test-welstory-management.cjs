@@ -17,10 +17,10 @@ const tx=(id,type,source,weight,memo,other={})=>({id,type,date:'2026-12-01',prod
 const sale=(id,source,kg,memo,extra={})=>tx(id,'출고',source,kg,memo,{trader:'삼성(평택센터)',...extra});
 const ledger=[
   tx('in1','생산입고','src1',80,'가상  급식 ( 제육 )',{welstorySpecId:'spicy'}),
-  tx('in2','생산입고','src2',60,'가상급식(갈비)'),
+  tx('in2','생산입고','src2',60,'12월 가상급식(갈비) 납품분'),
   tx('in3','생산입고','src3',20,'가상급식제육'),
   sale('s1','src1',15,'가상 급식 ( 제육 )'),
-  sale('s2','src2',6,'가상급식(갈비)'),
+  sale('s2','src2',6,'12월 가상급식(갈비) 납품분'),
   sale('s3','src2',5,'가상급식(갈비)',{trader:'일반 판매처'}),
   sale('s4','src2',3,'가상급식(갈비)',{date:'2026-11-30'}),
   sale('s5','src3',2,'가상급식제육'),
@@ -67,7 +67,34 @@ const pooled=structuredClone(snapshot);
 pooled.ledger=[tx('li1','입고','',10,'가상급식(제육)'),tx('li2','입고','',20,'가상급식(갈비)')];
 assert.equal(calculate(pooled).line('spicy').stock,0,'mixed notes within a legacy aggregate must not attribute its entire stock to one spec');
 assert.equal(calculate(pooled).report.issues[0].stock,3000);
-console.log('PASS: exact normalized memo, explicit links, alias reclassification, exact SKU disambiguation, current stock across locations, center deliveries by month.');
+
+const mixedMemo='가상급식(제육) / 가상급식(갈비) 납품';
+const substringSpecs=[
+  {...specs[0],aliases:['구형제육']},
+  specs[1],
+  {...spec('secondSku','제육'),sales_product_id:'p2'}
+];
+function checkMemo(memo,expected,{rules=substringSpecs,metadata={},ambiguous=false}={}){
+  const data={...snapshot,specs:rules,ledger:[
+    tx('in','생산입고','source',10,memo,metadata),
+    sale('out','source',2,memo,metadata)
+  ]};
+  const {report}=calculate(data);
+  for(const row of report.rows){
+    const selected=row.spec.id===expected;
+    assert.deepEqual([row.stock,row.sales],selected?[800,200]:[0,0],memo+' / '+row.spec.id);
+  }
+  const issues=report.issues.map(i=>[i.ambiguous,i.stock,i.sales]);
+  assert.deepEqual(issues,expected?[]:[[ambiguous,800,200]],memo);
+}
+checkMemo('12월 가상 급식（ 제육 ） 납품분','spicy');
+checkMemo('12월 가상급식(제육) 납품분','secondSku',{metadata:{labelProductId:'p2'}});
+checkMemo('12월 구형제육 납품분',null);
+checkMemo(mixedMemo,null,{ambiguous:true});
+checkMemo(mixedMemo,'rib',{metadata:{welstorySpecId:'rib'}});
+checkMemo(mixedMemo,'rib',{rules:[specs[0],{...specs[1],aliases:[mixedMemo]}]});
+checkMemo('가상급식(갈비)','rib',{rules:[{...specs[0],preset:'가상급식'},specs[1]]});
+console.log('PASS: normalized standard memo substring, exact aliases, overlapping rules, explicit selection, SKU scoping, remaining stock and monthly center deliveries.');
 
 async function browserCheck(){
   const {chromium}=require('playwright');
@@ -102,6 +129,8 @@ async function browserCheck(){
     const el=name=>page.locator('[data-ws-el="'+name+'"]');
     assert.equal(await button('stock','spicy').textContent(),'65 kg');
     await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);
+    assert.equal(await button('stock','rib').textContent(),'46 kg');
+    assert.equal(await button('sales','rib').textContent(),'6 kg');
     await button('sales','rib').click();assert.match(await el('detail').textContent(),/삼성\(평택센터\)/);
     await button('issues').click();await page.locator('[data-ws-issue]').selectOption('spicy');
     await button('review').click();assert.equal(await el('aliases').inputValue(),'가상급식제육');
@@ -112,6 +141,23 @@ async function browserCheck(){
     await el('sku-query').fill('QA2');await el('sku').selectOption('p2');await el('preset').fill('다른업체(큐브)');
     await button('save-map').click();assert.equal(await page.evaluate(()=>remote.specs[2].sales_product_id),'p2');
     await el('month').fill('2026-11');assert.equal(await button('sales','rib').textContent(),'3 kg');
+    const overlaps={...snapshot,ledger:[
+      tx('r','생산입고','a',10,mixedMemo),sale('s','a',2,mixedMemo),
+      sale('conflicting-sku','a',1,mixedMemo,{labelProductId:'p2'}),
+      tx('mixed1','입고','',11,'가상급식(제육)'),tx('mixed2','입고','',12,'가상급식(갈비)')
+    ]};
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},overlaps);
+    await el('month').fill('2026-12');
+    const issues=el('issues').locator('tbody tr');
+    assert.equal(await issues.count(),3,'overlapping presets, conflicting shipment SKU and mixed legacy receipts stay separate');
+    assert.equal(await button('review').count(),1,'only the overlapping presets can be resolved by alias');
+    await page.locator('[data-ws-issue]').selectOption('rib');
+    await button('review').click();assert.equal(await el('aliases').inputValue(),mixedMemo);
+    await button('save-map').click();
+    await page.waitForFunction(()=>document.querySelector('[data-ws="sales"][data-id="rib"]').textContent==='2 kg');
+    assert.equal(await button('stock','rib').textContent(),'7 kg');
+    assert.equal(await issues.count(),2);
+    assert.equal(await button('review').count(),0);
     await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
     assert.equal(await button('settings').count(),0);
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});

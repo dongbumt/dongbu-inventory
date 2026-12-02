@@ -134,8 +134,8 @@
     box.hidden=!state.issueOpen;if(box.hidden)return;
     box.innerHTML='<div class="ws-table-wrap"><table><thead><tr><th>제품</th><th>미연결 재고 비고</th><th>월 센터 출고</th><th>현재 재고</th><th>연결할 스펙</th></tr></thead><tbody>'+
       list.map((issue,i)=>{
-        const valid=can('update')&&issue.memo&&!issue.ambiguous&&!issue.explicit&&issue.options.length;
-        const control=valid?'<select aria-label="연결할 스펙 선택" data-ws-issue="'+i+'"><option value="">선택</option>'+
+        const valid=can('update')&&issue.memo&&(!issue.ambiguous||issue.overlappingPresets)&&!issue.explicit&&issue.options.length;
+        const control=valid?(issue.overlappingPresets?'여러 스펙과 일치 · ':'')+'<select aria-label="연결할 스펙 선택" data-ws-issue="'+i+'"><option value="">선택</option>'+
           issue.options.map(s=>'<option value="'+esc(s.id)+'">'+esc(specLabel(s))+'</option>').join('')+'</select> '+btn('review','별칭 검토','data-index="'+i+'"'):
           (issue.ambiguous?'여러 스펙과 일치':!issue.options.length?'납품 제품 연결 필요':!issue.memo?'원본 비고 확인':'연결 확인 필요');
         return '<tr><td>'+esc(issue.productName||'—')+'</td><td>'+esc(issue.memo||'비고 없음')+'</td><td>'+qty(issue.sales)+' kg</td><td>'+qty(issue.stock)+' kg</td><td>'+control+'</td></tr>';
@@ -179,7 +179,8 @@
       label('납품 제품','<select data-ws-el="sku"></select>')+
       label('표준 재고 비고','<input data-ws-el="preset" list="ws-observed-notes" maxlength="160" value="'+esc(s.preset||'')+'" placeholder="예: 푸드박스(제육)"><datalist id="ws-observed-notes" data-ws-el="observed"></datalist>')+
       label('기존 비고 별칭 (한 줄에 하나)','<textarea rows="2" maxlength="4000" data-ws-el="aliases" placeholder="예: 푸드박스제육">'+esc(aliases.join('\n'))+'</textarea>')+
-      '</div>'+(alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 제품에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
+      '</div><p class="ws-rule-scope">선택한 제품의 재고 비고에 표준 재고 비고가 포함되면 연결됩니다. 예: 푸드박스(제육) → 푸드박스(제육) 12월 납품분</p>'+
+      (alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 제품에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
       '<div class="ws-actions">'+btn('save-map','제품·비고 연결 저장')+
       (s.sales_product_id?btn('remove-map','연결 해제'):'')+'</div>';
     fillProducts();fillObserved();

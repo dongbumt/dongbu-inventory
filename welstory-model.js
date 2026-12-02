@@ -43,17 +43,30 @@
       const productId=text(product?.id);
       const options=byProduct.get(productId)||[];
       const memo=text(note);
-      const matches=explicit ? [byId.get(explicit)].filter(Boolean) : options.filter(spec=>
-        key(memo) && [spec.preset,...(spec.aliases||[])].some(rule=>key(rule)===key(memo)));
+      const memoKey=key(memo);
+      let matches=[];
+      let overlappingPresets=false;
+      if(explicit){
+        matches=[byId.get(explicit)].filter(Boolean);
+      }else if(memoKey){
+        matches=options.filter(spec=>key(spec.preset)===memoKey || spec.aliases?.some(alias=>key(alias)===memoKey));
+        if(!matches.length){
+          matches=options.filter(spec=>{
+            const presetKey=key(spec.preset);
+            return presetKey && memoKey.includes(presetKey);
+          });
+          overlappingPresets=matches.length>1;
+        }
+      }
       return {spec:matches.length===1?matches[0]:null,productId,productName:product?.name||row.product||'',memo,
-        options,explicit,ambiguous:matches.length>1};
+        options:overlappingPresets?matches:options,explicit,ambiguous:matches.length>1,overlappingPresets};
     }
     function matchReceipts(originals){
       const possible=originals.map(t=>match(t,t.stockNote||t.note,false));
       let linked=possible[0];
       if(linked&&possible.some(item=>item.productId!==linked.productId || item.spec?.id!==linked.spec?.id ||
         (!linked.spec && key(item.memo)!==key(linked.memo)))){
-        linked={...linked,spec:null,memo:'',ambiguous:true};
+        linked={...linked,spec:null,memo:'',ambiguous:true,overlappingPresets:false};
       }
       return linked;
     }
@@ -81,7 +94,7 @@
         text(t.stockNote) ? match(t,t.stockNote) : origin||match(t,'');
       // Conflicting explicit SKU identities on a sale and its source are not evidence of a delivery.
       const postedSku=text(t.labelProductId||t.productId);
-      if(postedSku && origin?.productId && postedSku!==origin.productId)linked={...linked,spec:null,ambiguous:true};
+      if(postedSku && origin?.productId && postedSku!==origin.productId)linked={...linked,spec:null,ambiguous:true,overlappingPresets:false};
       if(isCenter(t.trader) || (linked.spec && key(linked.spec.trader)===key(t.trader))){
         sales.push({row:t,link:linked});
       }
@@ -96,7 +109,7 @@
       const {row,link}=entry,kg=cents(isStock?row.stock:row.weight);
       let target=bySpec.get(text(link.spec?.id));
       if(!target){
-        const id=JSON.stringify([link.productId,key(link.productName),key(link.memo),link.explicit,link.ambiguous]);
+        const id=JSON.stringify([link.productId,key(link.productName),key(link.memo),link.explicit,link.ambiguous,link.overlappingPresets]);
         if(!issues.has(id))issues.set(id,{...link,stock:0,sales:0,stockRows:[],saleRows:[]});
         target=issues.get(id);
       }
