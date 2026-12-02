@@ -78,6 +78,7 @@
             <button class="btn btn-secondary" type="button" onclick="submitDriverEvent('location_share')">위치 공유</button>
           </div>
           <div id="clock-message" class="message"></div>
+          <div id="auto-location-status" class="message" role="status">출근 후 이 화면이 보이는 동안 위치를 자동으로 기록합니다.</div>
         </div>
 
         <section id="temperature-panel" class="panel">
@@ -132,17 +133,32 @@
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY='sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg';
     const TOKEN_KEY='dbmt_driver_session_token';
+    const AUTO_LOCATION_INTERVAL_MS=60000;
+    const AUTO_LOCATION_REQUEST_MS=12000;
+    const AUTO_LOCATION_INTRO='출근 후 이 화면이 보이는 동안 위치를 자동으로 기록합니다.';
     let driverToken=localStorage.getItem(TOKEN_KEY)||'';
     let driverState=null;
     let currentPosition=null;
     let currentAddress='';
     let currentRegion='기타';
     let installPrompt=null;
+    let stateRequestVersion=0;
+    let clockSaving=false;
+    let pageActive=true;
+    let autoLocationConfirmed=false;
+    let autoLocationRun=null;
+    let autoLocationResumeTimer=null;
+    let rejectedAttendanceId=null;
 
-    async function rpc(name,body){
-      const response=await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:`Bearer ${SUPABASE_PUBLISHABLE_KEY}`,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    async function rpc(name,body,signal){
+      const response=await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:`Bearer ${SUPABASE_PUBLISHABLE_KEY}`,'Content-Type':'application/json'},body:JSON.stringify(body||{}),signal});
       const text=await response.text();let data=null;try{data=text?JSON.parse(text):null}catch(e){data=text}
-      if(!response.ok) throw new Error(data?.message||data?.error||text||'서버 요청에 실패했습니다.');
+      if(!response.ok){
+        const error=new Error(data?.message||data?.error||text||'서버 요청에 실패했습니다.');
+        error.code=data?.code;
+        error.status=response.status;
+        throw error;
+      }
       return data;
     }
     function setMessage(id,text,type=''){
@@ -205,6 +221,110 @@
         navigator.geolocation.getCurrentPosition(resolve,err=>reject(new Error(err.code===1?'위치 권한을 허용해주세요.':err.code===3?'GPS 확인 시간이 초과되었습니다.':'GPS 위치를 확인할 수 없습니다.')),{enableHighAccuracy:true,timeout:18000,maximumAge:0});
       });
     }
+    function driverPageIsVisible(){
+      return pageActive&&document.visibilityState==='visible';
+    }
+    function discardAutoLocationRun(){
+      const run=autoLocationRun;
+      autoLocationRun=null;
+      if(run){
+        clearTimeout(run.timer);
+        run.controller?.abort();
+      }
+    }
+    function pauseAutoLocation(message=AUTO_LOCATION_INTRO,kind=''){
+      autoLocationConfirmed=false;
+      discardAutoLocationRun();
+      clearTimeout(autoLocationResumeTimer);
+      setMessage('auto-location-status',message,kind);
+    }
+    function resumeAutoLocation(){
+      pauseAutoLocation(driverState?.current?'자동 위치 기록 대기 · 근무 상태 확인 중':AUTO_LOCATION_INTRO);
+      if(driverToken&&driverPageIsVisible()&&navigator.onLine&&!clockSaving)void loadState({resume:true});
+    }
+    function syncAutoLocation(){
+      const current=driverState?.current;
+      const attendanceId=current?.id;
+      if(!autoLocationConfirmed||clockSaving)return;
+      if(!attendanceId){
+        pauseAutoLocation();
+        return;
+      }
+      if(current.source&&!['mobile','mobile_edited'].includes(current.source)){
+        pauseAutoLocation('기사 화면에서 출근한 근무 건의 위치를 자동으로 기록합니다.');
+        return;
+      }
+      if(attendanceId===rejectedAttendanceId){
+        pauseAutoLocation('자동 위치 기록 중지 · 근무 상태를 확인해주세요.','error');
+        return;
+      }
+      if(!driverPageIsVisible()){
+        pauseAutoLocation('자동 위치 기록 일시 중지');
+        return;
+      }
+      if(!navigator.onLine){
+        pauseAutoLocation('자동 위치 기록 대기 · 인터넷 연결을 확인해주세요.','error');
+        return;
+      }
+      if(autoLocationRun?.attendanceId===attendanceId&&autoLocationRun.token===driverToken)return;
+      discardAutoLocationRun();
+      const run={attendanceId,token:driverToken,timer:null,controller:null};
+      autoLocationRun=run;
+      setMessage('auto-location-status','자동 위치 기록 중 · 현재 위치 확인 중');
+      void recordAutoLocation(run);
+    }
+    function isCurrentAutoLocationRun(run){
+      return autoLocationRun===run&&autoLocationConfirmed&&!clockSaving&&run.token===driverToken
+        &&run.attendanceId===driverState?.current?.id&&driverPageIsVisible()&&navigator.onLine;
+    }
+    async function recordAutoLocation(run){
+      if(!isCurrentAutoLocationRun(run))return;
+      const startedAt=Date.now();
+      let requestTimeout;
+      try{
+        const {coords}=await getGps();
+        if(!isCurrentAutoLocationRun(run))return;
+        const controller=new AbortController();
+        run.controller=controller;
+        requestTimeout=setTimeout(()=>controller.abort(),AUTO_LOCATION_REQUEST_MS);
+        const result=await rpc('dbmt_driver_record_location',{
+          p_token:run.token,
+          p_attendance_id:run.attendanceId,
+          p_latitude:coords.latitude,
+          p_longitude:coords.longitude,
+          p_accuracy_m:coords.accuracy
+        },controller.signal);
+        if(!isCurrentAutoLocationRun(run))return;
+        if(result?.code==='inactive_shift'){
+          rejectedAttendanceId=run.attendanceId;
+          resumeAutoLocation();
+          return;
+        }
+        if(result?.code==='session_expired'){
+          clearDriverSession('로그인이 만료되었습니다. 다시 로그인해주세요.');
+          return;
+        }
+        if(result?.ok!==true||!Number.isFinite(Date.parse(result.recordedAt))){
+          throw new Error(result?.message||'위치 기록을 확인하지 못했습니다.');
+        }
+        setMessage('auto-location-status',`자동 위치 기록 중 · 마지막 기록 ${kstTime(result.recordedAt)}`,'ok');
+      }catch(err){
+        if(isCurrentAutoLocationRun(run)){
+          if(err.code==='28000'||err.status===401){
+            clearDriverSession('로그인이 만료되었습니다. 다시 로그인해주세요.');
+            return;
+          }
+          const message=err.name==='AbortError'?'서버 응답 시간이 초과되었습니다.':err.message;
+          setMessage('auto-location-status',`자동 위치 기록 대기 · ${message}`,'error');
+        }
+      }finally{
+        clearTimeout(requestTimeout);
+        run.controller=null;
+        if(isCurrentAutoLocationRun(run)){
+          run.timer=setTimeout(()=>void recordAutoLocation(run),Math.max(0,AUTO_LOCATION_INTERVAL_MS-(Date.now()-startedAt)));
+        }
+      }
+    }
     async function loginDriver(event){
       event.preventDefault();const button=document.getElementById('login-btn');button.disabled=true;button.innerHTML='<span class="spinner"></span>로그인 중';setMessage('login-message','');
       try{
@@ -214,16 +334,58 @@
       }catch(err){setMessage('login-message',err.message,'error');}
       finally{button.disabled=false;button.textContent='로그인';}
     }
-    async function logoutDriver(){
-      const token=driverToken;driverToken='';localStorage.removeItem(TOKEN_KEY);driverState=null;currentPosition=null;currentAddress='';currentRegion='기타';
+    function clearDriverSession(message=''){
+      pauseAutoLocation();
+      stateRequestVersion++;
+      clockSaving=false;
+      rejectedAttendanceId=null;
+      const token=driverToken;
+      driverToken='';driverState=null;currentPosition=null;currentAddress='';currentRegion='기타';
+      if(localStorage.getItem(TOKEN_KEY)===token)localStorage.removeItem(TOKEN_KEY);
       DBMTDriverTemperature.reset();
       document.getElementById('app-view').classList.add('hidden');document.getElementById('login-view').classList.remove('hidden');document.getElementById('logout-btn').classList.add('hidden');
+      document.getElementById('clock-btn').disabled=false;
+      setMessage('login-message',message,message?'error':'');
+    }
+    async function logoutDriver(){
+      const token=driverToken;
+      clearDriverSession();
       if(token)rpc('dbmt_driver_logout',{p_token:token}).catch(()=>{});
     }
-    async function loadState(){
-      if(!driverToken)return;
-      try{driverState=await rpc('dbmt_driver_state',{p_token:driverToken});renderState();document.getElementById('login-view').classList.add('hidden');document.getElementById('app-view').classList.remove('hidden');document.getElementById('logout-btn').classList.remove('hidden');DBMTDriverTemperature.onSession();}
-      catch(err){localStorage.removeItem(TOKEN_KEY);driverToken='';document.getElementById('login-view').classList.remove('hidden');setMessage('login-message',err.message,'error');}
+    async function loadState({resume=false}={}){
+      const token=driverToken;
+      if(!token)return;
+      const version=++stateRequestVersion;
+      clearTimeout(autoLocationResumeTimer);
+      const controller=resume?new AbortController():null;
+      const timeout=controller?setTimeout(()=>controller.abort(),AUTO_LOCATION_REQUEST_MS):null;
+      try{
+        const state=await rpc('dbmt_driver_state',{p_token:token},controller?.signal);
+        if(token!==driverToken||version!==stateRequestVersion)return;
+        if(!state?.account?.id)throw new Error('근무 상태를 확인할 수 없습니다.');
+        const firstLoad=!driverState;
+        driverState=state;
+        if(state.current?.id!==rejectedAttendanceId)rejectedAttendanceId=null;
+        renderState();
+        document.getElementById('login-view').classList.add('hidden');
+        document.getElementById('app-view').classList.remove('hidden');
+        document.getElementById('logout-btn').classList.remove('hidden');
+        if(!resume||firstLoad)DBMTDriverTemperature.onSession();
+        autoLocationConfirmed=true;
+        syncAutoLocation();
+      }catch(err){
+        if(token!==driverToken||version!==stateRequestVersion)return;
+        if(err.code==='28000'||err.status===401||/로그인.*만료/.test(err.message)||!resume&&!driverState){
+          clearDriverSession(err.message);
+          return;
+        }
+        pauseAutoLocation('자동 위치 기록 대기 · 근무 상태를 확인하지 못했습니다.','error');
+        if(driverPageIsVisible()&&navigator.onLine){
+          autoLocationResumeTimer=setTimeout(resumeAutoLocation,AUTO_LOCATION_INTERVAL_MS);
+        }
+      }finally{
+        clearTimeout(timeout);
+      }
     }
     function renderState(){
       const current=driverState?.current,entries=driverState?.weekEntries||[],events=(driverState?.todayEvents||[]).filter(event=>event.event_type==='location_share');
@@ -244,10 +406,36 @@
       catch(err){setMessage('clock-message',err.message,'error');}
     }
     async function submitClock(){
-      const action=driverState?.current?'end':'start',label=action==='start'?'출근':'퇴근';if(!confirm(`현재 시간과 GPS 위치로 ${label}을 등록할까요?`))return;const button=document.getElementById('clock-btn');button.disabled=true;button.innerHTML='<span class="spinner"></span>GPS 확인 중';setMessage('clock-message','현재 위치와 서버시각을 확인하고 있습니다.');
-      try{await resolveCurrentLocation();const result=await rpc('dbmt_driver_clock',{p_token:driverToken,p_action:action,p_latitude:currentPosition.coords.latitude,p_longitude:currentPosition.coords.longitude,p_accuracy_m:currentPosition.coords.accuracy,p_break_minutes:action==='end'?60:0,p_region:currentRegion,p_location_text:currentAddress});setMessage('clock-message',`${result.message} (${currentAddress})`,'ok');await loadState();}
-      catch(err){setMessage('clock-message',err.message,'error');}
-      finally{button.disabled=false;if(driverState)button.textContent=driverState.current?'퇴근 등록':'출근 등록';}
+      if(!driverToken||clockSaving)return;
+      const token=driverToken;
+      const action=driverState?.current?'end':'start',label=action==='start'?'출근':'퇴근';
+      const notice=action==='start'?`\n${AUTO_LOCATION_INTRO}`:'';
+      if(!confirm(`현재 시간과 GPS 위치로 ${label}을 등록할까요?${notice}`))return;
+      clockSaving=true;
+      pauseAutoLocation(action==='end'?'자동 위치 기록 일시 중지 · 퇴근 확인 중':AUTO_LOCATION_INTRO);
+      const button=document.getElementById('clock-btn');button.disabled=true;button.innerHTML='<span class="spinner"></span>GPS 확인 중';setMessage('clock-message','현재 위치와 서버시각을 확인하고 있습니다.');
+      try{
+        await resolveCurrentLocation();
+        if(token!==driverToken)return;
+        const result=await rpc('dbmt_driver_clock',{p_token:token,p_action:action,p_latitude:currentPosition.coords.latitude,p_longitude:currentPosition.coords.longitude,p_accuracy_m:currentPosition.coords.accuracy,p_break_minutes:action==='end'?60:0,p_region:currentRegion,p_location_text:currentAddress});
+        if(token!==driverToken)return;
+        if(result?.ok!==true)throw new Error(result?.message||`${label}을 등록하지 못했습니다.`);
+        if(action==='end'&&driverState)driverState={...driverState,current:null};
+        setMessage('clock-message',`${result.message} (${currentAddress})`,'ok');
+        await loadState();
+      }catch(err){
+        if(token===driverToken){
+          setMessage('clock-message',err.message,'error');
+          await loadState({resume:true});
+        }
+      }finally{
+        if(token===driverToken){
+          clockSaving=false;
+          button.disabled=false;
+          if(driverState)button.textContent=driverState.current?'퇴근 등록':'출근 등록';
+          syncAutoLocation();
+        }
+      }
     }
     async function submitDriverEvent(eventType){
       const label=eventTypeLabel(eventType);const buttons=[...document.querySelectorAll('#quick-actions button')];buttons.forEach(button=>button.disabled=true);setMessage('clock-message',`${label} 위치를 확인하고 있습니다.`);
@@ -258,6 +446,25 @@
     function tick(){document.getElementById('clock-time').textContent=new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});}
     window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;const button=document.getElementById('install-btn');if(!driverToken)button.classList.remove('hidden');});
     document.getElementById('install-btn').addEventListener('click',async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;document.getElementById('install-btn').classList.add('hidden');});
+    document.addEventListener('visibilitychange',()=>{
+      if(driverPageIsVisible())resumeAutoLocation();
+      else pauseAutoLocation(driverState?.current?'자동 위치 기록 일시 중지':AUTO_LOCATION_INTRO);
+    });
+    window.addEventListener('pagehide',()=>{
+      pageActive=false;
+      pauseAutoLocation();
+    });
+    window.addEventListener('pageshow',event=>{
+      pageActive=true;
+      if(event.persisted)resumeAutoLocation();
+    });
+    window.addEventListener('offline',()=>{
+      pauseAutoLocation(driverState?.current?'자동 위치 기록 대기 · 인터넷 연결을 확인해주세요.':AUTO_LOCATION_INTRO,driverState?.current?'error':'');
+    });
+    window.addEventListener('online',resumeAutoLocation);
+    window.addEventListener('storage',event=>{
+      if(event.key===TOKEN_KEY&&driverToken&&event.newValue!==driverToken)clearDriverSession();
+    });
     if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('driver-sw.js').catch(()=>{}));
     DBMTDriverTemperature.init({rpc,getToken:()=>driverToken});
     setInterval(tick,1000);tick();if(driverToken)loadState();

@@ -1,0 +1,339 @@
+// Driver and office screens in Chrome. All location fixes and RPC responses are fictional.
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
+const {chromium} = require('playwright');
+
+const repo = path.resolve(__dirname, '..');
+const day = '2026-12-02';
+const timestamp = `${day}T00:42:17.000Z`;
+const shift = number => ({id:`qa-shift-${number}`,work_date:day,start_at:`${day}T00:00:00Z`,start_location_text:'가상 출근지',source:'mobile'});
+const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png'};
+
+const server = http.createServer((request,response) => {
+  const file = path.resolve(repo,new URL(request.url,'http://local').pathname.slice(1));
+  if(!file.startsWith(repo+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){
+    response.writeHead(404);response.end();return;
+  }
+  response.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');
+  fs.createReadStream(file).pipe(response);
+});
+
+async function testDriver(browser,driverUrl){
+  const base = new URL('.',driverUrl);
+  const context = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  const page = await context.newPage(), errors = [], requests = [];
+  page.setDefaultTimeout(9000);
+  let current = null, shiftNumber = 0, rejectClockIn = true, geocodes = 0, endGate = null, allowClockOut;
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', dialog => dialog.accept());
+
+  try {
+    await context.addInitScript(() => {
+      let visible = true, online = true, deferred = null, hold = false, deny = false;
+      let coords = {latitude:37.512345,longitude:127.012345,accuracy:9};
+      const counts = {gps:0};
+      Object.defineProperties(document,{
+        hidden:{get:()=>!visible},visibilityState:{get:()=>visible?'visible':'hidden'}
+      });
+      Object.defineProperty(navigator,'onLine',{get:()=>online});
+      Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition(success,error){
+        counts.gps++;
+        if(deny){deny=false;queueMicrotask(()=>error({code:1}));return;}
+        const fix = {coords:{...coords},timestamp:Date.now()};
+        if(hold){hold=false;deferred=()=>success(fix);}
+        else queueMicrotask(()=>success(fix));
+      }}});
+      window.qaGps = {
+        counts,
+        setCoords(value){coords={...coords,...value};},
+        setVisible(value){visible=value;document.dispatchEvent(new Event('visibilitychange'));},
+        setOnline(value){online=value;window.dispatchEvent(new Event(value?'online':'offline'));},
+        holdNext(){hold=true;},
+        denyNext(){deny=true;},
+        release(){const response=deferred;deferred=null;response?.();},
+        held:()=>Boolean(deferred)
+      };
+    });
+    await context.route('**/*', async route => {
+      const request = route.request(), url = new URL(request.url());
+      if(url.origin===base.origin&&url.pathname.startsWith(base.pathname)&&request.method()==='GET')return route.continue();
+      if(url.hostname==='api.bigdatacloud.net'){
+        geocodes++;
+        return route.fulfill({json:{principalSubdivision:'경기도',city:'테스트시'}});
+      }
+      const name = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/)?.[1];
+      if(!name||request.method()!=='POST')return route.abort();
+      const body = request.postDataJSON();
+      requests.push({name,body});
+      if(name==='dbmt_driver_login')return route.fulfill({json:{ok:true,token:'qa-driver-token'}});
+      if(name==='dbmt_driver_logout')return route.fulfill({json:{ok:true}});
+      if(name==='dbmt_driver_state')return route.fulfill({json:{ok:true,account:{id:'qa-driver-id',employeeName:'테스트 기사'},current,weekStart:'2026-11-30',todayEvents:[],weekEntries:[]}});
+      if(name==='dbmt_temperature_record_list')return route.fulfill({json:{records:[]}});
+      if(name==='dbmt_driver_clock'){
+        if(body.p_action==='start'&&rejectClockIn)return route.fulfill({status:400,json:{message:'테스트 출근 저장 거절'}});
+        if(body.p_action==='end'&&endGate)await endGate;
+        current = body.p_action==='start'?shift(++shiftNumber):null;
+        return route.fulfill({json:{ok:true,message:'저장 완료'}});
+      }
+      if(name==='dbmt_driver_record_location'){
+        const open = current?.id===body.p_attendance_id;
+        return route.fulfill({json:open?{ok:true,recorded:true,recordedAt:timestamp}:
+          {ok:false,code:'inactive_shift',message:'현재 진행 중인 근무가 아닙니다.'}});
+      }
+      errors.push(`Unexpected RPC: ${name}`);
+      return route.abort();
+    });
+
+    await page.clock.install({time:new Date(timestamp)});
+    await page.goto(driverUrl);
+    const records = () => requests.filter(request => request.name==='dbmt_driver_record_location');
+    const gpsCount = () => page.evaluate(() => qaGps.counts.gps);
+    const status = page.locator('#auto-location-status');
+    const login = async () => {
+      await page.locator('#login-id').fill('qa-driver');
+      await page.locator('#login-password').fill('0123');
+      await page.locator('#login-btn').click();
+      await page.locator('#app-view').waitFor({state:'visible'});
+    };
+    const nextRecord = () => page.waitForResponse(response => response.url().endsWith('/dbmt_driver_record_location'));
+    const clockIn = async () => {
+      const pending = nextRecord();
+      await page.locator('#clock-btn').click();
+      await pending;
+      await page.waitForFunction(() => document.querySelector('#auto-location-status').textContent.includes('마지막 기록'));
+    };
+
+    await login();
+    await page.clock.fastForward(125000);
+    assert.equal(await gpsCount(),0,'An authenticated off-duty driver never starts automatic GPS');
+    assert.equal(records().length,0);
+
+    await page.locator('#clock-btn').click();
+    await page.waitForFunction(() => document.querySelector('#clock-message').textContent.includes('테스트 출근 저장 거절'));
+    assert.equal(await gpsCount(),1,'The manual clock-in gets GPS once');
+    await page.clock.fastForward(125000);
+    assert.equal(records().length,0,'A rejected clock-in cannot enable automatic writes');
+    rejectClockIn=false;
+    await clockIn();
+    assert.equal(records().length,1);
+    assert.deepEqual(records()[0].body,{p_token:'qa-driver-token',p_attendance_id:'qa-shift-1',p_latitude:37.512345,p_longitude:127.012345,p_accuracy_m:9});
+    assert.equal(geocodes,2,'Only manual clock requests use address lookup');
+    assert(await status.isVisible());
+
+    await page.clock.fastForward(30000);
+    assert.equal(records().length,1,'Sampling is throttled while visible');
+    const scheduled = nextRecord();
+    await page.evaluate(() => qaGps.setCoords({latitude:37.523456}));
+    await page.clock.fastForward(31000);
+    await scheduled;
+    assert.equal(records().length,2);
+    assert.equal(records().at(-1).body.p_latitude,37.523456);
+
+    await page.evaluate(() => qaGps.holdNext());
+    await page.clock.fastForward(61000);
+    await page.waitForFunction(() => qaGps.held());
+    await page.evaluate(() => {qaGps.setVisible(false);qaGps.release();});
+    const hiddenCount = await gpsCount();
+    await page.clock.fastForward(180000);
+    assert.equal(await gpsCount(),hiddenCount,'No GPS polling while the document is hidden');
+    assert.equal(records().length,2,'A GPS callback delivered after hiding must be discarded');
+
+    const resumeIndex=requests.length;
+    const shown=nextRecord();
+    await page.evaluate(() => qaGps.setVisible(true));
+    await shown;
+    const resume=requests.slice(resumeIndex).map(request=>request.name);
+    assert(resume.indexOf('dbmt_driver_state')>=0&&resume.indexOf('dbmt_driver_state')<resume.indexOf('dbmt_driver_record_location'),
+      'Returning to the visible page first rechecks the shift');
+
+    await page.evaluate(() => qaGps.setOnline(false));
+    const offlineCount = records().length, offlineGps = await gpsCount();
+    await page.clock.fastForward(185000);
+    assert.equal(records().length,offlineCount);
+    assert.equal(await gpsCount(),offlineGps,'Offline automatic samples are not collected for later upload');
+    const reconnect=nextRecord();
+    await page.evaluate(() => qaGps.setOnline(true));
+    await reconnect;
+    assert.equal(records().length,offlineCount+1,'Reconnection sends a fresh fix without backfilling');
+
+    const reload = nextRecord();
+    await page.reload();
+    await reload;
+    assert.equal(records().at(-1).body.p_attendance_id,'qa-shift-1','An open shift resumes after reloading');
+    assert.equal(geocodes,2,'Automatic retries and resumed samples never call the address provider');
+
+    await page.waitForFunction(() => document.querySelector('#auto-location-status').textContent.includes('마지막 기록'));
+    await page.evaluate(() => qaGps.holdNext());
+    await page.clock.fastForward(61000);
+    await page.waitForFunction(() => qaGps.held());
+    endGate=new Promise(resolve=>{allowClockOut=resolve;});
+    const endSubmitted=page.waitForRequest(request=>request.url().endsWith('/dbmt_driver_clock')&&request.postDataJSON()?.p_action==='end');
+    await page.locator('#clock-btn').click();
+    await endSubmitted;
+    const beforeEndSave=records().length;
+    await page.evaluate(() => qaGps.release());
+    await page.clock.fastForward(100);
+    assert.equal(records().length,beforeEndSave,'Starting clock-out discards a late GPS result before attendance is saved');
+    allowClockOut();
+    await page.waitForFunction(() => document.querySelector('#work-state').textContent==='퇴근 상태');
+    const afterClockOut=records().length;
+    await page.clock.fastForward(125000);
+    assert.equal(records().length,afterClockOut,'Successful clock-out stops automatic uploads');
+
+    await clockIn();
+    await page.evaluate(() => qaGps.holdNext());
+    await page.clock.fastForward(61000);
+    await page.waitForFunction(() => qaGps.held());
+    await page.locator('#logout-btn').click();
+    const afterLogout=records().length;
+    await page.evaluate(() => qaGps.release());
+    await page.clock.fastForward(125000);
+    assert.equal(records().length,afterLogout,'Log-out discards an in-flight GPS result');
+
+    const afterLogin = nextRecord();
+    await login();
+    await afterLogin;
+    assert.equal(records().at(-1).body.p_attendance_id,'qa-shift-2');
+    current=null;
+    await page.evaluate(() => qaGps.setVisible(false));
+    const beforeStaleResume=records().length;
+    const refreshedState=page.waitForResponse(response=>response.url().endsWith('/dbmt_driver_state'));
+    await page.evaluate(() => qaGps.setVisible(true));
+    await refreshedState;
+    await page.waitForFunction(() => document.querySelector('#work-state').textContent==='퇴근 상태');
+    await page.clock.fastForward(125000);
+    assert.equal(records().length,beforeStaleResume,'A server-closed shift cannot restart on resume');
+
+    await clockIn();
+    const beforeDenied=records().length;
+    await page.evaluate(() => qaGps.denyNext());
+    await page.clock.fastForward(61000);
+    await page.waitForFunction(()=>document.querySelector('#auto-location-status').textContent.includes('위치 권한을 허용'));
+    assert.equal(records().length,beforeDenied,'Permission failure does not send a point');
+    current=null;
+    const rejected=nextRecord();
+    await page.clock.fastForward(61000);
+    assert.equal((await (await rejected).json()).code,'inactive_shift');
+    await page.waitForFunction(() => document.querySelector('#work-state').textContent==='퇴근 상태');
+    await page.clock.fastForward(125000);
+    assert.equal(records().length,beforeDenied+1,'An inactive shift response stops the current tracking run');
+    assert.deepEqual(errors,[]);
+    console.log('PASS: driver automatic GPS requires a confirmed open shift, visible and online state, one-minute throttle, fresh resume, no backfill, and stops on clock-out, logout or revoked access.');
+  } finally {
+    allowClockOut?.();
+    await context.close();
+  }
+}
+
+async function testOffice(browser,index){
+  const page = await browser.newPage({viewport:{width:1100,height:800}}), errors = [];
+  page.setDefaultTimeout(9000);
+  await page.route('**/*',route=>route.abort());
+  page.on('pageerror',error=>errors.push(error.message));
+  const source = name => {
+    const match=index.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`));
+    assert(match,`Missing actual ERP function ${name}`);
+    return match[0];
+  };
+  const card=await page.evaluate(markup=>new DOMParser().parseFromString(markup,'text/html').getElementById('da-latest-location-card')?.outerHTML,index);
+  assert(card,'ERP driver menu should contain the last location card');
+  await page.setContent(`<meta charset="utf-8"><input id="da-week-start" type="date" value="2026-11-23">${card}`);
+  await page.addScriptTag({content:`
+    let driverLatestLocationLoadToken=0,driverAdminLoadToken=0,driverAdminLoading=false,driverAdminData={};
+    const qa={allowed:true,personal:true,token:'qa-office-token',calls:[],next:null,release:null,fail:false,locations:[]};
+    window.qaOffice=qa;
+    window.DBMTAuth={isPersonal:()=>qa.personal,can:(menu,action)=>qa.allowed&&menu==='driver_attendance'&&action==='view',getSessionToken:()=>qa.token};
+    function htmlEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+    function localDateString(date){return date.toISOString().slice(0,10);}
+    function requireSupabasePassword(){return qa.token;}
+    function setDriverAdminStatus(){}
+    function renderDriverAdmin(){}
+    function resetDriverAccountForm(){}
+    function resetDriverAttendanceForm(){}
+    async function sbRpc(name,args){
+      qa.calls.push({name,args});
+      if(name==='dbmt_erp_driver_admin_data')return {accounts:[],attendance:[],events:[]};
+      if(name!=='dbmt_erp_driver_latest_locations')throw Error('Unexpected RPC: '+name);
+      if(qa.next)await qa.next;
+      if(qa.fail)throw Error('QA server unavailable');
+      return {locations:qa.locations};
+    }
+    ${['driverMapLinkHtml','driverWeekDate','driverMondayValue','driverWeekRangeLabel','initDriverAdmin','shiftDriverWeek',
+       'resetDriverLatestLocations','loadDriverLatestLocations','loadDriverAdminData'].map(source).join('\n')}
+  `});
+  try {
+    const name='테스트 기사 <img src=x onerror=alert(1)>';
+    await page.evaluate(({name,timestamp})=>{
+      qaOffice.locations=[
+        {account_id:'driver-1',attendance_id:'qa-shift-1',employee_name:name,latitude:37.512345,longitude:127.012345,accuracy_m:9,recorded_at:timestamp},
+        {account_id:'driver-2',attendance_id:null,employee_name:'미기록 기사',latitude:null,longitude:null,accuracy_m:null,recorded_at:null}
+      ];
+      initDriverAdmin();
+    },{name,timestamp});
+    const rows=page.locator('#da-latest-location-body tr'), status=page.locator('#da-latest-location-status');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),2);
+    assert.equal(await rows.first().locator('td').first().textContent(),name);
+    assert.equal(await rows.locator('img').count(),0,'Driver names are displayed as text');
+    const link=rows.first().getByRole('link',{name:'지도'});
+    assert.match(await link.getAttribute('href'),/^https:\/\/map\.kakao\.com\/link\/map\/[^/]+,37\.512345,127\.012345$/);
+    assert.equal(await link.getAttribute('rel'),'noopener');
+    const time=rows.first().locator('time');
+    assert.equal(await time.getAttribute('datetime'),timestamp);
+    assert.match(await time.textContent(),/09:42:17/,'Display the server timestamp in Seoul time');
+    assert.match(await rows.nth(1).textContent(),/미기록 기사.*기록 없음/);
+    assert.equal(await rows.nth(1).locator('a,time').count(),0);
+    assert.deepEqual(await page.evaluate(()=>qaOffice.calls.filter(call=>call.name==='dbmt_erp_driver_latest_locations')),
+      [{name:'dbmt_erp_driver_latest_locations',args:{p_token:'qa-office-token'}}]);
+
+    await page.evaluate(()=>shiftDriverWeek(-1));
+    assert.equal(await rows.count(),2,'Latest locations are independent of the selected attendance week');
+    assert.equal(await page.evaluate(()=>qaOffice.calls.filter(call=>call.name==='dbmt_erp_driver_latest_locations').length),1);
+
+    const refresh=page.locator('#da-latest-location-refresh');
+    await page.evaluate(()=>{qaOffice.locations[0]={...qaOffice.locations[0],latitude:37.654321,recorded_at:'2026-12-02T00:43:28.000Z'};});
+    await refresh.click();
+    await page.waitForFunction(()=>document.querySelector('#da-latest-location-body time')?.dateTime==='2026-12-02T00:43:28.000Z');
+    assert.match(await rows.first().getByRole('link',{name:'지도'}).getAttribute('href'),/37\.654321/);
+
+    await page.evaluate(()=>{qaOffice.next=new Promise(resolve=>qaOffice.release=resolve);});
+    await refresh.click();
+    await page.waitForFunction(()=>document.getElementById('da-latest-location-refresh').disabled);
+    await page.evaluate(()=>{qaOffice.allowed=false;qaOffice.release();qaOffice.next=null;});
+    await page.waitForFunction(()=>!document.getElementById('da-latest-location-refresh').disabled);
+    assert.equal(await rows.count(),0,'An old authorized response cannot render after permission is revoked');
+    const authorizedCount=await page.evaluate(()=>qaOffice.calls.length);
+    await refresh.click();
+    assert.match(await status.textContent(),/조회 권한이 없습니다/);
+    assert.equal(await page.evaluate(()=>qaOffice.calls.length),authorizedCount,'A user without attendance-view permission cannot fetch driver positions');
+    await page.evaluate(()=>{qaOffice.allowed=true;qaOffice.fail=true;});
+    await refresh.click();
+    assert.match(await status.textContent(),/불러오지 못했습니다/);
+    assert.equal(await rows.count(),0);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: office last position, map link, exact Seoul timestamp, missing records, manual refresh, week independence and permission/stale-response isolation.');
+  } finally {
+    await page.close();
+  }
+}
+
+(async () => {
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const url=process.env.DBMT_DRIVER_TRACKING_TEST_URL||`http://127.0.0.1:${server.address().port}/driver-attendance.html`;
+  const executablePath=process.env.CHROME_PATH||[chromium.executablePath(),'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].find(file=>fs.existsSync(file));
+  const browser=await chromium.launch({headless:true,executablePath});
+  try {
+    await testDriver(browser,url);
+    const officeUrl=process.env.DBMT_DRIVER_TRACKING_OFFICE_URL;
+    let index=fs.readFileSync(path.join(repo,'index.html'),'utf8');
+    if(officeUrl){
+      const response=await fetch(officeUrl,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      assert(response.ok,`Hosted ERP index returned ${response.status}`);
+      index=await response.text();
+    }
+    await testOffice(browser,index);
+  } finally {
+    await browser.close();
+    await new Promise(resolve=>server.close(resolve));
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;server.close();});
