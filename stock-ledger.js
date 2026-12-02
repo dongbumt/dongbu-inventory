@@ -124,6 +124,10 @@ function getStockTxnProddate(t){
   return String(t?.type || '') === '생산입고' ? stockDateKey(t?.date || '') : '';
 }
 
+function receiptKey(t){
+  return stockMapKey(t.product,t.lot,getTxnUnitPrice(t),t.origin,t.packunit,getStockTxnProddate(t),getTxnStockLocation(t),t.stockRowId);
+}
+
 function stockLedgerDateKey(value){
   const date = normProdDate(String(value || '').trim().split(/[T ]/)[0]);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
@@ -270,7 +274,7 @@ function calculate(transactions, options={}){
       if(!sourceDay && transferDay && legacyFirstMove.size && isReceipt(t)){
         // Editing a receipt changes its audit time, but it still supplied
         // this exact bucket before the first transfer that consumed it.
-        const key=stockMapKey(t.product,t.lot,getTxnUnitPrice(t),t.origin,t.packunit,getStockTxnProddate(t),getTxnStockLocation(t));
+        const key=receiptKey(t);
         const firstMove=legacyFirstMove.get(JSON.stringify([key,date]));
         if(firstMove!==undefined) postingOrder=Math.min(postingOrder,firstMove-1);
       }
@@ -550,5 +554,5 @@ function summarize(items){
     totalAmount:items.reduce((sum,row)=>sum+Math.round((Number(row.stock)||0)*(Number(row.price)||0)),0)
   };
 }
-root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize});
+root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey});
 })(globalThis);

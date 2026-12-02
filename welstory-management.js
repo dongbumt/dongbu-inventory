@@ -95,7 +95,7 @@
   function renderRows(){
     const rows=visibleRows();
     el('count').textContent=rows.length+'개 스펙';
-    el('rows').innerHTML=rows.map(({spec:s,sales,stock,saleRows,stockRows})=>{
+    el('rows').innerHTML=rows.map(({spec:s,sales,stock,saleRows,stockRows,wholeItemStock})=>{
       const id='data-id="'+esc(s.id)+'"';
       const metric=(action,value,count)=>!count&&!s.sales_product_id?'—':'<button type="button" class="ws-qty" data-ws="'+action+'" '+id+'>'+qty(value)+' kg</button>';
       const price=[s.price_kg!=null?number(s.price_kg)+'원/kg':'',s.price_box!=null?number(s.price_box)+'원/BOX':''].filter(Boolean);
@@ -105,7 +105,7 @@
         '<small>'+esc([s.brand,s.origin].filter(Boolean).join(' · '))+'</small></td><td>'+esc(s.cutting_spec||'—')+
         '<small>'+esc([s.inner_packaging_spec,s.outer_packaging_spec].filter(Boolean).join(' / '))+'</small></td><td class="ws-num">'+(price.join('<br>')||'—')+
         '</td><td class="ws-num">'+(s.monthly_usage==null?'—':number(s.monthly_usage)+' kg')+'</td><td class="ws-num">'+metric('sales',sales,saleRows.length)+
-        '</td><td class="ws-num">'+metric('stock',stock,stockRows.length)+'</td><td>'+ (can('update')?
+        '</td><td class="ws-num">'+metric('stock',stock,stockRows.length)+(wholeItemStock?'<small>품목 전체 재고</small>':'')+'</td><td>'+ (can('update')?
           btn('settings',s.sales_product_id?'설정':'연결',id):esc(s.sales_product_id?s.preset||'연결됨':'미연결'))+'</td></tr>';
     }).join('')||'<tr><td colspan="9" class="ws-empty">표시할 삼성웰스토리 제품스펙이 없습니다.</td></tr>';
     if(state.detail&&!rows.some(({spec})=>String(spec.id)===state.detail.id))state.detail=null;
@@ -119,7 +119,8 @@
     const stock=info.type==='stock',rows=stock?line.stockRows:line.saleRows.slice().sort((a,b)=>b.date.localeCompare(a.date));
     const fields=stock?['보관 지점','입고(생산)일','이력번호','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
     box.hidden=false;
-    box.innerHTML='<div class="ws-list-head"><strong>'+esc(line.spec.trader+' · '+line.spec.material+' · '+(stock?'현재 비축재고':el('month').value+' 출고내역'))+'</strong>'+btn('close-detail','닫기')+
+    const detailTitle=stock?(line.wholeItemStock?'품목 전체 재고':'현재 비축재고'):el('month').value+' 출고내역';
+    box.innerHTML='<div class="ws-list-head"><strong>'+esc(line.spec.trader+' · '+line.spec.material+' · '+detailTitle)+'</strong>'+btn('close-detail','닫기')+
       '</div><div class="ws-table-wrap"><table><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
       rows.map(r=>'<tr>'+ (stock?[location(r),r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
         [r.date,r.trader,lotText(r),r.stockNote||'—',number(r.boxCount),number(r.weight)+' kg']).map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+
@@ -178,9 +179,9 @@
     box.innerHTML='<div class="ws-list-head"><strong>'+esc(specLabel(s))+'</strong>'+btn('close-editor','닫기')+'</div>'+
       '<div class="ws-edit-grid">'+label('납품 품목 검색','<input data-ws-el="sku-query" type="search" placeholder="품목명·품목코드·브랜드">')+
       label('납품 품목','<select data-ws-el="sku"></select>')+
-      label('표준 재고 비고','<input data-ws-el="preset" list="ws-observed-notes" maxlength="160" value="'+esc(s.preset||'')+'" placeholder="예: 푸드박스(제육)"><datalist id="ws-observed-notes" data-ws-el="observed"></datalist>')+
+      label('표준 재고 비고 (선택)','<input data-ws-el="preset" list="ws-observed-notes" maxlength="160" value="'+esc(s.preset||'')+'" placeholder="비워 두면 품목 전체 재고"><datalist id="ws-observed-notes" data-ws-el="observed"></datalist>')+
       label('기존 비고 별칭 (한 줄에 하나)','<textarea rows="2" maxlength="4000" data-ws-el="aliases" placeholder="예: 푸드박스제육">'+esc(aliases.join('\n'))+'</textarea>')+
-      '</div><p class="ws-rule-scope">선택한 품목의 재고 비고에 표준 재고 비고가 포함되면 연결됩니다. 예: 푸드박스(제육) → 푸드박스(제육) 12월 납품분</p>'+
+      '</div><p class="ws-rule-scope">표준 재고 비고를 비우면 선택한 품목의 모든 지점·이력번호 재고를 합산합니다. 입력하면 해당 비고가 포함된 재고를 집계합니다.</p>'+
       (alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 품목에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
       '<div class="ws-actions">'+btn('save-map','품목·비고 연결 저장')+
       (s.sales_product_id?btn('remove-map','연결 해제'):'')+'</div>';
@@ -225,7 +226,7 @@
       args.p_preset=remove?'':el('preset').value.trim();
       args.p_aliases=remove?[]:el('aliases').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
       args.p_revision=editor.mappingRevision;
-      if(!remove && (!args.p_product_id||!args.p_preset)){message('납품 품목을 선택하고 표준 비고를 입력해주세요.',true);return;}
+      if(!remove && !args.p_product_id){message('납품 품목을 선택해주세요.',true);return;}
     }
     state.saving=true;el('editor').inert=true;message('저장 중…');
     try{

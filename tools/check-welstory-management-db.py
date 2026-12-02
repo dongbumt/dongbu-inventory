@@ -124,6 +124,29 @@ def check(conn):
     assert catalog[sku]['kind']=='제품' and catalog[sku+'raw']['brand']=='원물브랜드'
     assert all(catalog[sku+s]['kind']=='원료육' for s in ('raw','legacy','blank','inactive'))
     assert catalog[sku+'inactive']['isActive'] is False and sku+'other' not in catalog
+    with conn.transaction(force_rollback=True):
+        shared = spec(customer,'재고 전체 조회','삼성웰스토리')
+        reject(lambda:write(shared,'',[],product=sku+'unknown'),'납품 품목')
+        assert write(first,' \t\u3000',['푸드박스갈비'],1)['mapping_revision']==2
+        assert write(shared,None,[])['mapping_revision']==1
+        reject(lambda:write(shared,'',[],0),'다른 사용자')
+        reject(lambda:write(shared,'',['푸드박스 갈비'],1),'이미 사용')
+        reject(lambda:write(shared,'',['푸드 박스（제육）'],1),'이미 사용')
+        reject(lambda:write(shared,'',['추가','추 가'],1),'중복')
+        assert write(shared,'',['추가'],1)['mapping_revision']==2
+
+        all_stocks=rpc('get_welstory_management',token)
+        all_specs={s['id']:s for s in all_stocks['specs']}
+        for item in [first,shared]:
+            assert all_specs[str(item)]['sales_product_id']==sku and all_specs[str(item)]['preset']==''
+        assert all_specs[str(first)]['aliases']==['푸드박스갈비']
+        assert any(r['id']==collect[0] and r['welstorySpecId']==str(first) for r in all_stocks['ledger'])
+        note_choices={p['spec_id'] for p in rpc('get_welstory_presets',token)['presets']}
+        assert str(second) in note_choices and {str(first),str(shared)}.isdisjoint(note_choices)
+        assert write(shared,'',[],2,product='')['mapping_revision']==3
+        unlinked=next(s for s in rpc('get_welstory_management',token)['specs'] if s['id']==str(shared))
+        assert unlinked['sales_product_id']=='' and unlinked['preset']==''
+
     assert write(first,'',[],1,product='')['mapping_revision']==2
     assert conn.execute('select stock_qty from public.product_specs where id=%s',(first,)).fetchone()[0]==567
     assert write(second,'푸드박스(갈비)',[],1)['ok']
@@ -133,7 +156,7 @@ def check(conn):
     assert not any(p['spec_id']==str(second) for p in rpc('get_welstory_presets',token)['presets'])
     for name in ['welstory_private.spec_links','welstory_private.account_reps']:
         assert conn.execute("select has_table_privilege('anon',%s,'select') or has_table_privilege('authenticated',%s,'update')",(name,name)).fetchone()[0] is False
-    print(f'PASS: raw and finished items, receipt/dispatch identity, legacy kinds, inactive/unknown rejection, authorized snapshots, conflicts, revisions and grants. {len(snapshot["ledger"])} ledger rows, {elapsed:.2f}s.')
+    print(f'PASS: shared whole-item stock, empty preset normalization, production choices, aliases, unlink, historical IDs, raw/finished items, permissions and revisions. {len(snapshot["ledger"])} ledger rows, {elapsed:.2f}s.')
 
 
 if __name__=='__main__':
@@ -150,6 +173,7 @@ if __name__=='__main__':
                     for name in ['*_welstory_spec_management.sql','*_welstory_snapshot_mode_validation.sql']:
                         conn.execute(next(migrations.glob(name)).read_text(encoding='utf-8'))
                 conn.execute(next(migrations.glob('*_welstory_raw_delivery_items.sql')).read_text(encoding='utf-8'))
+                conn.execute(next(migrations.glob('*_welstory_whole_item_stock.sql')).read_text(encoding='utf-8'))
             check(conn)
         finally:
             conn.rollback()

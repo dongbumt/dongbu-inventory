@@ -96,6 +96,37 @@ checkMemo(mixedMemo,'rib',{rules:[specs[0],{...specs[1],aliases:[mixedMemo]}]});
 checkMemo('가상급식(갈비)','rib',{rules:[{...specs[0],preset:'가상급식'},specs[1]]});
 console.log('PASS: normalized standard memo substring, exact aliases, overlapping rules, explicit selection, SKU scoping, remaining stock and monthly center deliveries.');
 
+const wholeSku=structuredClone(snapshot);
+wholeSku.products.push({...product,id:'raw',kind:'원료육'});
+wholeSku.specs.push({...spec('all','전체재고'),preset:'',aliases:['가상급식제육']},
+  {...spec('all2','다른 납품처'),trader:'가상거래처2',preset:''});
+wholeSku.ledger.push(
+  tx('unmarked','생산입고','src4',9,''),
+  sale('historical','src4',2,'',{welstorySpecId:'all'}),
+  sale('unspecified','src4',1,''),
+  tx('adjust','재고조정','adjust-only',-3,''),
+  tx('raw-in','입고','other-item',100,'',{labelProductId:'raw'})
+);
+const whole=calculate(wholeSku);
+// Three existing sources contribute 65, 46 and 18 kg. Unmarked stock adds 6 kg,
+// and an independent negative adjustment takes 3 kg off the on-hand total.
+for(const id of ['all','all2']){
+  const row=whole.line(id);
+  assert.equal(row.stock,13200,id+' includes all locations, notes and signed balances for its SKU');
+  assert.equal(row.stockRows.reduce((kg,r)=>kg+r.stock,0),132,'detail and overview agree');
+  assert(row.stockRows.some(r=>r.stock===-3),'negative adjustment without a receipt still belongs to the registered SKU');
+  assert.equal(calculate(wholeSku,'2026-11').line(id).stock,13200);
+}
+assert.equal(whole.line('all').sales,400,'only alias-linked and historically tagged deliveries');
+assert.equal(whole.line('all2').sales,0,'a blank preset cannot capture unassigned center shipments');
+assert.equal(whole.line('spicy').stock,6500);
+assert.equal(whole.line('rib').stock,4600);
+assert.equal(whole.line('rib').sales,600);
+const legacyPool={...wholeSku,ledger:structuredClone(pooled.ledger)};
+assert.equal(calculate(legacyPool).line('all').stock,3000,'one legacy SKU can have several delivery memos');
+legacyPool.ledger[1].labelProductId='raw';
+assert.equal(calculate(legacyPool).line('all').stock,0,'a legacy bucket containing contradictory SKU IDs must not be assigned to either item');
+
 async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -183,11 +214,26 @@ async function browserCheck(){
     assert.equal(await button('sales','rawSpec').textContent(),'22 kg');
     assert.equal(await button('stock','rib').textContent(),'6 kg');
     assert.equal(await button('sales','rib').textContent(),'4 kg');
+    const beforeBlank=structuredClone(wholeSku);
+    beforeBlank.specs.find(s=>s.id==='all').preset='가상급식(전체재고)';
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},beforeBlank);
+    await button('settings','all').click();await el('preset').fill('  ');
+    await button('save-map').click();
+    assert.deepEqual(await page.evaluate(()=>{
+      const s=remote.specs.find(s=>s.id==='all');return [s.sales_product_id,s.preset,s.aliases];
+    }),['p','',['가상급식제육']],'clearing the memo must keep the selected item and existing aliases');
+    for(const id of ['all','all2']){
+      assert.equal(await button('stock',id).textContent(),'132 kg');
+    }
+    await button('stock','all').click();
+    assert.match(await el('detail').locator('strong').textContent(),/품목 전체 재고/);
+    assert.equal(await el('detail').locator('tbody tr').count(),whole.line('all').stockRows.length);
+    assert.equal(await button('sales','all').textContent(),'4 kg');
     await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
     assert.equal(await button('settings').count(),0);
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});
     assert.equal(await el('rows').textContent(),'');
-    console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, finished and raw SKU selection, same-name stock separation, inactive SKU exclusion, monthly selection, permissions.');
+    console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, finished and raw SKU selection, blank memo whole-SKU stock, monthly selection, permissions.');
   }finally{await browser.close();}
 }
 browserCheck().catch(error=>{console.error(error);process.exitCode=1;});

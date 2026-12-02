@@ -19,16 +19,19 @@
     }
     const ledger=root.DBMTLedgerModel;
     const ctx=ledger.prepare({products:snapshot.products,transactions:snapshot.ledger.filter(t=>!t.deleted_at && !t._pdaProvisional)});
-    const stockMap=root.DBMTStockLedger.calculate(ctx.transactions,{products:ctx.products});
-    const receiptRows=new Map(),legacyReceipts=new Map(),sourceMatches=new Map();
+    // Resolve the raw posting identity below, before any product-master display enrichment.
+    const stockLedger=root.DBMTStockLedger,stockMap=stockLedger.calculate(ctx.transactions);
+    const receiptRows=new Map(),legacyReceipts=new Map(),legacyLots=new Map(),sourceMatches=new Map();
     const legacyKey=row=>JSON.stringify([key(row.product),text(row.lot)]);
     const mappedNames=new Set(ctx.products.filter(p=>byProduct.has(text(p.id))).map(p=>key(p.name)));
     for(const row of ctx.transactions){
       if(!['입고','생산입고'].includes(row.type))continue;
       if(!row.stockRowId){
-        const group=legacyKey(row);
-        if(!legacyReceipts.has(group))legacyReceipts.set(group,[]);
-        legacyReceipts.get(group).push(row);continue;
+        const bucket=stockLedger.receiptKey(row),lot=legacyKey(row);
+        if(!legacyReceipts.has(bucket))legacyReceipts.set(bucket,[]);
+        legacyReceipts.get(bucket).push(row);
+        if(!legacyLots.has(lot))legacyLots.set(lot,[]);
+        legacyLots.get(lot).push(row);continue;
       }
       const source=text(row.stockRowId);
       if(!receiptRows.has(source))receiptRows.set(source,[]);
@@ -66,7 +69,8 @@
       let linked=possible[0];
       if(linked&&possible.some(item=>item.productId!==linked.productId || item.spec?.id!==linked.spec?.id ||
         (!linked.spec && key(item.memo)!==key(linked.memo)))){
-        linked={...linked,spec:null,memo:'',ambiguous:true,overlappingPresets:false};
+        const mixedProducts=possible.some(item=>item.productId!==linked.productId);
+        linked={...linked,spec:null,memo:'',ambiguous:true,overlappingPresets:false,mixedProducts};
       }
       return linked;
     }
@@ -77,12 +81,19 @@
       return linked;
     }
     const stocks=[],sales=[];
-    for(const stock of Object.values(stockMap)){
+    for(const [bucket,stock] of Object.entries(stockMap)){
       if(cents(stock.stock)===0 && !Number(stock.stockBoxes))continue;
-      const legacy=!stock.stockRowId?legacyReceipts.get(legacyKey(stock)):null;
-      const linked=sourceMatch(text(stock.stockRowId))|| (legacy?.length?matchReceipts(legacy):null) ||
-        match({...stock,labelProductId:'',productId:''},stock.stockNote);
-      if(linked.spec || linked.options.length || (!linked.productId&&mappedNames.has(key(stock.product))))stocks.push({row:stock,link:linked});
+      let originals=legacyReceipts.get(bucket);
+      if(!stock.stockRowId&&!originals&&stock.source==='재고이동'&&!stock.stockNote){
+        const id=text(stock.labelProductId||stock.productId);
+        originals=legacyLots.get(legacyKey(stock))?.filter(row=>!id||text(ledger.productFor(row,ctx)?.id)===id);
+      }
+      let linked=sourceMatch(text(stock.stockRowId))|| (originals?.length?matchReceipts(originals):null) || match(stock,stock.stockNote);
+      if(linked.mixedProducts)linked={...linked,productId:'',options:[]};
+      if(linked.spec || linked.options.length || (!linked.productId&&mappedNames.has(key(stock.product)))){
+        const row=!stock.stockNote&&linked.memo?{...stock,stockNote:linked.memo}:stock;
+        stocks.push({row,link:linked});
+      }
     }
     for(const t of ctx.transactions){
       if(t.type!=='출고'||t._isProdUse||t._isProdOut||t._prodId||!t.date)continue;
@@ -103,21 +114,37 @@
   }
 
   function report(data,month){
-    const bySpec=new Map(data.specs.map(spec=>[String(spec.id),{spec,stock:0,sales:0,stockRows:[],saleRows:[]}]));
-    const issues=new Map();
-    function add(entry,isStock){
-      const {row,link}=entry,kg=cents(isStock?row.stock:row.weight);
-      let target=bySpec.get(text(link.spec?.id));
-      if(!target){
-        const id=JSON.stringify([link.productId,key(link.productName),key(link.memo),link.explicit,link.ambiguous,link.overlappingPresets]);
-        if(!issues.has(id))issues.set(id,{...link,stock:0,sales:0,stockRows:[],saleRows:[]});
-        target=issues.get(id);
+    const bySpec=new Map(),wholeByProduct=new Map();
+    for(const spec of data.specs){
+      const id=text(spec.sales_product_id),wholeItemStock=Boolean(id&&!key(spec.preset));
+      const line={spec,wholeItemStock,stock:0,sales:0,stockRows:[],saleRows:[]};
+      bySpec.set(String(spec.id),line);
+      if(wholeItemStock){
+        if(!wholeByProduct.has(id))wholeByProduct.set(id,[]);
+        wholeByProduct.get(id).push(line);
       }
-      if(isStock){target.stock+=kg;target.stockRows.push(row);}
-      else {target.sales+=kg;target.saleRows.push(row);}
     }
-    data.stocks.forEach(item=>add(item,true));
-    data.sales.filter(item=>item.row.date.slice(0,7)===month).forEach(item=>add(item,false));
+    const issues=new Map();
+    function issueFor(link){
+      const id=JSON.stringify([link.productId,key(link.productName),key(link.memo),link.explicit,link.ambiguous,link.overlappingPresets]);
+      if(!issues.has(id))issues.set(id,{...link,stock:0,sales:0,stockRows:[],saleRows:[]});
+      return issues.get(id);
+    }
+    for(const {row,link} of data.stocks){
+      const whole=wholeByProduct.get(link.productId)||[],targets=[...whole];
+      const matched=bySpec.get(text(link.spec?.id));
+      if(matched){
+        if(!matched.wholeItemStock)targets.push(matched);
+      }else if(!whole.length || link.options.some(s=>key(s.preset))){
+        targets.push(issueFor(link));
+      }
+      for(const target of targets){target.stock+=cents(row.stock);target.stockRows.push(row);}
+    }
+    for(const {row,link} of data.sales){
+      if(row.date.slice(0,7)!==month)continue;
+      const target=bySpec.get(text(link.spec?.id))||issueFor(link);
+      target.sales+=cents(row.weight);target.saleRows.push(row);
+    }
     return {rows:Array.from(bySpec.values()).sort((a,b)=>collator.compare(a.spec.trader,b.spec.trader)||
       collator.compare(a.spec.material,b.spec.material)||collator.compare(a.spec.cutting_spec,b.spec.cutting_spec)),
       issues:Array.from(issues.values()).sort((a,b)=>collator.compare(a.productName,b.productName)||collator.compare(a.memo,b.memo))};
