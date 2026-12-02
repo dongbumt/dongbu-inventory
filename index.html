@@ -48,6 +48,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/company-master.css?v=20260813m01">
 <link rel="stylesheet" href="styles/cold-storage-request.css?v=20260813d">
 <link rel="stylesheet" href="styles/m02-access-control.css?v=20261104login1">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=1.9.4">
+<link rel="stylesheet" href="styles/driver-location-map.css?v=20261202route1">
+<script src="vendor/leaflet/leaflet.js?v=1.9.4" defer></script>
+<script src="driver-location-map.js?v=20261202route1" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer onerror="console.warn('xlsx CDN 로드 실패 — Excel 내보내기 기능만 비활성화')"></script>
 </head>
 <body class="erp-auth-locked">
@@ -2882,6 +2886,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <button id="da-location-history-refresh" type="button" class="btn btn-secondary btn-sm" onclick="loadDriverLocationHistory()">조회 / 새로고침</button>
     </div>
     <div id="da-location-history-status" role="status" style="font-size:12px;color:#555;margin-bottom:8px;"></div>
+    <div id="da-location-history-map" class="driver-location-history-map" role="region" aria-label="배송기사 위치 기록 지도" hidden></div>
+    <div id="da-location-history-map-status" class="driver-location-history-map-status" role="status" hidden></div>
     <div class="tbl-wrap" style="max-height:320px;">
       <table><thead><tr><th scope="col">기록 시각</th><th scope="col">기록 위치</th></tr></thead><tbody id="da-location-history-body"></tbody></table>
     </div>
@@ -6782,15 +6788,22 @@ function canViewDriverLocations(){
   return window.DBMTAuth?.isPersonal() && DBMTAuth.can('driver_attendance', 'view');
 }
 
-function driverLocationCells(row){
+function driverLocationPoint(row){
   const latitude = Number(row.latitude), longitude = Number(row.longitude);
   const date = new Date(row.recorded_at);
-  const hasLocation = row.latitude != null && row.longitude != null && row.recorded_at &&
+  const hasLocation = row.latitude != null && row.latitude !== '' && row.longitude != null && row.longitude !== '' && row.recorded_at &&
     Number.isFinite(date.getTime()) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-  if(!hasLocation) return ['기록 없음','—'];
+  return hasLocation ? {
+    coordinates:[latitude,longitude], dateTime:date.toISOString(), label:driverLocationTimeFormat.format(date)
+  } : null;
+}
+
+function driverLocationCells(point){
+  if(!point) return ['기록 없음','—'];
+  const [latitude,longitude] = point.coordinates;
   return [
     `${latitude.toFixed(5)}, ${longitude.toFixed(5)}${driverMapLinkHtml(latitude,longitude)}`,
-    `<time datetime="${date.toISOString()}">${driverLocationTimeFormat.format(date)}</time>`
+    `<time datetime="${point.dateTime}">${point.label}</time>`
   ];
 }
 
@@ -6822,7 +6835,7 @@ async function loadDriverLatestLocations(){
     if(!Array.isArray(data?.locations)) throw new Error('마지막 위치 응답을 확인할 수 없습니다.');
 
     body.innerHTML = data.locations.map(row=>{
-      const [location,time] = driverLocationCells(row);
+      const [location,time] = driverLocationCells(driverLocationPoint(row));
       return `<tr><td><strong>${htmlEscape(row.employee_name||'-')}</strong></td><td>${location}</td><td>${time}</td></tr>`;
     }).join('');
     status.textContent = data.locations.length ? '' : '사용 중인 배송기사 계정이 없습니다.';
@@ -6837,6 +6850,7 @@ async function loadDriverLatestLocations(){
 
 function resetDriverLocationHistory(message=''){
   ++driverLocationHistoryLoadToken;
+  window.DBMTDriverLocationMap?.clear();
   document.getElementById('da-location-history-body')?.replaceChildren();
   const status = document.getElementById('da-location-history-status');
   if(status) status.textContent = message;
@@ -6877,11 +6891,16 @@ async function loadDriverLocationHistory(){
     if(!isCurrent()) return;
     if(!canViewDriverLocations() || DBMTAuth.getSessionToken() !== token){resetDriverLocationHistory();return;}
     if(!Array.isArray(data?.locations)) throw new Error('위치 기록 응답을 확인할 수 없습니다.');
-    body.innerHTML = data.locations.map(row=>{
-      const [location,time] = driverLocationCells(row);
-      return `<tr><td>${time}</td><td>${location}</td></tr>`;
+    const points = data.locations.map(driverLocationPoint).filter(Boolean).sort((a,b)=>a.dateTime.localeCompare(b.dateTime));
+    const hasMap = points.length && window.DBMTDriverLocationMap?.render(points);
+    body.innerHTML = points.map((point,index)=>{
+      const [location,time] = driverLocationCells(point);
+      const timeCell = hasMap
+        ? `<button type="button" class="driver-location-show-point" onclick="DBMTDriverLocationMap.focus(${index})" title="지도에서 위치 보기">${time}</button>`
+        : time;
+      return `<tr><td>${timeCell}</td><td>${location}</td></tr>`;
     }).join('');
-    status.textContent = data.locations.length ? `${data.locations.length}건` : '선택한 날짜의 위치 기록이 없습니다.';
+    status.textContent = points.length ? `${points.length}건` : '선택한 날짜의 위치 기록이 없습니다.';
   }catch{
     if(!isCurrent()) return;
     if(!canViewDriverLocations() || DBMTAuth.getSessionToken() !== token){resetDriverLocationHistory();return;}

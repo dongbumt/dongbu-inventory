@@ -259,25 +259,52 @@ async function testDriver(browser,driverUrl){
   }
 }
 
-async function testOffice(browser,index){
+async function testOffice(browser,index,officeUrl){
   const page = await browser.newPage({viewport:{width:1100,height:800}}), errors = [];
   page.setDefaultTimeout(9000);
-  await page.route('**/*',route=>route.abort());
   page.on('pageerror',error=>errors.push(error.message));
   const source = name => {
     const match=index.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`));
     assert(match,`Missing actual ERP function ${name}`);
     return match[0];
   };
-  const cards=await page.evaluate(markup=>{
+  const {cards,assets}=await page.evaluate(markup=>{
     const document=new DOMParser().parseFromString(markup,'text/html');
-    return ['da-latest-location-card','da-location-history-card'].map(id=>document.getElementById(id)?.outerHTML);
+    return {
+      cards:['da-latest-location-card','da-location-history-card'].map(id=>document.getElementById(id)?.outerHTML),
+      assets:[...document.querySelectorAll('script[src],link[href]')]
+        .map(element=>element.getAttribute(element.tagName==='SCRIPT'?'src':'href'))
+        .filter(url=>/(?:\/leaflet\.(?:js|css)|\/main\.css|driver-location-map\.(?:js|css))(?:[?#]|$)/.test(url))
+    };
   },index);
   assert(cards.every(Boolean),'ERP driver menu should contain the last location and history cards');
+  assert.equal(assets.length,5,'Load the map’s scripts and styles alongside the main ERP styles');
+  const assetUrls = assets.map(asset=>new URL(asset,officeUrl).href);
+  const tiles = [];
+  let rejectTiles = false;
+  const blankTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  await page.route('**/*',route=>{
+    const url = new URL(route.request().url());
+    if(assetUrls.includes(url.href))return route.continue();
+    if(url.hostname==='tile.openstreetmap.org'){
+      tiles.push(url);
+      if(rejectTiles)return route.abort();
+      return route.fulfill({contentType:'image/png',body:blankTile});
+    }
+    return route.abort();
+  });
   const locationTimeFormat=index.match(/const driverLocationTimeFormat = new Intl\.DateTimeFormat\([^]*?\n\}\);/)?.[0];
   assert(locationTimeFormat,'Missing the actual ERP location time formatter');
   await page.clock.setFixedTime(new Date('2026-12-01T15:01:00.000Z'));
   await page.setContent(`<meta charset="utf-8"><input id="da-week-start" type="date" value="2026-11-23">${cards.join('')}`);
+  for(const url of assetUrls.filter(url=>new URL(url).pathname.endsWith('.css')))await page.addStyleTag({url});
+  for(const url of assetUrls.filter(url=>new URL(url).pathname.endsWith('.js')))await page.addScriptTag({url});
+  await page.evaluate(()=>{
+    window.qaRoutePaths=[];
+    L.Polyline.addInitHook(function(){
+      if(this.options.className==='driver-location-route')qaRoutePaths.push(this.getLatLngs().map(point=>[point.lat,point.lng]));
+    });
+  });
   await page.addScriptTag({content:`
     let driverLatestLocationLoadToken=0,driverLocationHistoryLoadToken=0,driverAdminLoadToken=0,driverAdminLoading=false,driverAdminData={};
     const qa={allowed:true,personal:true,token:'qa-office-token',calls:[],next:null,release:null,fail:false,accounts:[],locations:[],history:{}};
@@ -313,14 +340,16 @@ async function testOffice(browser,index){
     }
     ${locationTimeFormat}
     ${['driverMapLinkHtml','driverDateTimeInputValue','driverWeekDate','driverMondayValue','driverWeekRangeLabel',
-       'initDriverAdmin','shiftDriverWeek','canViewDriverLocations','driverLocationCells','renderDriverAdmin',
+       'initDriverAdmin','shiftDriverWeek','canViewDriverLocations','driverLocationPoint','driverLocationCells','renderDriverAdmin',
        'resetDriverLatestLocations','loadDriverLatestLocations','resetDriverLocationHistory',
        'renderDriverLocationHistoryAccounts','loadDriverLocationHistory','loadDriverAdminData'].map(source).join('\n')}
   `});
   try {
     const name='테스트 기사 <img src=x onerror=alert(1)>';
     const secondTimestamp='2026-12-02T00:52:17.000Z';
-    await page.evaluate(({name,day,timestamp,secondTimestamp})=>{
+    const thirdTimestamp='2026-12-02T01:02:17.000Z';
+    const fourthTimestamp='2026-12-02T01:12:17.000Z';
+    await page.evaluate(({name,day,timestamp,secondTimestamp,thirdTimestamp,fourthTimestamp})=>{
       qaOffice.accounts=[
         {id:'driver-1',employee_name:name,active:true},
         {id:'driver-2',employee_name:'미기록 기사',active:false}
@@ -331,11 +360,16 @@ async function testOffice(browser,index){
       ];
       const first=qaOffice.locations[0];
       qaOffice.history={
-        'driver-1':{[day]:[first,{...first,latitude:37.523456,longitude:127.023456,recorded_at:secondTimestamp}]},
+        'driver-1':{[day]:[
+          {...first,latitude:37.538901,longitude:127.005432,recorded_at:fourthTimestamp},
+          {...first,latitude:37.523456,longitude:127.023456,recorded_at:secondTimestamp},
+          first,
+          {...first,recorded_at:thirdTimestamp}
+        ]},
         'driver-2':{'2026-12-01':[{...first,account_id:'driver-2',attendance_id:'qa-shift-2',latitude:37.534567,recorded_at:'2026-12-01T14:59:00.000Z'}]}
       };
       initDriverAdmin();
-    },{name,day,timestamp,secondTimestamp});
+    },{name,day,timestamp,secondTimestamp,thirdTimestamp,fourthTimestamp});
     const rows=page.locator('#da-latest-location-body tr'), status=page.locator('#da-latest-location-status');
     await rows.first().waitFor();
     assert.equal(await rows.count(),2);
@@ -367,37 +401,85 @@ async function testOffice(browser,index){
     const historyStatus=page.locator('#da-location-history-status');
     const historyRefresh=page.locator('#da-location-history-refresh');
     const historyRows=page.locator('#da-location-history-body tr');
+    const map=page.locator('#da-location-history-map');
+    const markers=map.locator('.leaflet-marker-icon');
+    const popupTimes=map.locator('.leaflet-popup-content time');
     const historyCalls=()=>page.evaluate(()=>qaOffice.calls.filter(call=>call.name==='dbmt_erp_driver_location_history').map(call=>call.args));
     assert.equal(await historyDate.inputValue(),day,'The history date defaults to today in Seoul');
     assert.match(await historyStatus.textContent(),/기사와 기록일을 선택/);
     assert.deepEqual(await historyCalls(),[],'The office only loads history after a driver and date are selected');
+    assert.equal(await map.isVisible(),false);
     assert.equal(await historyAccount.locator('option[value="driver-1"]').textContent(),name);
     await historyAccount.selectOption('driver-1');
-    await historyRows.nth(1).waitFor();
-    assert.equal(await historyStatus.textContent(),'2건');
-    assert.deepEqual(await historyRows.locator('time').evaluateAll(times=>times.map(time=>time.dateTime)),[timestamp,secondTimestamp]);
+    await historyRows.nth(3).waitFor();
+    assert.equal(await historyStatus.textContent(),'4건');
+    assert.deepEqual(await historyRows.locator('time').evaluateAll(times=>times.map(time=>time.dateTime)),[timestamp,secondTimestamp,thirdTimestamp,fourthTimestamp]);
     assert.match(await historyRows.first().locator('time').textContent(),/09:42:17/);
     assert.match(await historyRows.nth(1).locator('time').textContent(),/09:52:17/);
     assert.match(await historyRows.first().getByRole('link',{name:'지도'}).getAttribute('href'),/^https:\/\/map\.kakao\.com\/link\/map\/[^/]+,37\.512345,127\.012345$/);
     assert.match(await historyRows.nth(1).getByRole('link',{name:'지도'}).getAttribute('href'),/^https:\/\/map\.kakao\.com\/link\/map\/[^/]+,37\.523456,127\.023456$/);
     assert.deepEqual(await historyCalls(),[{p_token:'qa-office-token',p_account_id:'driver-1',p_date:day}]);
+    await markers.nth(2).waitFor();
+    assert.equal(await markers.count(),3,'All distinct places share one map, including repeat visits');
+    assert(tiles.length>0,'The map requests background tiles');
+    assert(tiles.every(tile=>/^\/\d+\/\d+\/\d+\.png$/.test(tile.pathname)&&!tile.search),'Tile requests contain only the map area and zoom');
+    assert(await map.getByRole('link',{name:'OpenStreetMap'}).isVisible(),'The map credits its tile provider');
+    assert(await map.locator('.driver-location-route').isVisible(),'The positions are connected by a visible line');
+    assert.deepEqual(await page.evaluate(()=>qaRoutePaths.at(-1)),[
+      [37.512345,127.012345],[37.523456,127.023456],[37.512345,127.012345],[37.538901,127.005432]
+    ],'The line visits every saved position in timestamp order, including a return to the same spot');
+    const mapBounds=await map.boundingBox();
+    for(const marker of await markers.all()){
+      const hit=await marker.boundingBox();
+      assert(hit.x+hit.width/2>=mapBounds.x&&hit.x+hit.width/2<=mapBounds.x+mapBounds.width&&
+             hit.y+hit.height/2>=mapBounds.y&&hit.y+hit.height/2<=mapBounds.y+mapBounds.height,
+           'The initial map fits all of the recorded places');
+    }
+    const shownTimes=[];
+    const popupClose=map.locator('.leaflet-popup-close-button');
+    for(const marker of await markers.all()){
+      await marker.click();
+      await popupTimes.first().waitFor();
+      shownTimes.push(...await popupTimes.evaluateAll(times=>times.map(time=>[time.dateTime,time.textContent])));
+      await popupClose.click();
+      await popupClose.waitFor({state:'detached'});
+    }
+    assert.deepEqual(shownTimes.map(([stored])=>stored).sort(),[timestamp,secondTimestamp,thirdTimestamp,fourthTimestamp]);
+    assert.deepEqual(shownTimes.map(([,display])=>display.match(/\d\d:\d\d:\d\d/)?.[0]).sort(),['09:42:17','09:52:17','10:02:17','10:12:17']);
+    await historyRows.nth(2).locator('.driver-location-show-point').click();
+    await map.locator(`.leaflet-popup-content time[datetime="${thirdTimestamp}"]`).waitFor();
 
     await page.evaluate(()=>{qaOffice.nextHistory=new Promise(resolve=>qaOffice.releaseHistory=resolve);});
     await historyRefresh.click();
     assert(await historyRefresh.isDisabled());
+    assert.equal(await map.isVisible(),false,'Changing a search clears the previous route');
     await historyAccount.selectOption('driver-2');
     assert.match(await historyStatus.textContent(),/선택한 날짜의 위치 기록이 없습니다/);
+    assert.equal(await map.isVisible(),false,'An empty date does not leave an old route visible');
     await historyDate.fill('2026-12-01');
     await historyRows.first().waitFor();
     await page.evaluate(()=>qaOffice.releaseHistory());
     assert.equal(await historyRows.count(),1,'An older request for another driver or date cannot replace the current search');
     assert.match(await historyRows.first().locator('time').textContent(),/23:59:00/);
     assert.match(await historyRows.first().getByRole('link',{name:'지도'}).getAttribute('href'),/37\.534567/);
+    await markers.first().waitFor();
+    assert.equal(await markers.count(),1,'A single point still produces a map');
+    assert.equal(await map.locator('.driver-location-route').count(),0,'A single point does not create a line');
+    await markers.first().click();
+    assert.match(await popupTimes.first().textContent(),/23:59:00/);
     assert.deepEqual((await historyCalls()).slice(1),[
       {p_token:'qa-office-token',p_account_id:'driver-1',p_date:day},
       {p_token:'qa-office-token',p_account_id:'driver-2',p_date:day},
       {p_token:'qa-office-token',p_account_id:'driver-2',p_date:'2026-12-01'}
     ]);
+    rejectTiles = true;
+    await page.evaluate(()=>Object.assign(qaOffice.history['driver-2']['2026-12-01'][0],{latitude:35.1,longitude:129.036}));
+    await historyRefresh.click();
+    const tileNotice=page.locator('#da-location-history-map-status');
+    await tileNotice.waitFor();
+    assert.match(await tileNotice.textContent(),/지도 배경을 일부 불러오지 못했습니다/);
+    assert.equal(await markers.count(),1,'A failed background request leaves the recorded point available');
+    assert.equal(await historyRows.count(),1);
 
     await page.evaluate(()=>{qaOffice.next=new Promise(resolve=>qaOffice.release=resolve);});
     await refresh.click();
@@ -411,6 +493,7 @@ async function testOffice(browser,index){
     assert.match(await status.textContent(),/조회 권한이 없습니다/);
     assert.match(await historyStatus.textContent(),/조회 권한이 없습니다/);
     assert.equal(await historyRows.count(),0);
+    assert.equal(await map.isVisible(),false,'A search without access leaves no driver route visible');
     assert.equal(await page.evaluate(()=>qaOffice.calls.length),authorizedCount,'A user without attendance-view permission cannot fetch driver positions');
     await page.evaluate(()=>{qaOffice.allowed=true;qaOffice.fail=true;});
     await refresh.click();
@@ -418,7 +501,7 @@ async function testOffice(browser,index){
     assert.equal(await rows.count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS: office last position, map link, exact Seoul timestamp, missing records, manual refresh, week independence and permission/stale-response isolation.');
-    console.log('PASS: office ten-minute position history by driver and Seoul date, a map link for each point, empty days and stale-response isolation.');
+    console.log('PASS: office route fits each day’s places, draws points in time order, and opens every Seoul timestamp, including repeat visits and single-point days.');
   } finally {
     await page.close();
   }
@@ -438,7 +521,7 @@ async function testOffice(browser,index){
       assert(response.ok,`Hosted ERP index returned ${response.status}`);
       index=await response.text();
     }
-    await testOffice(browser,index);
+    await testOffice(browser,index,officeUrl||`http://127.0.0.1:${server.address().port}/index.html`);
   } finally {
     await browser.close();
     await new Promise(resolve=>server.close(resolve));
