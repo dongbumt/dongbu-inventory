@@ -2874,6 +2874,19 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
   </div>
 
+  <div class="card" id="da-location-history-card">
+    <div class="card-title"><div class="ct-bar" style="background:#666;"></div>기사별 위치 기록</div>
+    <div class="form-row" style="align-items:flex-end;">
+      <div class="form-group"><label for="da-location-history-account">배송기사</label><select id="da-location-history-account" onchange="loadDriverLocationHistory()"><option value="">기사 선택</option></select></div>
+      <div class="form-group" style="max-width:170px;"><label for="da-location-history-date">기록일</label><input id="da-location-history-date" type="date" onchange="loadDriverLocationHistory()"></div>
+      <button id="da-location-history-refresh" type="button" class="btn btn-secondary btn-sm" onclick="loadDriverLocationHistory()">조회 / 새로고침</button>
+    </div>
+    <div id="da-location-history-status" role="status" style="font-size:12px;color:#555;margin-bottom:8px;"></div>
+    <div class="tbl-wrap" style="max-height:320px;">
+      <table><thead><tr><th scope="col">기록 시각</th><th scope="col">기록 위치</th></tr></thead><tbody id="da-location-history-body"></tbody></table>
+    </div>
+  </div>
+
   <div class="card" id="driver-temperature-office">
     <div class="section-header">
       <div class="card-title" style="margin:0;"><div class="ct-bar" style="background:#666;"></div>차량 온도기록지</div>
@@ -6636,9 +6649,14 @@ let driverAdminData = {accounts:[], attendance:[], events:[]};
 let driverAdminLoading = false;
 let driverAdminLoadToken = 0;
 let driverLatestLocationLoadToken = 0;
+let driverLocationHistoryLoadToken = 0;
+const driverLocationTimeFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone:'Asia/Seoul', year:'numeric', month:'2-digit', day:'2-digit',
+  hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
+});
 
 function driverMobileUrl(){
-  return new URL('driver-attendance.html?v=20261202location1', window.location.href).href;
+  return new URL('driver-attendance.html?v=20261202location2', window.location.href).href;
 }
 
 function driverMondayValue(date=new Date()){
@@ -6722,11 +6740,14 @@ function initDriverAdmin(){
   if(url) url.value = driverMobileUrl();
   const week = document.getElementById('da-week-start');
   if(week && !week.value) week.value = driverMondayValue();
+  const historyDate = document.getElementById('da-location-history-date');
+  if(historyDate && !historyDate.value) historyDate.value = driverDateTimeInputValue(new Date()).slice(0,10);
   resetDriverAccountForm();
   resetDriverAttendanceForm();
   window.initDriverTemperatureOffice?.();
   loadDriverAdminData();
   loadDriverLatestLocations();
+  loadDriverLocationHistory();
 }
 
 function setDriverWeekThis(){
@@ -6757,6 +6778,22 @@ function openDriverMobile(){
   window.open(driverMobileUrl(), '_blank', 'noopener');
 }
 
+function canViewDriverLocations(){
+  return window.DBMTAuth?.isPersonal() && DBMTAuth.can('driver_attendance', 'view');
+}
+
+function driverLocationCells(row){
+  const latitude = Number(row.latitude), longitude = Number(row.longitude);
+  const date = new Date(row.recorded_at);
+  const hasLocation = row.latitude != null && row.longitude != null && row.recorded_at &&
+    Number.isFinite(date.getTime()) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
+  if(!hasLocation) return ['기록 없음','—'];
+  return [
+    `${latitude.toFixed(5)}, ${longitude.toFixed(5)}${driverMapLinkHtml(latitude,longitude)}`,
+    `<time datetime="${date.toISOString()}">${driverLocationTimeFormat.format(date)}</time>`
+  ];
+}
+
 function resetDriverLatestLocations(){
   ++driverLatestLocationLoadToken;
   document.getElementById('da-latest-location-body')?.replaceChildren();
@@ -6773,8 +6810,7 @@ async function loadDriverLatestLocations(){
   const status = document.getElementById('da-latest-location-status');
   const button = document.getElementById('da-latest-location-refresh');
   if(!body || !status || !button) return;
-  const canView = () => window.DBMTAuth?.isPersonal() && DBMTAuth.can('driver_attendance', 'view');
-  const token = canView() ? DBMTAuth.getSessionToken() : '';
+  const token = canViewDriverLocations() ? DBMTAuth.getSessionToken() : '';
   if(!token){status.textContent = '배송기사근태 조회 권한이 없습니다.';return;}
 
   button.disabled = true;
@@ -6782,29 +6818,76 @@ async function loadDriverLatestLocations(){
   try{
     const data = await sbRpc('dbmt_erp_driver_latest_locations', {p_token:token}, {signal:AbortSignal.timeout(10000)});
     if(request !== driverLatestLocationLoadToken) return;
-    if(!canView() || DBMTAuth.getSessionToken() !== token){resetDriverLatestLocations();return;}
+    if(!canViewDriverLocations() || DBMTAuth.getSessionToken() !== token){resetDriverLatestLocations();return;}
     if(!Array.isArray(data?.locations)) throw new Error('마지막 위치 응답을 확인할 수 없습니다.');
 
-    const formatter = new Intl.DateTimeFormat('ko-KR', {
-      timeZone:'Asia/Seoul', year:'numeric', month:'2-digit', day:'2-digit',
-      hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
-    });
     body.innerHTML = data.locations.map(row=>{
-      const latitude = Number(row.latitude), longitude = Number(row.longitude);
-      const date = new Date(row.recorded_at);
-      const hasLocation = row.latitude != null && row.longitude != null && row.recorded_at &&
-        Number.isFinite(date.getTime()) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-      const location = hasLocation ? `${latitude.toFixed(5)}, ${longitude.toFixed(5)}${driverMapLinkHtml(latitude,longitude)}` : '기록 없음';
-      const time = hasLocation ? `<time datetime="${date.toISOString()}">${formatter.format(date)}</time>` : '—';
+      const [location,time] = driverLocationCells(row);
       return `<tr><td><strong>${htmlEscape(row.employee_name||'-')}</strong></td><td>${location}</td><td>${time}</td></tr>`;
     }).join('');
     status.textContent = data.locations.length ? '' : '사용 중인 배송기사 계정이 없습니다.';
   }catch{
     if(request !== driverLatestLocationLoadToken) return;
-    if(!canView() || DBMTAuth.getSessionToken() !== token){resetDriverLatestLocations();return;}
+    if(!canViewDriverLocations() || DBMTAuth.getSessionToken() !== token){resetDriverLatestLocations();return;}
     status.textContent = '마지막 위치를 불러오지 못했습니다. 새로고침으로 다시 조회해주세요.';
   }finally{
     if(request === driverLatestLocationLoadToken) button.disabled = false;
+  }
+}
+
+function resetDriverLocationHistory(message=''){
+  ++driverLocationHistoryLoadToken;
+  document.getElementById('da-location-history-body')?.replaceChildren();
+  const status = document.getElementById('da-location-history-status');
+  if(status) status.textContent = message;
+  const button = document.getElementById('da-location-history-refresh');
+  if(button) button.disabled = false;
+}
+
+function renderDriverLocationHistoryAccounts(){
+  const select = document.getElementById('da-location-history-account');
+  if(!select) return;
+  const selected = select.value;
+  select.innerHTML = '<option value="">기사 선택</option>' + driverAdminData.accounts.map(account=>
+    `<option value="${htmlEscape(account.id)}">${htmlEscape(account.employee_name)}${account.active?'':' · 중지'}</option>`
+  ).join('');
+  if(driverAdminData.accounts.some(account=>String(account.id)===selected)) select.value = selected;
+  else if(selected) resetDriverLocationHistory('기사와 기록일을 선택해주세요.');
+}
+
+async function loadDriverLocationHistory(){
+  resetDriverLocationHistory();
+  const request = driverLocationHistoryLoadToken;
+  const account = document.getElementById('da-location-history-account');
+  const date = document.getElementById('da-location-history-date');
+  const body = document.getElementById('da-location-history-body');
+  const status = document.getElementById('da-location-history-status');
+  const button = document.getElementById('da-location-history-refresh');
+  if(!account || !date || !body || !status || !button) return;
+  const token = canViewDriverLocations() ? DBMTAuth.getSessionToken() : '';
+  if(!token){status.textContent = '배송기사근태 조회 권한이 없습니다.';return;}
+  const accountId = account.value, day = date.value;
+  if(!accountId || !day){status.textContent = '기사와 기록일을 선택해주세요.';return;}
+
+  button.disabled = true;
+  status.textContent = '위치 기록을 불러오는 중입니다.';
+  const isCurrent = () => request === driverLocationHistoryLoadToken && account.value === accountId && date.value === day;
+  try{
+    const data = await sbRpc('dbmt_erp_driver_location_history', {p_token:token,p_account_id:accountId,p_date:day}, {signal:AbortSignal.timeout(10000)});
+    if(!isCurrent()) return;
+    if(!canViewDriverLocations() || DBMTAuth.getSessionToken() !== token){resetDriverLocationHistory();return;}
+    if(!Array.isArray(data?.locations)) throw new Error('위치 기록 응답을 확인할 수 없습니다.');
+    body.innerHTML = data.locations.map(row=>{
+      const [location,time] = driverLocationCells(row);
+      return `<tr><td>${time}</td><td>${location}</td></tr>`;
+    }).join('');
+    status.textContent = data.locations.length ? `${data.locations.length}건` : '선택한 날짜의 위치 기록이 없습니다.';
+  }catch{
+    if(!isCurrent()) return;
+    if(!canViewDriverLocations() || DBMTAuth.getSessionToken() !== token){resetDriverLocationHistory();return;}
+    status.textContent = '위치 기록을 불러오지 못했습니다. 다시 조회해주세요.';
+  }finally{
+    if(request === driverLocationHistoryLoadToken) button.disabled = false;
   }
 }
 
@@ -6842,6 +6925,7 @@ async function loadDriverAdminData(){
 function renderDriverAdmin(){
   renderDriverAccountOptions();
   renderDriverAccounts();
+  renderDriverLocationHistoryAccounts();
   renderDriverAttendanceAccountOptions();
   renderDriverAttendance();
   renderDriverEvents();
@@ -17075,6 +17159,8 @@ window.lockErpForLogin = function(reload=false){
   document.body.classList.add('erp-auth-locked');
   clearSupabaseSessionPassword();
   resetDriverLatestLocations();
+  resetDriverLocationHistory();
+  document.getElementById('da-location-history-account')?.replaceChildren(new Option('기사 선택',''));
   clearTimeout(dataChangeLogSyncTimer);
   dataChangeLogs = [];
   applyDataChangeLogPermissions();

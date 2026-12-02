@@ -1,4 +1,4 @@
-const CACHE_NAME='dbmt-driver-attendance-v9-location';
+const CACHE_NAME='dbmt-driver-attendance-20261202location2';
 // OCR engine/model files are cached on first use, not during attendance startup.
 const APP_FILES=['./driver-attendance.html','./driver-manifest.webmanifest','./driver-icon-192.png','./driver-icon-512.png','./temperature-record.js?v=20260908temp1','./driver-temperature-ocr.js?v=20260908ocr1','./driver-temperature.js?v=20260908ocr1','./driver-temperature.css?v=20260908ocr1'];
 

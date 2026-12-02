@@ -78,7 +78,7 @@
             <button class="btn btn-secondary" type="button" onclick="submitDriverEvent('location_share')">위치 공유</button>
           </div>
           <div id="clock-message" class="message"></div>
-          <div id="auto-location-status" class="message" role="status">출근 후 이 화면이 보이는 동안 위치를 자동으로 기록합니다.</div>
+          <div id="auto-location-status" class="message" role="status">출근 후 이 화면이 보이는 동안 약 10분마다 위치를 자동으로 기록합니다.</div>
         </div>
 
         <section id="temperature-panel" class="panel">
@@ -133,9 +133,10 @@
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY='sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg';
     const TOKEN_KEY='dbmt_driver_session_token';
-    const AUTO_LOCATION_INTERVAL_MS=60000;
+    const AUTO_LOCATION_INTERVAL_MS=10*60*1000;
+    const AUTO_LOCATION_RETRY_MS=60000;
     const AUTO_LOCATION_REQUEST_MS=12000;
-    const AUTO_LOCATION_INTRO='출근 후 이 화면이 보이는 동안 위치를 자동으로 기록합니다.';
+    const AUTO_LOCATION_INTRO='출근 후 이 화면이 보이는 동안 약 10분마다 위치를 자동으로 기록합니다.';
     let driverToken=localStorage.getItem(TOKEN_KEY)||'';
     let driverState=null;
     let currentPosition=null;
@@ -147,6 +148,7 @@
     let pageActive=true;
     let autoLocationConfirmed=false;
     let autoLocationRun=null;
+    let autoLocationTiming=null;
     let autoLocationResumeTimer=null;
     let rejectedAttendanceId=null;
 
@@ -270,7 +272,12 @@
       discardAutoLocationRun();
       const run={attendanceId,token:driverToken,timer:null,controller:null};
       autoLocationRun=run;
-      setMessage('auto-location-status','자동 위치 기록 중 · 현재 위치 확인 중');
+      const timing=autoLocationTiming;
+      if(timing?.attendanceId===attendanceId&&timing.dueAt>Date.now()){
+        setMessage('auto-location-status',`자동 위치 기록 중 · 마지막 기록 ${kstTime(timing.recordedAt)}`,'ok');
+        run.timer=setTimeout(()=>void recordAutoLocation(run),timing.dueAt-Date.now());
+        return;
+      }
       void recordAutoLocation(run);
     }
     function isCurrentAutoLocationRun(run){
@@ -279,8 +286,9 @@
     }
     async function recordAutoLocation(run){
       if(!isCurrentAutoLocationRun(run))return;
-      const startedAt=Date.now();
+      let nextDueAt=Date.now()+AUTO_LOCATION_RETRY_MS;
       let requestTimeout;
+      setMessage('auto-location-status','자동 위치 기록 중 · 현재 위치 확인 중');
       try{
         const {coords}=await getGps();
         if(!isCurrentAutoLocationRun(run))return;
@@ -307,6 +315,11 @@
         if(result?.ok!==true||!Number.isFinite(Date.parse(result.recordedAt))){
           throw new Error(result?.message||'위치 기록을 확인하지 못했습니다.');
         }
+        const now=Date.now();
+        const delay=Number.isFinite(result.retryAfterMs)?result.retryAfterMs:Date.parse(result.nextRecordAt)-now;
+        const wait=Number.isFinite(delay)?Math.max(1000,Math.min(AUTO_LOCATION_INTERVAL_MS,delay)):AUTO_LOCATION_INTERVAL_MS;
+        nextDueAt=now+wait;
+        autoLocationTiming={attendanceId:run.attendanceId,dueAt:nextDueAt,recordedAt:result.recordedAt};
         setMessage('auto-location-status',`자동 위치 기록 중 · 마지막 기록 ${kstTime(result.recordedAt)}`,'ok');
       }catch(err){
         if(isCurrentAutoLocationRun(run)){
@@ -321,7 +334,7 @@
         clearTimeout(requestTimeout);
         run.controller=null;
         if(isCurrentAutoLocationRun(run)){
-          run.timer=setTimeout(()=>void recordAutoLocation(run),Math.max(0,AUTO_LOCATION_INTERVAL_MS-(Date.now()-startedAt)));
+          run.timer=setTimeout(()=>void recordAutoLocation(run),Math.max(0,nextDueAt-Date.now()));
         }
       }
     }
@@ -339,6 +352,7 @@
       stateRequestVersion++;
       clockSaving=false;
       rejectedAttendanceId=null;
+      autoLocationTiming=null;
       const token=driverToken;
       driverToken='';driverState=null;currentPosition=null;currentAddress='';currentRegion='기타';
       if(localStorage.getItem(TOKEN_KEY)===token)localStorage.removeItem(TOKEN_KEY);
@@ -365,6 +379,7 @@
         if(!state?.account?.id)throw new Error('근무 상태를 확인할 수 없습니다.');
         const firstLoad=!driverState;
         driverState=state;
+        if(autoLocationTiming?.attendanceId!==state.current?.id)autoLocationTiming=null;
         if(state.current?.id!==rejectedAttendanceId)rejectedAttendanceId=null;
         renderState();
         document.getElementById('login-view').classList.add('hidden');
@@ -381,7 +396,7 @@
         }
         pauseAutoLocation('자동 위치 기록 대기 · 근무 상태를 확인하지 못했습니다.','error');
         if(driverPageIsVisible()&&navigator.onLine){
-          autoLocationResumeTimer=setTimeout(resumeAutoLocation,AUTO_LOCATION_INTERVAL_MS);
+          autoLocationResumeTimer=setTimeout(resumeAutoLocation,AUTO_LOCATION_RETRY_MS);
         }
       }finally{
         clearTimeout(timeout);
@@ -420,7 +435,7 @@
         const result=await rpc('dbmt_driver_clock',{p_token:token,p_action:action,p_latitude:currentPosition.coords.latitude,p_longitude:currentPosition.coords.longitude,p_accuracy_m:currentPosition.coords.accuracy,p_break_minutes:action==='end'?60:0,p_region:currentRegion,p_location_text:currentAddress});
         if(token!==driverToken)return;
         if(result?.ok!==true)throw new Error(result?.message||`${label}을 등록하지 못했습니다.`);
-        if(action==='end'&&driverState)driverState={...driverState,current:null};
+        if(action==='end'&&driverState){driverState={...driverState,current:null};autoLocationTiming=null;}
         setMessage('clock-message',`${result.message} (${currentAddress})`,'ok');
         await loadState();
       }catch(err){
