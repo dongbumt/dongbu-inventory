@@ -490,6 +490,7 @@ function calculate(transactions, options={}){
     if(t.type === '생산입고' && t.stockRowId){
       productionOrigins.set(String(t.stockRowId), {
         note:String(t.stockNote || ''),
+        welstorySpecId:t.welstorySpecId,
         date:t._pdaProvisional === true ? '' : getStockTxnProddate(t)
       });
     }
@@ -502,6 +503,7 @@ function calculate(transactions, options={}){
     const production = productionOrigins.get(bucket.stockRowId);
     if(production){
       bucket.stockNote = production.note;
+      if(production.welstorySpecId) bucket.welstorySpecId=production.welstorySpecId;
       if(production.date) bucket.factoryProductionDate = production.date;
     }
     // 이동 당시 단가가 남아 있어도 현재 재고 평가는 정정한 입고원본 단가를 따른다.

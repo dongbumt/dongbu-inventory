@@ -74,9 +74,9 @@ const output=process.env.SPEC_PRINT_QA_DIR||path.join(os.tmpdir(),'dbmt-product-
     assert.equal(await page.locator('.spec-table th').filter({hasText:'비고'}).count(),1,'Notes remain on screen');
     assert.doesNotMatch(await popup.locator('body').textContent(),/단가|12,000|67,000/,'Neither price column nor price-unit guide is printed');
     assert.doesNotMatch(await popup.locator('body').textContent(),/재고량|432\.765432/,'Reference stock is omitted from detail print');
-    assert.equal(await page.locator('#spec-rows tr[data-id="a"] td').nth(9).textContent(),'432.765432','Reference stock remains visible on the list');
-    assert.equal(await page.locator('#spec-rows tr[data-id="a"] td').nth(10).textContent(),'0','Screen prices remain available');
-    assert.equal(await page.locator('#spec-rows tr[data-id="b"] td').nth(10).textContent(),'—');
+    assert.doesNotMatch(await page.locator('#spec-rows').textContent(),/432\.765432/,'Historical manual stock is not shown as current stock');
+    assert.equal(await page.locator('#spec-rows tr[data-id="a"] td').nth(9).textContent(),'0','Screen prices remain available');
+    assert.equal(await page.locator('#spec-rows tr[data-id="b"] td').nth(9).textContent(),'—');
     assert.match(await popup.locator('tbody').textContent(),/기존 포장스펙/);
     assert.equal(await popup.locator('img,script,button,input,select').count(),0,'No injected HTML, editor or management buttons');
     assert.ok(!(await popup.locator('body').textContent()).includes('출력제외업체'));

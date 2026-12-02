@@ -354,7 +354,10 @@ async function testTransactionFlows(page, artifacts) {
       ['물류창고','물류창고(한국푸드)'],['물류창고(동부축산)','물류창고(동부축산)']
     ]);
   }
-  await page.evaluate(rows => {userTransactions = rows; userProdEntries = []; invalidateStockMap();}, [{...incoming('action-A', 30, '삼성 / 3mm'),boxCount:3}, {...incoming('action-B', 70, '일반 / 5mm'),boxCount:7}]);
+  await page.evaluate(rows => {userTransactions = rows; userProdEntries = []; invalidateStockMap();}, [
+    {...incoming('action-A', 30, '삼성 / 3mm'),boxCount:3,welstorySpecId:'food-pork'},
+    {...incoming('action-B', 70, '일반 / 5mm'),boxCount:7,welstorySpecId:'food-rib'}
+  ]);
   await page.evaluate(() => {
     document.getElementById('t-date').value = '2026-09-14';
     document.getElementById('t-type').value = '출고';
@@ -370,6 +373,7 @@ async function testTransactionFlows(page, artifacts) {
   assert.equal(saved[0].type, '출고');
   assert.equal(saved[0].stockRowId, 'action-A');
   assert.equal(saved[0].stockNote, '삼성 / 3mm');
+  assert.equal(saved[0].welstorySpecId,'food-pork');
   assert.equal(saved[0].boxCount, 2);
   assert.equal(await page.evaluate(() => Object.values(getStockMap()).find(item => item.stockRowId === 'action-A').stockBoxes), 1);
   assert.equal(await page.evaluate(() => Object.values(getStockMap()).find(item => item.stockRowId === 'action-A').stock), 10);
@@ -405,6 +409,7 @@ async function testTransactionFlows(page, artifacts) {
   assert.equal(saved.length, 3);
   assert.equal(saved[2][0].stockRowId, 'action-B');
   assert.equal(saved[2][0].stockNote, '일반 / 5mm');
+  assert.equal(saved[2][0].welstorySpecId,'food-rib');
   assert.equal(saved[2][0].weight, 5);
   assert.equal(saved[2][0].boxCount, 1);
   await page.evaluate(() => {
@@ -468,6 +473,22 @@ async function testTransactionFlows(page, artifacts) {
     },{from,to});
     assert.deepEqual(balances,{move:[from,to,13,1],destination:[[13,1]],source:0,factory:50});
   }
+  const editedSale=await page.evaluate(async ()=>{
+    const sale=savedTransactionCalls[0];
+    const source=userTransactions.find(row=>row._isProdOut&&row.stockRowId===sale.stockRowId);
+    source.welstorySpecId='new-target';source.stockNote='새 납품처';invalidateStockMap();
+    document.getElementById('t-type').value='출고';
+    _editTxnId=sale.id;
+    selectTxnStock(bulkOutboundStockOptions().find(s=>s.stockRowId===sale.stockRowId).key);
+    document.getElementById('t-weight').value=sale.weight;
+    document.getElementById('t-box-count').value=sale.boxCount;
+    document.getElementById('t-price').value='9500';
+    await addTransaction();
+    return savedTransactionCalls.at(-1);
+  });
+  assert.equal(editedSale.price,9500);
+  assert.equal(editedSale.welstorySpecId,'food-pork');
+  assert.equal(editedSale.stockNote,'삼성 / 3mm');
   await page.screenshot({path: path.join(artifacts, 'transaction-stock-rows.png'), fullPage: true});
   console.log('PASS: actual single outbound, general use, branch transfer, bulk outbound and adjustment DOM save paths preserve row IDs and stock notes');
 }
@@ -641,6 +662,7 @@ async function testBrowser() {
     await page.addStyleTag({content: fs.readFileSync(path.join(repo, 'styles/main.css'), 'utf8')});
     await page.addScriptTag({content: fs.readFileSync(path.join(repo, 'work-order-stock-groups.js'), 'utf8')});
     await page.addScriptTag({content: fs.readFileSync(path.join(repo, 'stock-receipt-view.js'), 'utf8')});
+    await page.addScriptTag({content: fs.readFileSync(path.join(repo, 'welstory-notes.js'), 'utf8')});
     const extraFunctions = ['autoSetJobNo', 'getProdEntryNote', 'getProdJobType', 'makeProductionTxnId', 'getWeightedTxnPrice', 'getPriceFromLot'];
     if (html.includes('function normalizeSamsungMeta(')) extraFunctions.push('normalizeSamsungMeta');
     await page.addScriptTag({content: `
@@ -682,6 +704,22 @@ async function testBrowser() {
       await page.locator(`#prod-out-origin-${index}`).fill(common.origin);
       await page.locator(`#prod-out-note-${index}`).fill(note);
     }
+    await page.evaluate(()=>{
+      window.DBMTAuth={getSessionToken:()=> 'qa-production-only'};
+      window.sbRpc=async (name,args)=>{
+        if(name!=='dbmt_erp_get_welstory_presets'||args.p_token!=='qa-production-only')throw new Error('Unexpected RPC');
+        return {ok:true,presets:[
+          {spec_id:'food-pork',sales_product_id:'qa-product',trader:'푸드박스',preset:'삼성웰스토리 / 3mm',aliases:['푸드박스(제육)']},
+          {spec_id:'food-rib',sales_product_id:'qa-product',trader:'푸드박스',preset:'푸드박스(갈비)',aliases:[]},
+          {spec_id:'other-product',sales_product_id:'another',trader:'푸드박스',preset:'잘못된 품목',aliases:[]}
+        ]};
+      };
+    });
+    await page.getByRole('button',{name:'생산품 1 납품 비고 검색'}).click();
+    assert.equal(await page.locator('#wel-note-results button').count(),2);
+    await page.locator('#wel-note-query').fill('푸 드 박스(제육)');
+    await page.locator('#wel-note-query').press('Enter');
+    assert.equal(await page.locator('#prod-out-note-1').inputValue(),'삼성웰스토리 / 3mm');
     const originalIds = await page.locator('[id^="prod-out-stock-row-id-"]').evaluateAll(elements => elements.map(element => element.value));
     assert.equal(new Set(originalIds).size, 2); assert.ok(originalIds.every(Boolean), 'New lines receive fixed identities');
     await page.screenshot({path: path.join(artifacts, 'production-two-rows.png'), fullPage: true});
@@ -690,6 +728,8 @@ async function testBrowser() {
     const saved = await page.evaluate(() => ({entry: userProdEntries[0], rows: userTransactions}));
     assert.deepEqual(saved.entry.outputs.map(output => output.stockRowId), originalIds);
     assert.deepEqual(saved.entry.outputs.map(output => output.note), ['삼성웰스토리 / 3mm', '일반 / 5mm']);
+    assert.equal(saved.entry.outputs[0].welstorySpecId,'food-pork');
+    assert.equal(saved.rows.find(item=>item.stockRowId===originalIds[0]).welstorySpecId,'food-pork');
     assert.deepEqual(saved.rows.filter(item => item._isProdOut).map(item => item.stockRowId), originalIds);
     assert.deepEqual(saved.rows.filter(item => item._isProdOut).map(item => item.stockNote), ['삼성웰스토리 / 3mm', '일반 / 5mm']);
     assert.equal(await page.evaluate(() => Object.keys(getStockMap()).length), 2);
@@ -697,6 +737,8 @@ async function testBrowser() {
     await page.evaluate(({entryId, transaction}) => {
       userTransactions.push(transaction); invalidateStockMap(); openEditProdEntry(entryId);
     }, {entryId: saved.entry.id, transaction: consume(originalIds[0], 20, '출고', {id: 'qa-outbound', stockNote: '삼성웰스토리 / 3mm'})});
+    assert.equal(await page.evaluate(()=>DBMTWelstoryNotes.selectedId(document.getElementById('prod-out-note-1'),'qa-product')),'food-pork');
+    assert.equal(await page.evaluate(()=>DBMTWelstoryNotes.selectedId(document.getElementById('prod-out-note-1'),'wrong-product')),'');
     await page.locator('#prod-out-note-1').fill('삼성웰스토리 / 거래처 수정 / 3mm');
     await page.evaluate(() => document.getElementById('prod-output-rows').prepend(document.getElementById('prod-out-2')));
     await page.evaluate(() => saveProdEntry());
@@ -706,6 +748,8 @@ async function testBrowser() {
     assert.equal(edited.rows.find(item => item.stockRowId === originalIds[0]).stock, 10);
     assert.equal(edited.rows.find(item => item.stockRowId === originalIds[1]).stock, 70);
     assert.equal(edited.rows.find(item => item.stockRowId === originalIds[0]).stockNote, '삼성웰스토리 / 거래처 수정 / 3mm');
+    assert.equal(edited.entry.outputs.find(item=>item.stockRowId===originalIds[0]).welstorySpecId,undefined);
+    assert.equal(edited.txns.find(item=>item._isProdOut&&item.stockRowId===originalIds[0]).welstorySpecId,undefined);
     assert.equal(edited.txns.filter(item => item.id === 'qa-outbound').length, 1, 'Editing the journal preserves external outbound history');
 
     await page.evaluate(rowId => {

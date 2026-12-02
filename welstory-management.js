@@ -1,0 +1,264 @@
+(function(root){
+  'use strict';
+  const menu='welstory_management';
+  const model=root.DBMTWelstoryModel;
+  const text=v=>String(v??'');
+  const esc=v=>text(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const number=v=>v==null||v===''?'—':Number(v).toLocaleString('ko-KR',{maximumFractionDigits:6});
+  const qty=cents=>number(cents/100);
+  const can=action=>Boolean(root.DBMTAuth?.isPersonal()&&DBMTAuth.can(menu,action));
+  const token=()=>root.DBMTAuth?.getSessionToken()||'';
+  const page=()=>document.getElementById('p-welstory-management');
+  const el=name=>page()?.querySelector('[data-ws-el="'+name+'"]');
+  const state={session:'',serial:0,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null,editable:false};
+  const label=(caption,control)=>'<label>'+caption+control+'</label>';
+  const btn=(action,caption,attrs='')=>'<button type="button" class="btn btn-secondary btn-sm" data-ws="'+action+'" '+attrs+'>'+caption+'</button>';
+  const options=(values,selected,all)=>'<option value="">'+esc(all)+'</option>'+values.map(v=>
+    '<option value="'+esc(v)+'"'+(v===selected?' selected':'')+'>'+esc(v)+'</option>').join('');
+  const distinct=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));
+  const dateMonth=()=>typeof localDateString==='function'?localDateString().slice(0,7):new Date().toISOString().slice(0,7);
+  const lotText=r=>r.lot||'—';
+  const location=r=>root.DBMTStockLocations?.label(r.stockLocation)||r.stockLocation||'가공장';
+  function message(value='',error=false){
+    const box=el('message');if(!box)return;
+    box.textContent=value;box.classList.toggle('error',error);
+  }
+  function mount(){
+    const host=page();
+    if(!host || host.dataset.welstoryReady)return;
+    host.dataset.welstoryReady='1';
+    host.innerHTML='<div class="card ws-card"><div class="section-header"><div class="card-title"><div class="ct-bar"></div>삼성웰스토리</div>'+
+      btn('refresh','새로고침')+'</div><div class="ws-filters">'+
+      label('조회 월','<input type="month" data-ws-el="month">')+
+      label('영업담당','<select data-ws-el="rep"></select>')+
+      label('거래처','<select data-ws-el="trader"></select>')+
+      label('검색','<input type="search" data-ws-el="query" placeholder="품목·스펙·비고 검색">')+
+      '</div><div data-ws-el="message" class="ws-message" role="status" aria-live="polite"></div>'+
+      '<div data-ws-el="editor" class="ws-panel" hidden></div>'+
+      '<div class="ws-list-head"><strong>거래처별 납품 현황</strong><span data-ws-el="count"></span></div>'+
+      '<div class="ws-table-wrap"><table class="ws-overview"><thead><tr><th>거래처</th><th>영업담당</th><th>품목</th><th>세절·포장 스펙</th><th>단가</th><th>예상월사용량</th><th>월 출고량</th><th>현재 비축재고</th><th>관리</th></tr></thead><tbody data-ws-el="rows"></tbody></table></div>'+
+      '<div data-ws-el="detail" class="ws-panel" hidden></div></div>'+
+      '<div class="card ws-card" data-ws-el="issues-card" hidden><div class="ws-list-head"><strong>연결 확인</strong><span data-ws-el="issue-count"></span>'+
+      btn('issues','펼치기','aria-expanded="false"')+'</div><div data-ws-el="issues" hidden></div></div>';
+    el('month').value=dateMonth();
+    el('rep').innerHTML=options([],'','전체 담당자');
+    el('trader').innerHTML=options([],'','전체 거래처');
+    host.addEventListener('click',handleClick);
+    host.addEventListener('input',event=>{
+      if(event.target===el('query'))renderRows();
+      if(event.target===el('sku-query'))fillProducts();
+    });
+    host.addEventListener('change',event=>{
+      if(event.target===el('month')){if(!el('month').value)el('month').value=dateMonth();renderReport();}
+      else if(event.target===el('rep')){syncFilterChoices();renderRows();}
+      else if(event.target===el('trader'))renderRows();
+      else if(event.target===el('sku')){state.editor.product=el('sku').value;fillObserved();}
+    });
+  }
+  function clear(){
+    Object.assign(state,{serial:state.serial+1,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null});
+    if(!el('rows'))return;
+    el('rows').replaceChildren();el('count').textContent='';
+    el('rep').innerHTML=options([],'','전체 담당자');el('trader').innerHTML=options([],'','전체 거래처');
+    el('month').value=dateMonth();el('query').value='';
+    for(const name of ['editor','detail','issues']){el(name).replaceChildren();el(name).hidden=true;}
+    el('editor').inert=false;
+    el('issues-card').hidden=true;el('issue-count').textContent='';
+    message();
+  }
+  function applyPermissions(){
+    if(!page())return;
+    if(!can('view')||token()!==state.session){
+      clear();state.session=token();
+    }else if(state.data && state.editable!==can('update')){
+      if(!can('update'))closeEditor();
+      renderRows();renderIssues();
+    }
+    state.editable=can('update');
+  }
+  function syncFilterChoices(){
+    const specs=state.data?.specs||[],rep=el('rep').value;
+    el('rep').innerHTML=options(distinct(specs.map(s=>s.sales_rep)),rep,'전체 담당자');
+    const names=distinct(specs.filter(s=>!el('rep').value||s.sales_rep===el('rep').value).map(s=>s.trader));
+    el('trader').innerHTML=options(names,el('trader').value,'전체 거래처');
+  }
+  function renderReport(){
+    if(!state.data)return;
+    state.report=model.report(state.data,el('month').value);
+    renderRows();renderIssues();
+  }
+  function visibleRows(){
+    const rep=el('rep').value,trader=el('trader').value,q=model.key(el('query').value);
+    return (state.report?.rows||[]).filter(({spec:s})=>(!rep||s.sales_rep===rep)&&(!trader||s.trader===trader)&&
+      (!q||[s.trader,s.sales_rep,s.sales_product_name,s.material,s.brand,s.origin,s.preset,...(s.aliases||[]),s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].some(v=>model.key(v).includes(q))));
+  }
+  function renderRows(){
+    const rows=visibleRows();
+    el('count').textContent=rows.length+'개 스펙';
+    el('rows').innerHTML=rows.map(({spec:s,sales,stock,saleRows,stockRows})=>{
+      const id='data-id="'+esc(s.id)+'"';
+      const metric=(action,value,count)=>!count&&!s.sales_product_id?'—':'<button type="button" class="ws-qty" data-ws="'+action+'" '+id+'>'+qty(value)+' kg</button>';
+      const price=[s.price_kg!=null?number(s.price_kg)+'원/kg':'',s.price_box!=null?number(s.price_box)+'원/BOX':''].filter(Boolean);
+      const rep=can('update')?'<button type="button" class="ws-qty" data-ws="edit-rep" '+id+' title="거래처 영업담당 변경">'+
+        esc(s.sales_rep||'담당자 지정')+'</button>':esc(s.sales_rep||'—');
+      return '<tr><td>'+esc(s.trader)+'</td><td>'+rep+'</td><td><strong>'+esc(s.material)+'</strong>'+
+        '<small>'+esc([s.brand,s.origin].filter(Boolean).join(' · '))+'</small></td><td>'+esc(s.cutting_spec||'—')+
+        '<small>'+esc([s.inner_packaging_spec,s.outer_packaging_spec].filter(Boolean).join(' / '))+'</small></td><td class="ws-num">'+(price.join('<br>')||'—')+
+        '</td><td class="ws-num">'+(s.monthly_usage==null?'—':number(s.monthly_usage)+' kg')+'</td><td class="ws-num">'+metric('sales',sales,saleRows.length)+
+        '</td><td class="ws-num">'+metric('stock',stock,stockRows.length)+'</td><td>'+ (can('update')?
+          btn('settings',s.sales_product_id?'설정':'연결',id):esc(s.sales_product_id?s.preset||'연결됨':'미연결'))+'</td></tr>';
+    }).join('')||'<tr><td colspan="9" class="ws-empty">표시할 삼성웰스토리 제품스펙이 없습니다.</td></tr>';
+    if(state.detail&&!rows.some(({spec})=>String(spec.id)===state.detail.id))state.detail=null;
+    renderDetail();
+  }
+  function renderDetail(){
+    const box=el('detail'),info=state.detail;
+    if(!info){box.hidden=true;box.replaceChildren();return;}
+    const line=state.report.rows.find(r=>String(r.spec.id)===info.id);
+    if(!line){box.hidden=true;return;}
+    const stock=info.type==='stock',rows=stock?line.stockRows:line.saleRows.slice().sort((a,b)=>b.date.localeCompare(a.date));
+    const fields=stock?['보관 지점','입고(생산)일','이력번호','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
+    box.hidden=false;
+    box.innerHTML='<div class="ws-list-head"><strong>'+esc(line.spec.trader+' · '+line.spec.material+' · '+(stock?'현재 비축재고':el('month').value+' 출고내역'))+'</strong>'+btn('close-detail','닫기')+
+      '</div><div class="ws-table-wrap"><table><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(r=>'<tr>'+ (stock?[location(r),r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
+        [r.date,r.trader,lotText(r),r.stockNote||'—',number(r.boxCount),number(r.weight)+' kg']).map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+
+      (rows.length?'':'<tr><td colspan="6" class="ws-empty">해당 내역이 없습니다.</td></tr>')+'</tbody></table></div>';
+  }
+  function renderIssues(){
+    const list=state.report?.issues||[],card=el('issues-card'),box=el('issues');
+    card.hidden=!list.length;
+    if(!list.length){box.replaceChildren();return;}
+    el('issue-count').textContent=list.length+'건 · 전체 거래처 기준';
+    const toggle=card.querySelector('[data-ws="issues"]');toggle.textContent=state.issueOpen?'접기':'펼치기';toggle.setAttribute('aria-expanded',String(state.issueOpen));
+    box.hidden=!state.issueOpen;if(box.hidden)return;
+    box.innerHTML='<div class="ws-table-wrap"><table><thead><tr><th>제품</th><th>미연결 재고 비고</th><th>월 센터 출고</th><th>현재 재고</th><th>연결할 스펙</th></tr></thead><tbody>'+
+      list.map((issue,i)=>{
+        const valid=can('update')&&issue.memo&&!issue.ambiguous&&!issue.explicit&&issue.options.length;
+        const control=valid?'<select aria-label="연결할 스펙 선택" data-ws-issue="'+i+'"><option value="">선택</option>'+
+          issue.options.map(s=>'<option value="'+esc(s.id)+'">'+esc(specLabel(s))+'</option>').join('')+'</select> '+btn('review','별칭 검토','data-index="'+i+'"'):
+          (issue.ambiguous?'여러 스펙과 일치':!issue.options.length?'납품 제품 연결 필요':!issue.memo?'원본 비고 확인':'연결 확인 필요');
+        return '<tr><td>'+esc(issue.productName||'—')+'</td><td>'+esc(issue.memo||'비고 없음')+'</td><td>'+qty(issue.sales)+' kg</td><td>'+qty(issue.stock)+' kg</td><td>'+control+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+  }
+  function specLabel(s){return [s.trader,s.material,s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].filter(Boolean).join(' · ');}
+  function fillProducts(){
+    const query=model.key(el('sku-query').value),selected=state.editor.product;
+    const list=state.data.products.filter(p=>p.kind==='제품' && (String(p.id)===selected ||
+      (p.isActive!==false && (!query || [p.name,p.productCode,p.brand,p.origin,p.packunit,p.grade].some(v=>model.key(v).includes(query))))));
+    const select=el('sku');
+    select.innerHTML='<option value="">납품 제품 선택</option>'+list.map(p=>'<option value="'+esc(p.id)+'">'+esc(
+      [p.name,p.productCode,p.brand,p.origin,p.packunit,p.grade,p.isActive===false?'중지':''].filter(Boolean).join(' · '))+'</option>').join('');
+    if(selected&&!list.some(p=>String(p.id)===selected)){
+      const spec=state.data.specs.find(s=>String(s.id)===state.editor.id);
+      select.add(new Option(spec.sales_product_name||selected,selected));
+    }
+    select.value=selected;
+  }
+  function fillObserved(){
+    const id=el('sku').value;
+    // Datalist suggestions are limited to notes from actual rows of this product.
+    const notes=distinct([...state.data.stocks,...state.data.sales].filter(e=>e.link.productId===id).map(e=>e.link.memo));
+    el('observed').innerHTML=notes.map(note=>'<option value="'+esc(note)+'"></option>').join('');
+  }
+  function openEditor(id,alias,mode='mapping'){
+    if(!can('update')||state.saving||state.busy)return;
+    if(!discardEditor())return;
+    const s=state.data.specs.find(s=>String(s.id)===id);if(!s)return;
+    state.editor={id,mode,product:text(s.sales_product_id),mappingRevision:s.mapping_revision,repRevision:s.rep_revision};
+    const box=el('editor');box.hidden=false;box.inert=false;
+    if(mode==='rep'){
+      box.innerHTML='<div class="ws-list-head"><strong>'+esc(s.trader)+' 영업담당</strong>'+btn('close-editor','닫기')+'</div>'+
+        '<div class="ws-rep-line">'+label('영업담당','<input maxlength="100" data-ws-el="rep-input" value="'+esc(s.sales_rep||'')+'">')+btn('save-rep','담당자 저장')+'</div>';
+      box.scrollIntoView?.({block:'nearest'});el('rep-input').focus();return;
+    }
+    const aliases=[...(s.aliases||[])];
+    if(alias&&!aliases.some(a=>model.key(a)===model.key(alias)))aliases.push(alias);
+    box.innerHTML='<div class="ws-list-head"><strong>'+esc(specLabel(s))+'</strong>'+btn('close-editor','닫기')+'</div>'+
+      '<div class="ws-edit-grid">'+label('납품 제품 검색','<input data-ws-el="sku-query" type="search" placeholder="제품명·품목코드·브랜드">')+
+      label('납품 제품','<select data-ws-el="sku"></select>')+
+      label('표준 재고 비고','<input data-ws-el="preset" list="ws-observed-notes" maxlength="160" value="'+esc(s.preset||'')+'" placeholder="예: 푸드박스(제육)"><datalist id="ws-observed-notes" data-ws-el="observed"></datalist>')+
+      label('기존 비고 별칭 (한 줄에 하나)','<textarea rows="2" maxlength="4000" data-ws-el="aliases" placeholder="예: 푸드박스제육">'+esc(aliases.join('\n'))+'</textarea>')+
+      '</div>'+(alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 제품에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
+      '<div class="ws-actions">'+btn('save-map','제품·비고 연결 저장')+
+      (s.sales_product_id?btn('remove-map','연결 해제'):'')+'</div>';
+    fillProducts();fillObserved();
+    box.scrollIntoView?.({block:'nearest'});(alias?el('aliases'):el('sku-query')).focus();
+  }
+  function closeEditor(){
+    state.editor=null;el('editor').hidden=true;el('editor').inert=false;el('editor').replaceChildren();
+  }
+  function discardEditor(){
+    if(!state.editor)return true;
+    const s=state.data.specs.find(row=>String(row.id)===state.editor.id);
+    const dirty=state.editor.mode==='rep' ? el('rep-input').value!==text(s.sales_rep) :
+      el('sku').value!==text(s.sales_product_id)||el('preset').value!==text(s.preset)||el('aliases').value!==(s.aliases||[]).join('\n');
+    return !dirty || root.confirm('저장하지 않은 변경을 닫을까요?');
+  }
+  function isCurrent(session,serial){return state.serial===serial && token()===session && can('view');}
+  async function load(){
+    mount();applyPermissions();if(!can('view')||state.saving)return;
+    const session=token(),serial=++state.serial;state.session=session;state.busy=true;message('조회 중…');
+    try{
+      const data=await sbRpc('dbmt_erp_get_welstory_management',{p_token:session});
+      if(!isCurrent(session,serial))return;
+      if(!data?.ok||!Array.isArray(data.specs)||!Array.isArray(data.products)||!Array.isArray(data.ledger)){
+        throw Error(data?.message||'삼성웰스토리 자료를 불러오지 못했습니다.');
+      }
+      state.data=model.prepare(data);state.revision=typeof localCoreRevision==='undefined'?null:localCoreRevision;
+      closeEditor();syncFilterChoices();renderReport();message();
+    }catch(error){
+      if(isCurrent(session,serial))message((state.data?'이전 조회 결과입니다. ':'')+(error.message||'조회에 실패했습니다.'),true);
+    }finally{if(isCurrent(session,serial))state.busy=false;}
+  }
+  async function save(action){
+    if(state.busy||state.saving||!can('update')||!state.editor)return;
+    const session=token(),serial=state.serial,editor=state.editor;
+    const rep=action==='save-rep',remove=action==='remove-map';
+    const args={p_token:session,p_spec_id:editor.id};
+    if(rep){args.p_rep=el('rep-input').value.trim();args.p_revision=editor.repRevision;}
+    else{
+      if(remove&&!root.confirm('이 스펙의 납품 제품과 비고 연결을 해제할까요?'))return;
+      args.p_product_id=remove?'':el('sku').value;
+      args.p_preset=remove?'':el('preset').value.trim();
+      args.p_aliases=remove?[]:el('aliases').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+      args.p_revision=editor.mappingRevision;
+      if(!remove && (!args.p_product_id||!args.p_preset)){message('납품 제품을 선택하고 표준 비고를 입력해주세요.',true);return;}
+    }
+    state.saving=true;el('editor').inert=true;message('저장 중…');
+    try{
+      const result=await sbRpc(rep?'dbmt_erp_save_welstory_rep':'dbmt_erp_save_welstory_mapping',args);
+      if(!isCurrent(session,serial))return;
+      if(!result?.ok)throw Error(result?.message||'저장하지 못했습니다.');
+      state.saving=false;
+      await load();
+    }catch(error){if(isCurrent(session,serial))message(error.message||'저장하지 못했습니다.',true);}
+    finally{if(token()===session){state.saving=false;el('editor').inert=false;}}
+  }
+  function handleClick(event){
+    const button=event.target.closest('[data-ws]');if(!button||state.saving)return;
+    switch(button.dataset.ws){
+      case 'refresh':if(discardEditor())load();break;
+      case 'settings':openEditor(button.dataset.id);break;
+      case 'edit-rep':openEditor(button.dataset.id,null,'rep');break;
+      case 'close-editor':if(discardEditor())closeEditor();break;
+      case 'save-map':case 'save-rep':case 'remove-map':save(button.dataset.ws);break;
+      case 'sales':case 'stock':
+        state.detail={type:button.dataset.ws,id:button.dataset.id};renderDetail();el('detail').scrollIntoView?.({block:'nearest'});break;
+      case 'close-detail':state.detail=null;renderDetail();break;
+      case 'issues':state.issueOpen=!state.issueOpen;renderIssues();break;
+      case 'review':{
+        const index=Number(button.dataset.index),issue=state.report.issues[index];
+        const value=el('issues').querySelector('[data-ws-issue="'+index+'"]')?.value;
+        if(value&&issue?.options.some(s=>String(s.id)===value))openEditor(value,issue.memo);
+        else {message('이 비고를 연결할 스펙을 먼저 선택해주세요.',true);}
+        break;
+      }
+    }
+  }
+  function refreshLocal(){
+    if(!state.data||state.busy||state.saving||state.editor||typeof localCoreRevision==='undefined' || localCoreRevision===state.revision)return;
+    if(typeof activePageId==='function' && activePageId()==='p-welstory-management')load();
+  }
+  root.DBMTWelstoryManagement=Object.freeze({load,applyPermissions,refreshLocal});
+})(window);

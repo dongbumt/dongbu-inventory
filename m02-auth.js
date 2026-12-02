@@ -35,6 +35,7 @@
     'nav-costcalc':'cost_calculator',
     'nav-costcompare':'cost_compare',
     'nav-quotation':'quotation',
+    'nav-welstory-management':'welstory_management',
     'nav-invoice':'invoice',
     'nav-incheck':'inbound_inspection',
     'nav-shiplog':'shipment_log',
@@ -311,6 +312,8 @@
     window.DBMTBulkTransfer?.sessionChanged();
     if(typeof window.applyDataChangeLogPermissions === 'function') window.applyDataChangeLogPermissions();
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
+    window.DBMTWelstoryManagement?.applyPermissions();
+    window.DBMTWelstoryNotes?.permissionChanged();
     if(window.DBMTProductCatalog) window.DBMTProductCatalog.applyPermissions();
     if(window.DBMTExpenseStores) window.DBMTExpenseStores.applyPermissions();
     if(window.DBMTLabelStockSplit) window.DBMTLabelStockSplit.applyPermissions();
@@ -729,11 +732,15 @@
       `<td><input type="checkbox" data-all-action="${action}" ${(locked || (viewOnly && action!=='view'))?'disabled':''}></td>`).join('')}</tr>`;
     body.innerHTML=allRow+rows.map(row=>`<tr data-menu-code="${esc(row.menuCode)}"><td>${esc(row.menuName)}</td>${ACTION_KEYS.map(action=>{
       const field=ACTION_FIELDS[action];
-      const unsupported=(row.menuCode==='pda' && !['view','create'].includes(action)) ||
-        (row.menuCode==='distribution_products' && !['view','create','update','delete'].includes(action));
+      const supported={
+        pda:['view','create'],
+        distribution_products:['view','create','update','delete'],
+        welstory_management:['view','update']
+      }[row.menuCode];
+      const unsupported=supported && !supported.includes(action);
       const disabled=locked || unsupported || (viewOnly && action!=='view');
       const checked=unsupported || (viewOnly && action!=='view') ? false : Boolean(row[field]);
-      return `<td><input type="checkbox" data-action="${action}" ${checked?'checked':''} ${disabled?'disabled':''} ${unsupported?`title="${row.menuCode==='pda'?'PDA 입출고는 조회·등록 권한만 사용합니다.':'동부축산유통 품목관리는 조회·등록·수정·삭제 권한을 사용합니다.'}"`:''}></td>`;
+      return `<td><input type="checkbox" data-action="${action}" ${checked?'checked':''} ${disabled?'disabled':''} ${unsupported?'title="이 메뉴에서 사용하지 않는 권한입니다."':''}></td>`;
     }).join('')}</tr>`).join('');
     body.querySelectorAll('[data-all-action]').forEach(box=>{
       const action=box.dataset.allAction;

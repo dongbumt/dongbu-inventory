@@ -1,0 +1,122 @@
+// Fictional inventory and a stub RPC exercise the production report, editor and permission changes.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const repo=path.resolve(__dirname,'..');
+require('../ledger-model.js');
+require('../stock-ledger.js');
+require('../welstory-model.js');
+const product={id:'p',name:'목전지(작업)',productCode:'QA1',origin:'미국산',kind:'제품'};
+const spec=(id,variant)=>({id,trader:'가상급식',material:'목전지('+variant+')',cutting_spec:variant,
+  sales_product_id:'p',sales_product_name:product.name,preset:'가상급식('+variant+')',aliases:[],
+  monthly_usage:100,price_kg:6000,price_box:60000,mapping_revision:1,sales_rep:'가상담당',rep_revision:1});
+const specs=[spec('spicy','제육'),spec('rib','갈비'),{...spec('unmapped','큐브'),trader:'다른가상업체',
+  sales_product_id:'',sales_product_name:'',preset:'',mapping_revision:0}];
+const tx=(id,type,source,weight,memo,other={})=>({id,type,date:'2026-12-01',product:product.name,labelProductId:'p',
+  stockRowId:source,stockLocation:'가공장',lot:'SAMEL0T',weight,stockNote:memo,boxCount:1,price:2000,...other});
+const sale=(id,source,kg,memo,extra={})=>tx(id,'출고',source,kg,memo,{trader:'삼성(평택센터)',...extra});
+const ledger=[
+  tx('in1','생산입고','src1',80,'가상  급식 ( 제육 )',{welstorySpecId:'spicy'}),
+  tx('in2','생산입고','src2',60,'가상급식(갈비)'),
+  tx('in3','생산입고','src3',20,'가상급식제육'),
+  sale('s1','src1',15,'가상 급식 ( 제육 )'),
+  sale('s2','src2',6,'가상급식(갈비)'),
+  sale('s3','src2',5,'가상급식(갈비)',{trader:'일반 판매처'}),
+  sale('s4','src2',3,'가상급식(갈비)',{date:'2026-11-30'}),
+  sale('s5','src3',2,'가상급식제육'),
+  sale('s1','src1',15,'가상 급식 ( 제육 )'),
+  sale('deleted','src1',9,'가상급식(제육)',{deletedAt:'2026-12-02'}),
+  sale('draft','src1',9,'가상급식(제육)',{_pdaProvisional:true}),
+  tx('move','재고이동','src1',10,'',{date:'2026-12-02',fromLocation:'가공장',toLocation:'물류창고'})
+];
+const snapshot={ok:true,products:[product,{id:'p2',name:product.name,productCode:'QA2',origin:'스페인산',kind:'제품'}],specs,ledger};
+function calculate(data,month='2026-12'){
+  const model=DBMTWelstoryModel.prepare(data),report=DBMTWelstoryModel.report(model,month);
+  return {model,report,line:id=>report.rows.find(r=>r.spec.id===id)};
+}
+const {line,report}=calculate(snapshot);
+assert.equal(line('spicy').sales,1500);
+assert.equal(line('spicy').stock,6500);
+assert.equal(line('spicy').stockRows.length,2);
+assert.equal(line('rib').stock,4600);
+assert.equal(line('rib').sales,600);
+assert.equal(report.issues.length,1);
+assert.equal(report.issues[0].memo,'가상급식제육');
+assert.equal(report.issues[0].stock,1800);
+assert.equal(report.issues[0].sales,200);
+const changed=structuredClone(snapshot);
+changed.specs[0].aliases.push('가상급식제육');
+assert.equal(calculate(changed).line('spicy').stock,8300);
+assert.equal(calculate(changed).line('spicy').sales,1700);
+assert.equal(calculate(changed,'2026-11').line('rib').stock,4600);
+assert.equal(calculate(changed,'2026-11').line('rib').sales,300);
+const legacy=structuredClone(snapshot);
+legacy.ledger=[tx('in','생산입고','legacy',12,'가상급식(제육)',{labelProductId:''}),
+  sale('out','legacy',1,'가상급식(제육)',{labelProductId:''})];
+assert.equal(calculate(legacy).line('spicy').sales,0,'same-name SKU without identifiers remains unresolved');
+legacy.ledger[0].origin='미국산';
+assert.equal(calculate(legacy).line('spicy').sales,100);
+const tagged=structuredClone(snapshot);
+tagged.ledger=[tx('r','생산입고','src',10,'표준 비고 이전 값',{welstorySpecId:'spicy'}),
+  sale('s','src',1,'출고 전 메모',{welstorySpecId:'rib'})];
+assert.equal(calculate(tagged).line('spicy').stock,900);
+assert.equal(calculate(tagged).line('rib').sales,100,'recorded sale has its own historical classification');
+tagged.ledger[1].labelProductId='p2';
+assert.equal(calculate(tagged).line('rib').sales,0,'a conflicting sale SKU must not override its source');
+const pooled=structuredClone(snapshot);
+pooled.ledger=[tx('li1','입고','',10,'가상급식(제육)'),tx('li2','입고','',20,'가상급식(갈비)')];
+assert.equal(calculate(pooled).line('spicy').stock,0,'mixed notes within a legacy aggregate must not attribute its entire stock to one spec');
+assert.equal(calculate(pooled).report.issues[0].stock,3000);
+console.log('PASS: exact normalized memo, explicit links, alias reclassification, exact SKU disambiguation, current stock across locations, center deliveries by month.');
+
+async function browserCheck(){
+  const {chromium}=require('playwright');
+  const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
+  try{
+    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    const source=fs.readFileSync(path.join(repo,'index.html'),'utf8');
+    const section=source.match(/<div class="tab-panel" id="p-welstory-management"><\/div>/)?.[0];
+    assert(section);await page.setContent(section);
+    await page.evaluate(data=>{
+      window.remote=data;window.session='a';window.rights={view:true,update:true};
+      window.DBMTAuth={isPersonal:()=>!!window.session,can:(menu,act)=>menu==='welstory_management'&&window.rights[act],getSessionToken:()=>window.session};
+      window.localDateString=()=>'2026-12-02';
+      window.confirm=()=>true;window.calls=[];
+      window.sbRpc=async(name,args)=>{
+        window.calls.push({name,args});
+        if(name==='dbmt_erp_get_welstory_management')return structuredClone(window.remote);
+        const s=window.remote.specs.find(s=>s.id===args.p_spec_id);
+        if(name==='dbmt_erp_save_welstory_mapping'){
+          if(args.p_revision!==s.mapping_revision)throw Error('충돌');
+          Object.assign(s,{preset:args.p_preset,aliases:args.p_aliases,sales_product_id:args.p_product_id,mapping_revision:s.mapping_revision+1});
+        }else if(name==='dbmt_erp_save_welstory_rep'){
+          window.remote.specs.filter(o=>o.trader===s.trader).forEach(o=>{o.sales_rep=args.p_rep;o.rep_revision++});
+        }else throw Error('Unexpected RPC');
+        return {ok:true};
+      };
+    },snapshot);
+    for(const file of ['ledger-model.js','stock-ledger.js','welstory-model.js','welstory-management.js'])await page.addScriptTag({path:path.join(repo,file)});
+    await page.addStyleTag({path:path.join(repo,'styles/welstory-management.css')});
+    await page.evaluate(()=>DBMTWelstoryManagement.load());
+    const button=(action,id)=>page.locator('[data-ws="'+action+'"]'+(id?'[data-id="'+id+'"]':''));
+    const el=name=>page.locator('[data-ws-el="'+name+'"]');
+    assert.equal(await button('stock','spicy').textContent(),'65 kg');
+    await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);
+    await button('sales','rib').click();assert.match(await el('detail').textContent(),/삼성\(평택센터\)/);
+    await button('issues').click();await page.locator('[data-ws-issue]').selectOption('spicy');
+    await button('review').click();assert.equal(await el('aliases').inputValue(),'가상급식제육');
+    await button('save-map').click();await page.waitForFunction(()=>document.querySelector('[data-ws="stock"][data-id="spicy"]').textContent==='83 kg');
+    await button('edit-rep','spicy').click();await el('rep-input').fill('변경담당');await button('save-rep').click();
+    await el('rep').selectOption('변경담당');assert.equal(await el('rows').locator('tr').count(),2);
+    await el('rep').selectOption('');await button('settings','unmapped').click();
+    await el('sku-query').fill('QA2');await el('sku').selectOption('p2');await el('preset').fill('다른업체(큐브)');
+    await button('save-map').click();assert.equal(await page.evaluate(()=>remote.specs[2].sales_product_id),'p2');
+    await el('month').fill('2026-11');assert.equal(await button('sales','rib').textContent(),'3 kg');
+    await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
+    assert.equal(await button('settings').count(),0);
+    await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});
+    assert.equal(await el('rows').textContent(),'');
+    console.log('PASS: browser report, sales/stock drilldown, confirm typo alias, rep filter, initial SKU mapping, monthly selection, permission and session cleanup.');
+  }finally{await browser.close();}
+}
+browserCheck().catch(error=>{console.error(error);process.exitCode=1;});

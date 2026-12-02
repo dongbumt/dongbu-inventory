@@ -6,10 +6,10 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const normalize=value=>String(value??'').normalize('NFKC').toLocaleLowerCase('ko-KR').trim();
   const money=value=>value===null || value===undefined?'—':Number(value).toLocaleString('ko-KR',{maximumFractionDigits:2});
-  const fields=['trader','distribution','material','brand','origin','cutting_spec','inner_packaging_spec','outer_packaging_spec','monthly_usage','stock_qty','price_kg','price_box','note'];
-  const numericFields=new Set(['monthly_usage','stock_qty','price_kg','price_box']);
+  const fields=['trader','distribution','material','brand','origin','cutting_spec','inner_packaging_spec','outer_packaging_spec','monthly_usage','price_kg','price_box','note'];
+  const numericFields=new Set(['monthly_usage','price_kg','price_box']);
   const collator=new Intl.Collator('ko',{numeric:true,sensitivity:'base'});
-  const inputs={trader:'trader',distribution:'distribution',material:'material',brand:'brand',origin:'origin',cutting_spec:'cutting',inner_packaging_spec:'inner-packaging',outer_packaging_spec:'outer-packaging',monthly_usage:'monthly-usage',stock_qty:'stock-qty',price_kg:'price-kg',price_box:'price-box',note:'note'};
+  const inputs={trader:'trader',distribution:'distribution',material:'material',brand:'brand',origin:'origin',cutting_spec:'cutting',inner_packaging_spec:'inner-packaging',outer_packaging_spec:'outer-packaging',monthly_usage:'monthly-usage',price_kg:'price-kg',price_box:'price-box',note:'note'};
   const catalog=()=>typeof labelProducts==='undefined'?[]:labelProducts;
   const usageValue=value=>value===null||value===undefined||String(value).trim()===''?null:Number.isFinite(Number(value))&&Number(value)>=0?Number(value):null;
   const quantityText=value=>usageValue(value)===null?'—':Number(value).toLocaleString('ko-KR',{maximumFractionDigits:6});
@@ -259,10 +259,10 @@
     el('rows').innerHTML=rows.length?rows.map(row=>`<tr data-id="${esc(row.id)}">
       <td>${esc(row.trader)}</td><td>${esc(row.distribution)}</td><td>${esc(row.material)}</td><td>${esc(row.brand)}</td><td>${esc(row.origin)}</td>
       <td>${esc(row.cutting_spec)}</td><td>${esc(row.inner_packaging_spec??row.packaging_spec)}</td><td>${esc(row.outer_packaging_spec)}</td>
-      <td class="spec-qty">${quantityText(row.monthly_usage)}</td><td class="spec-qty">${quantityText(row.stock_qty)}</td>
+      <td class="spec-qty">${quantityText(row.monthly_usage)}</td>
       <td class="spec-money">${money(row.price_kg)}</td><td class="spec-money">${money(row.price_box)}</td><td>${esc(row.note)}</td>
       <td>${can('update')?`<button type="button" class="btn btn-secondary btn-sm" data-action="edit" data-id="${esc(row.id)}">수정</button>`:''}${can('create')?`<button type="button" class="btn btn-secondary btn-sm" data-action="copy" data-id="${esc(row.id)}">복사</button>`:''}${can('delete')?`<button type="button" class="btn btn-danger btn-sm" data-action="delete" data-id="${esc(row.id)}">삭제</button>`:''}</td>
-    </tr>`).join(''):`<tr><td colspan="14" class="spec-empty">${state.loading?'제품스펙을 불러오는 중입니다.':state.rows.length?'검색 조건에 맞는 제품스펙이 없습니다.':'등록된 제품스펙이 없습니다.'}</td></tr>`;
+    </tr>`).join(''):`<tr><td colspan="13" class="spec-empty">${state.loading?'제품스펙을 불러오는 중입니다.':state.rows.length?'검색 조건에 맞는 제품스펙이 없습니다.':'등록된 제품스펙이 없습니다.'}</td></tr>`;
   }
   async function load(){
     if(state.saving)return;
@@ -328,7 +328,6 @@
       record=Object.fromEntries(fields.filter(key=>!numericFields.has(key)).map(key=>[key,el(inputs[key]).value.trim()]));
       record.price_kg=readPrice('price_kg');record.price_box=readPrice('price_box');
       record.monthly_usage=readQuantity('monthly_usage','월사용량');
-      record.stock_qty=readQuantity('stock_qty','재고량');
       record.material_product_id=el('material-product-id').value||null;
       if(!record.material_product_id&&(!state.editing||record.material!==state.editing.material))throw new Error('품목관리에 등록된 제품 또는 원료육을 선택해주세요.');
     }catch(error){message(error.message,true);return;}

@@ -1,0 +1,17 @@
+.wel-note-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: 76vh;
+  margin: auto;
+  padding: 18px;
+  color: #273444;
+  background: #fff;
+  border: 1px solid #cdd4da;
+  border-radius: 8px;
+}
+.wel-note-dialog::backdrop { background: rgb(22 28 35 / 44%); }
+.wel-note-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.wel-note-head h3 { margin: 0; font-size: 16px; }
+.wel-note-dialog input { width: 100%; }
+#wel-note-status:not(:empty) { margin-top: 12px; font-size: 12px; }
+#wel-note-results { display: grid; gap: 4px; max-height: 48vh; overflow: auto; margin-top: 8px; }
+#wel-note-results button { text-align: left; white-space: normal; }

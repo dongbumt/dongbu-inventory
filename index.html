@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261202rawout"></script>
+<script src="stock-ledger.js?v=20261202welstory"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
@@ -42,8 +42,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/document-request-detail.css?v=20261020content1">
 <link rel="stylesheet" href="styles/production-schedule.css?v=20261020workorders1">
 <link rel="stylesheet" href="styles/product-specs.css?v=20261126stock1">
+<link rel="stylesheet" href="styles/welstory-management.css?v=20261202">
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
+<link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
 <link rel="stylesheet" href="styles/work-order-carryover.css?v=20261019carry1">
 <link rel="stylesheet" href="styles/expense-stores.css?v=20261013store1">
 <link rel="stylesheet" href="styles/company-master.css?v=20260813m01">
@@ -452,6 +454,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-costcalc',this)" id="nav-costcalc">🧮 원가계산기</div>
       <div class="nav-tab" onclick="showPage('p-costcompare',this)" id="nav-costcompare">📊 생산원가비교</div>
       <div class="nav-tab" onclick="showPage('p-quotation',this)" id="nav-quotation">📄 견적서 작성</div>
+      <div class="nav-tab" onclick="showPage('p-welstory-management',this)" id="nav-welstory-management">삼성웰스토리</div>
     </div>
   </div>
 
@@ -578,13 +581,15 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   </div>
 </div>
 
+<div class="tab-panel" id="p-welstory-management"></div>
+
 <div class="tab-panel" id="p-product-specs">
   <div class="card">
     <div class="section-header">
       <div class="card-title" style="margin:0;"><div class="ct-bar" style="background:#666;"></div>제품스펙</div>
       <button type="button" class="btn btn-secondary btn-sm" onclick="DBMTProductSpecs.load()">새로고침</button>
     </div>
-    <p class="spec-guide">거래처별 유통, 원재료, 세절·내포장·외포장 규격과 단가를 등록합니다. 재고량은 스펙별 참고값으로 직접 입력합니다. 단가는 원/KG, 원/BOX 기준입니다.</p>
+    <p class="spec-guide">거래처별 유통, 원재료, 세절·내포장·외포장 규격과 단가를 등록합니다. 단가는 원/KG, 원/BOX 기준입니다.</p>
     <form id="spec-editor" class="spec-editor" onsubmit="event.preventDefault();DBMTProductSpecs.save()" hidden>
       <div class="spec-editor-heading"><strong id="spec-editor-title">제품스펙 등록</strong><button type="button" class="btn btn-secondary btn-sm" onclick="DBMTProductSpecs.reset()">입력 초기화</button></div>
       <div class="form-group"><label for="spec-trader">거래처</label><input id="spec-trader" list="sales-trader-list" maxlength="200" required autocomplete="off" placeholder="거래처명"></div>
@@ -596,7 +601,6 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="form-group"><label for="spec-inner-packaging">내포장 스펙</label><input id="spec-inner-packaging" maxlength="300" placeholder="예: 1KG 진공포장"></div>
       <div class="form-group"><label for="spec-outer-packaging">외포장 스펙</label><input id="spec-outer-packaging" maxlength="300" placeholder="예: 5KG × 2팩 / 박스"></div>
       <div class="form-group"><label for="spec-monthly-usage">월사용량(KG)</label><input id="spec-monthly-usage" type="number" min="0" max="999999999" step="0.000001" inputmode="decimal" placeholder="미입력"></div>
-      <div class="form-group"><label for="spec-stock-qty">재고량(KG)</label><input id="spec-stock-qty" type="number" min="0" max="999999999" step="0.000001" inputmode="decimal" placeholder="미입력"></div>
       <div class="form-group"><label for="spec-price-kg">단가(KG)</label><input id="spec-price-kg" type="number" min="0" max="999999999" step="0.01" inputmode="decimal" placeholder="미입력"></div>
       <div class="form-group"><label for="spec-price-box">단가(BOX)</label><input id="spec-price-box" type="number" min="0" max="999999999" step="0.01" inputmode="decimal" placeholder="미입력"></div>
       <div class="form-group spec-note"><label for="spec-note">비고</label><input id="spec-note" maxlength="1000" placeholder="추가 요청사항"></div>
@@ -637,7 +641,6 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <th scope="col"><button type="button" class="spec-sort" data-sort="inner_packaging_spec" data-label="내포장 스펙">내포장 스펙<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col"><button type="button" class="spec-sort" data-sort="outer_packaging_spec" data-label="외포장 스펙">외포장 스펙<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col" class="spec-qty spec-monthly-qty"><button type="button" class="spec-sort" data-sort="monthly_usage" data-label="월사용량(KG)">월사용량(KG)<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
-      <th scope="col" class="spec-qty"><button type="button" class="spec-sort" data-sort="stock_qty" data-label="재고량(KG)">재고량(KG)<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col" class="spec-money"><button type="button" class="spec-sort" data-sort="price_kg" data-label="단가(KG)">단가(KG)<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col" class="spec-money"><button type="button" class="spec-sort" data-sort="price_box" data-label="단가(BOX)">단가(BOX)<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col"><button type="button" class="spec-sort" data-sort="note" data-label="비고">비고<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
@@ -5496,6 +5499,9 @@ function renderPageById(id, reason='menu'){
       case 'p-production-schedule':
         asyncTask = DBMTProductionSchedule.init();
         break;
+      case 'p-welstory-management':
+        asyncTask = reason==='menu' ? DBMTWelstoryManagement.load() : DBMTWelstoryManagement.refreshLocal();
+        break;
       case 'p-product-specs':
         asyncTask = DBMTProductSpecs.init();
         break;
@@ -9895,6 +9901,13 @@ async function addTransaction(){
       t.stockRowId = selectedStock ? (selectedStock.stockRowId || '') : retainedInboundStockRowId;
       t.stockTrackingVersion = t.stockRowId ? '1' : '';
       t.stockNote = selectedStock ? (selectedStock.stockNote || '') : (t.stockNote || '');
+      if(type==='출고' && original.type==='출고' && original.stockRowId && original.stockRowId===t.stockRowId && original.welstorySpecId){
+        t.stockNote=original.stockNote || '';
+      }else if(type==='출고' && selectedStock?.welstorySpecId){
+        t.welstorySpecId=selectedStock.welstorySpecId;
+      }else{
+        delete t.welstorySpecId;
+      }
 
       savedTxn = t;
     }
@@ -9935,6 +9948,7 @@ async function addTransaction(){
       stockRowId:selectedStock?.stockRowId || (type === '입고' ? makeAppId('stock') : ''),
       stockTrackingVersion:(selectedStock?.stockRowId || type === '입고') ? '1' : '',
       stockNote:selectedStock?.stockNote || '',
+      ...(type==='출고' && selectedStock?.welstorySpecId ? {welstorySpecId:selectedStock.welstorySpecId} : {}),
       _isUser:true
     };
     savedTxn = newItem;
@@ -10582,6 +10596,7 @@ function bulkOutboundStockOptions(){
       grouped[key] = {
         key,
         stockRowId:s.stockRowId || '', stockNote:s.stockNote || '',
+        ...(s.welstorySpecId ? {welstorySpecId:s.welstorySpecId} : {}),
         product,
         labelProductId:s.labelProductId || s.productId || '',
         brand:String(s.brand || '').trim(),
@@ -10715,6 +10730,7 @@ function stockOptionFromTransaction(t){
   return {
     key, transferSourceLedgerKey:ledgerKey,
     stockRowId:t.stockRowId || '', stockNote:t.stockNote || '',
+    ...(t.welstorySpecId ? {welstorySpecId:t.welstorySpecId} : {}),
     product,
     packunit,
     lot,
@@ -11031,6 +11047,7 @@ function buildBulkOutboundTransactions(staged,date,balances){
         weight:inputWeight, boxCount, price:row.price, amount, note:'', stockUnitPrice:parseAppNumber(s.price),
         stockProddate:s.proddate||'', stockLocation:s.stockLocation||STOCK_LOCATION_DEFAULT,
         sourceStockKey:s.key, stockRowId:s.stockRowId||'', stockNote:s.stockNote||'', ...(raw?{erpRawOutbound:true}:{}),
+        ...(s.welstorySpecId ? {welstorySpecId:s.welstorySpecId} : {}),
         _isUser:true, _isProdUse:false, _isProdOut:false, _prodId:''
       };
     });
@@ -11648,6 +11665,7 @@ function getProdInputStockLabel(s){
 
 function productionStockNote(row){
   let note = String(row?.note || row?.stockNote || '').trim();
+  if(row?.welstorySpecId)return note;
   const legacy = productionLegacySamsung(row);
   [legacy?.vendorName, legacy?.spec].map(value=>String(value || '').trim()).filter(Boolean).forEach(value=>{
     if(!note.includes(value)) note = [note, value].filter(Boolean).join(' / ');
@@ -12112,8 +12130,11 @@ function addProdOutputRow(stockRowId=makeAppId('prodrow')){
       <input type="number" id="prod-out-price-${id}" placeholder="0" style="font-size:12px;">
     </div>
     <div class="form-group production-entry-note">
-      <label style="font-size:11px;font-weight:700;color:#666;">생산품 비고</label>
-      <input id="prod-out-note-${id}" placeholder="예: 3mm 슬라이스 / 납품처 / 작업 용도" style="font-size:12px;background:#fff;">
+      <label for="prod-out-note-${id}" style="font-size:11px;font-weight:700;color:#666;">생산품 비고</label>
+      <div class="txn-managed-product-field production-picker-field">
+        <input id="prod-out-note-${id}" placeholder="납품처·규격 등 직접 입력" oninput="window.DBMTWelstoryNotes?.invalidate(this)" style="font-size:12px;background:#fff;">
+        <button type="button" class="btn btn-secondary" aria-label="생산품 ${id} 납품 비고 검색" onclick="DBMTWelstoryNotes.open(${id})">검색</button>
+      </div>
     </div>
     <button class="btn btn-sm btn-danger" onclick="document.getElementById('prod-out-${id}').remove()" style="margin-bottom:0;padding:9px 10px;">✕</button>
   `;
@@ -12160,6 +12181,7 @@ function hideProdOutProductSuggestionsSoon(id){
 }
 
 function onProdOutProductSearch(id){
+  window.DBMTWelstoryNotes?.invalidate(document.getElementById(`prod-out-note-${id}`));
   const hidden = document.getElementById(`prod-out-product-id-${id}`);
   const packEl = document.getElementById(`prod-out-packunit-${id}`);
   if(hidden) hidden.value = '';
@@ -12206,6 +12228,7 @@ function selectProdOutProduct(id, productIdx){
   const hidden = document.getElementById(`prod-out-product-id-${id}`);
   const packEl = document.getElementById(`prod-out-packunit-${id}`);
   const box = document.getElementById(`prod-out-product-results-${id}`);
+  if(String(hidden?.value||'')!==String(prod.id||''))window.DBMTWelstoryNotes?.invalidate(document.getElementById(`prod-out-note-${id}`));
   if(input) input.value = prod?.name || '';
   if(hidden) hidden.value = prod?.id || '';
   if(packEl) packEl.value = labelProductPackUnitText(prod);
@@ -12307,7 +12330,8 @@ async function saveProdEntry(){
     const packunit = document.getElementById(`prod-out-packunit-${id}`)?.value.trim() || '';
     const lot = document.getElementById(`prod-out-lot-${id}`)?.value.trim();
     const stockRowId = document.getElementById(`prod-out-stock-row-id-${id}`)?.value || '';
-    const note = document.getElementById(`prod-out-note-${id}`)?.value.trim() || '';
+    const noteInput = document.getElementById(`prod-out-note-${id}`);
+    const note = noteInput?.value.trim() || '';
     const qty = parseFloat(el.value)||0;
     const boxCount = parseOptionalBoxCount(document.getElementById(`prod-out-box-count-${id}`)?.value);
     if(Number.isNaN(boxCount) || (boxCount !== null && (!product || qty <= 0))) invalidBoxRow = `생산 품목 #${id}`;
@@ -12324,6 +12348,7 @@ async function saveProdEntry(){
         ...productionOutputMetadata(registered,previousEntry,stockRowId,product,packunit,productId),
         proddate: document.getElementById(`prod-out-proddate-${id}`)?.value || '',
         lot, qty, boxCount, manualPrice, origin: outOrigin, stockRowId, note,
+        welstorySpecId:window.DBMTWelstoryNotes?.selectedId(noteInput,registered.id) || '',
         ...(samsung ? {samsung} : {})
       });
     }
@@ -12344,8 +12369,11 @@ async function saveProdEntry(){
   const outputs = rawOutputs.map(o=>{
     const price = o.manualPrice > 0 ? o.manualPrice : autoUnitPrice;
     if(o._printedOutputSnapshot){
-      return {...o._printedOutputSnapshot,proddate:o.proddate,lot:o.lot,qty:o.qty,boxCount:o.boxCount,
+      const snapshot={...o._printedOutputSnapshot};
+      delete snapshot.welstorySpecId;
+      return {...snapshot,proddate:o.proddate,lot:o.lot,qty:o.qty,boxCount:o.boxCount,
         price,amount:Math.round(price*o.qty),origin:o.origin,stockRowId:o.stockRowId,note:o.note,
+        ...(o.welstorySpecId ? {welstorySpecId:o.welstorySpecId} : {}),
         ...(o.samsung ? {samsung:o.samsung} : {})};
     }
     return {
@@ -12360,7 +12388,8 @@ async function saveProdEntry(){
       // Amounts are shown and saved as whole won: round a weight × unit-price
       // result instead of always rounding it upward.
       packunit:o.packunit, lot:o.lot, qty:o.qty, boxCount:o.boxCount, price, amount:Math.round(price*o.qty), origin:o.origin,
-      stockRowId:o.stockRowId, note:o.note, ...(o.samsung ? {samsung:o.samsung} : {})
+      stockRowId:o.stockRowId, note:o.note, ...(o.samsung ? {samsung:o.samsung} : {}),
+      ...(o.welstorySpecId ? {welstorySpecId:o.welstorySpecId} : {})
     };
   });
 
@@ -12437,6 +12466,7 @@ async function saveProdEntry(){
         note:`${jobType}완료 ${dateFormatted} #${jobNo}${jobNote ? ' / ' + jobNote : ''}`,
         stockLocation: STOCK_LOCATION_DEFAULT,
         stockRowId:out.stockRowId || '', stockNote:out.note || '',
+        ...(out.welstorySpecId ? {welstorySpecId:out.welstorySpecId} : {}),
         ...productionLegacySamsungTxnFields(out.samsung),
         _isUser:true, _isProdOut:true, _prodId:entry.id
       };
@@ -12614,7 +12644,10 @@ function openEditProdEntry(id){
     if(l)l.value=out.lot||''; if(q)q.value=out.qty||0; if(pr)pr.value=out.price||0;
     if(boxes)boxes.value=parseOptionalBoxCount(out.boxCount) ?? '';
     const outputNote=document.getElementById(`prod-out-note-${n}`);
-    if(outputNote)outputNote.value=productionStockNote(out);
+    if(outputNote){
+      outputNote.value=productionStockNote(out);
+      window.DBMTWelstoryNotes?.restore(outputNote,out.welstorySpecId,out.productId||out.labelProductId);
+    }
     document.getElementById(`prod-out-${n}`).dataset.legacySamsung=JSON.stringify(productionLegacySamsung(out));
   });
   updateLabelProductionNotice(entry);
@@ -23840,10 +23873,13 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="driver-temperature-office.js?v=20260908temp1"></script>
 <script src="driver-place-label.js?v=20261105place1"></script>
 <script src="production-schedule.js?v=20261020workorders1"></script>
-<script src="product-specs.js?v=20261126stock1"></script>
+<script src="product-specs.js?v=20261202welstory"></script>
+<script src="welstory-model.js?v=20261202"></script>
+<script src="welstory-management.js?v=20261202"></script>
 <script src="expense-stores.js?v=20261013store1"></script>
 <script src="shiplog-print.js?v=20261015fit2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
+<script src="welstory-notes.js?v=20261202"></script>
 <script src="work-orders-sync.js?v=20261020manual1"></script>
 <script src="product-catalog-sync.js?v=20261106catalog1"></script>
 <script src="work-order-output-lots.js?v=20261029lots1"></script>
@@ -23858,6 +23894,6 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="erp-raw-outbound-save.js?v=20261202"></script>
 <script src="bulk-transfer.js?v=20261201"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="m02-auth.js?v=20261201bulktransfer"></script>
+<script src="m02-auth.js?v=20261202welstory"></script>
 </body>
 </html>
