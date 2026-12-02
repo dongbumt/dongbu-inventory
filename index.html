@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261201bulktransfer"></script>
+<script src="stock-ledger.js?v=20261202rawout"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
-<script src="work-order-stock-groups.js?v=20261126bulk1"></script>
+<script src="work-order-stock-groups.js?v=20261202rawout"></script>
+<script src="raw-outbound-form.js?v=20261202"></script>
 <script src="work-order-blend.js?v=20261124blend2"></script>
 <script src="stock-receipt-view.js?v=20261123receiptdate1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
@@ -6376,7 +6377,7 @@ async function supabaseSaveTransactionRows(rows, deletedIds, options={}){
     p_token:token, p_rows:upsertRows, p_delete_ids:deleteIds
   });
   assertPersonalServerResult(result, '거래내역을 저장할 권한이 없습니다.');
-  const correctedRows=[...(result.updatedRawReceipts||[]),...(result.updatedPdaShipments||[])];
+  const correctedRows=[...(result.updatedRawReceipts||[]),...(result.updatedPdaShipments||[]),...(result.updatedErpRawShipments||[])];
   const splitShipments=result.splitShipments||[];
   if(splitShipments.length){
     userTransactions=DBMTManualSplitOutbound.applySavedRows(userTransactions,splitShipments,correctedRows);
@@ -8352,8 +8353,8 @@ function updateOutProductList(){
   // 출고 UI는 재고 팝업을 사용한다. 숨은 select에는 현재 선택값만 유지한다.
   const type = document.getElementById('t-type')?.value || '';
   const locFilter = type === '재고이동' ? getTMoveFromLocation() : '';
-  const editTxn = type === '재고이동' ? getEditingTransaction() : null;
-  const options = window.DBMTBulkTransfer?.isBatchMove(editTxn) ? outboundStockOptionsForEdit(editTxn) : bulkOutboundStockOptions();
+  const editTxn = (type==='재고이동' || type==='출고') ? getEditingTransaction() : null;
+  const options = (window.DBMTBulkTransfer?.isBatchMove(editTxn) || (type==='출고' && globalThis.DBMTRawOutboundForm)) ? outboundStockOptionsForEdit(editTxn) : bulkOutboundStockOptions();
   const stockRows = options.filter(stock =>
     !locFilter || stockLocationKey(stock.stockLocation || '') === stockLocationKey(locFilter)
   );
@@ -8417,7 +8418,7 @@ function getTxnStockSearchOptions(){
     stock: availableStockForEdit(s, editTxn),
     stockBoxes: availableBoxesForEdit(s, editTxn)
   })).filter(s=>
-    parseAppNumber(s.stock) > 0.01 &&
+    (parseAppNumber(s.stock) > 0.01 || (type==='출고' && globalThis.DBMTRawOutboundForm?.isRaw(s))) &&
     (!locFilter || stockLocationKey(s.stockLocation || '') === stockLocationKey(locFilter))
   );
 }
@@ -8562,6 +8563,7 @@ function stockPickerDisplayDate(stock){
 }
 
 function stockPickerBoxLabel(stock){
+  if(Number.isSafeInteger(stock?.stockBoxes) && stock.stockBoxes<0) return stock.stockBoxes.toLocaleString('ko-KR')+' 박스';
   const boxes = parseOptionalBoxCount(stock?.stockBoxes);
   return boxes === null || Number.isNaN(boxes) ? '미기록' : `${boxCountDisplay(boxes)} 박스`;
 }
@@ -8801,13 +8803,18 @@ function confirmTxnStockPicker(){
       return;
     }
     const row = targetInput.closest('tr');
-    if(latest._workOrderStockRows){
+    if(latest._workOrderStockRows || (latest.stockRowId && globalThis.DBMTRawOutboundForm && latest.source!=='생산입고')){
       void confirmBulkOutboundStockGroup(targetInput,stock,latest);
       return;
     }
     selectBulkOutboundStock(targetInput, latest.key, latest);
     closeTxnStockPicker(false);
     requestAnimationFrame(()=>row?.querySelector('.bulk-out-trader')?.focus());
+    return;
+  }
+  if(document.getElementById('t-type')?.value==='출고' && !getEditingTransaction() && globalThis.DBMTRawOutboundForm &&
+     (latest._workOrderStockRows || (latest.stockRowId && latest.source!=='생산입고'))){
+    void confirmBulkOutboundStockGroup(null,stock,latest);
     return;
   }
   selectTxnStock(stock.key);
@@ -8843,8 +8850,8 @@ function handleTxnStockPickerKeydown(event){
   }
 }
 
-function selectTxnStock(key){
-  const s = getTxnStockSearchOptions().find(x=>x.key === key);
+function selectTxnStock(key, selectedStock){
+  const s = selectedStock || getTxnStockSearchOptions().find(x=>x.key === key);
   if(!s) return;
 
   ensureOutProductOption(s.product || '', s.packunit || '');
@@ -8858,7 +8865,10 @@ function selectTxnStock(key){
   }
 
   const stockInput = document.getElementById('t-stock-search');
-  if(stockInput) stockInput.value = bulkOutboundStockLabel(s);
+  if(stockInput){
+    stockInput.value = bulkOutboundStockLabel(s);
+    stockInput._rawSourceMembers = s._workOrderStockRows ? s._workOrderStockRows.map(source=>source.key).sort() : null;
+  }
   const prodInput = document.getElementById('t-product-input');
   if(prodInput) prodInput.value = s.product || '';
   const packEl = document.getElementById('t-packunit');
@@ -8876,6 +8886,7 @@ function selectTxnStock(key){
   if(keyEl?.value && keyEl.value !== s.key){
     const boxEl = document.getElementById('t-box-count');
     if(boxEl){ boxEl.value = ''; boxEl.title = ''; }
+    if(selectedStock && globalThis.DBMTRawOutboundForm?.isRaw(s)) document.getElementById('t-weight').value='';
   }
   if(keyEl) keyEl.value = s.key || '';
   if(priceEl) priceEl.value = Number(s.price || 0);
@@ -8892,7 +8903,7 @@ function selectTxnStock(key){
 
   const weightEl = document.getElementById('t-weight');
   if(weightEl && !weightEl.value){
-    weightEl.value = Number(s.stock || 0).toFixed(2);
+    weightEl.value = Number(s.stock)>0 ? Number(s.stock).toFixed(2) : '';
     weightEl.style.background = '#fffbe6';
     weightEl.title = '재고중량 자동입력 (수정 가능)';
   }
@@ -8945,7 +8956,7 @@ function onOutProductChange(){
     bulkOutboundIdentityKey(s.product) === bulkOutboundIdentityKey(product) &&
     (!packunit || bulkOutboundIdentityKey(s.packunit || '') === bulkOutboundIdentityKey(packunit)) &&
     (!locFilter || stockLocationKey(s.stockLocation || '') === stockLocationKey(locFilter)) &&
-    Number(s.stock)>0.01
+    (Number(s.stock)>0.01 || (type==='출고' && globalThis.DBMTRawOutboundForm?.isRaw(s)))
   ).sort((a,b)=>
     String(a.lot||'').localeCompare(String(b.lot||''),'ko') ||
     String(a.proddate||'').localeCompare(String(b.proddate||'')) ||
@@ -9006,7 +9017,31 @@ function clearTxnStockSelection(clearSearch=false, clearProduct=false){
   }
 }
 
-function selectLot(lot, origin, proddate, stock, price=0, packunit='', stockKey='', stockLocation=''){
+async function selectLot(lot, origin, proddate, stock, price=0, packunit='', stockKey='', stockLocation=''){
+  if(document.getElementById('t-type')?.value==='출고' && !getEditingTransaction() && globalThis.DBMTRawOutboundForm){
+    const option=outboundStockOptionsForEdit().find(s=>s.key===stockKey);
+    if(option && (option._workOrderStockRows || (option.stockRowId && option.source!=='생산입고'))){
+      // Apply the selection immediately. Only the latest choice may update its defaults.
+      selectTxnStock(stockKey,option);
+      try{
+        const balances=await bulkOutboundRawAvailability([option]);
+        if(document.getElementById('t-stock-key')?.value!==stockKey || document.getElementById('t-type')?.value!=='출고')return;
+        const latest=outboundStockOptionsForEdit().find(s=>s.key===stockKey);
+        if(!latest || stockGroupFingerprint(latest)!==stockGroupFingerprint(option)){
+          clearTxnStockSelection(true,true);toast('선택한 재고가 변경되었습니다. 다시 선택해주세요.');return;
+        }
+        const current=bulkOutboundAvailableGroup(latest,balances);
+        if(globalThis.DBMTRawOutboundForm.isRaw(current)){
+          const weight=document.getElementById('t-weight'),boxes=document.getElementById('t-box-count');
+          if(weight.value===Number(option.stock||0).toFixed(2))weight.value=current.stock>0?Number(current.stock).toFixed(2):'';
+          if(boxes.value===String(option.stockBoxes??''))boxes.value=current.stockBoxes>=0?current.stockBoxes??'':'';
+          document.getElementById('t-stock-search').value=bulkOutboundStockLabel(current);
+          updateTxnAmtPreview();
+        }
+      }catch(err){toast(err.message || '현재 재고를 확인하지 못했습니다.');}
+      return;
+    }
+  }
   document.getElementById('t-lot').value = lot;
   const packEl = document.getElementById('t-packunit');
   if(packEl) packEl.value = packunit || packEl.value || '';
@@ -9685,6 +9720,7 @@ function totalRecordedBoxes(rows){
 }
 
 async function addTransaction(){
+  if(globalThis.DBMTRawOutboundSave?.pending('single') && await DBMTRawOutboundForm.recover('single')) return;
   if(typeof pdaRawReceiptEditRows!=='undefined'&&pdaRawReceiptEditRows.length)return savePdaRawReceiptFromForm();
   if(typeof pdaShipmentEditRows!=='undefined'&&pdaShipmentEditRows.length)return savePdaShipmentFromForm();
   const linkedProductionTxn = _editTxnId ? userTransactions.find(txn=>String(txn.id)===String(_editTxnId)) : null;
@@ -9708,7 +9744,9 @@ async function addTransaction(){
   const weight=parseFloat(document.getElementById('t-weight').value)||0;
   const boxCount=parseOptionalBoxCount(document.getElementById('t-box-count').value);
   const note=document.getElementById('t-note').value.trim();
-  if(!date||!product||!weight){alert('날짜, 품목명, 중량은 필수입니다.');return;}
+  const boxOnlyEdit = linkedProductionTxn?._erpRawOutbound && type==='출고' && weight===0 && boxCount>0 &&
+    document.getElementById('t-weight').value.trim()!=='';
+  if(!date||!product||(!weight&&!boxOnlyEdit)){alert('날짜, 품목명, 중량은 필수입니다.');return;}
   if(Number.isNaN(boxCount)){alert('박스수는 0 이상의 정수로 입력해주세요.');return;}
   const managedRows = type === '입고'
     ? labelProducts.filter(p =>
@@ -9772,6 +9810,11 @@ async function addTransaction(){
       alert((type === '재고이동' ? '이동할' : (type === '사용' ? '사용할' : '출고할')) + ' 재고를 아래 목록에서 선택해주세요.');
       return;
     }
+    const originalMembers = document.getElementById('t-stock-search')?._rawSourceMembers;
+    if(type==='출고' && !editTxn && selectedStock._workOrderStockRows && originalMembers &&
+       JSON.stringify(originalMembers)!==JSON.stringify(selectedStock._workOrderStockRows.map(source=>source.key).sort())){
+      alert('선택한 입고 묶음의 원본이 변경되었습니다. 다시 선택해주세요.');return;
+    }
     const exactMoveEdit = type==='재고이동' && window.DBMTBulkTransfer?.isBatchMove(editTxn);
     if(exactMoveEdit && (normalizeStockLocation(selectedStock.stockLocation)!==fromLocation || selectedStock.product!==product ||
        (selectedStock.lot||'')!==lot || (selectedStock.packunit||'')!==packunit || !sameOriginText(selectedStock.origin,origin))){
@@ -9780,13 +9823,18 @@ async function addTransaction(){
     if(selectedStock.stockRowId && (!samePriceText(selectedStock.product, product) || String(selectedStock.lot || '').trim() !== String(lot || '').trim() || !sameOriginText(selectedStock.origin, origin) || !samePriceText(selectedStock.packunit || '', packunit || ''))){
       alert('선택한 생산 재고의 품목·원산지·이력번호·포장단위가 변경됐습니다. 재고 행을 다시 선택해주세요.'); return;
     }
+    const rawShipment = type==='출고' && (globalThis.DBMTRawOutboundForm?.isRaw(selectedStock) ||
+      (editTxn?._erpRawOutbound && selectedStock.stockRowId===editTxn.stockRowId));
+    if(rawShipment && (weight<0 || !Number.isFinite(weight) || Math.abs(weight*100-Math.round(weight*100))>0.000001)){
+      alert('출고 중량은 소수 둘째 자리까지 입력해주세요.');return;
+    }
     const availableStock = availableStockForEdit(selectedStock, editTxn);
-    if(weight > availableStock + (exactMoveEdit ? 0.000001 : 0.01)){
+    if(!rawShipment && weight > availableStock + (exactMoveEdit ? 0.000001 : 0.01)){
       alert(`현재 선택 재고 ${Number(availableStock||0).toFixed(2)}KG보다 입력중량 ${weight.toFixed(2)}KG가 큽니다.`);
       return;
     }
     const availableBoxes = availableBoxesForEdit(selectedStock, editTxn);
-    if(boxCount !== null && availableBoxes !== null && boxCount > availableBoxes){
+    if(!rawShipment && boxCount !== null && availableBoxes !== null && boxCount > availableBoxes){
       alert(`현재 선택 재고 ${availableBoxes}박스보다 입력 박스수 ${boxCount}박스가 큽니다.`);
       return;
     }
@@ -9801,7 +9849,8 @@ async function addTransaction(){
   let savedTxn = null;
   if(_editTxnId){
     // 수정 모드: 기존 항목 업데이트
-    const t=userTransactions.find(x=>String(x.id)===String(_editTxnId));
+    const original=userTransactions.find(x=>String(x.id)===String(_editTxnId));
+    const t=original?{...original}:null;
     if(t){
       const retainedInboundStockRowId = type === '입고' && t.type === '입고' ? String(t.stockRowId || '') : '';
       t.date=date; t.type=type; t.product=product; t.origin=origin; t.packunit=managedProduct?.packunit || packunit;
@@ -9890,20 +9939,45 @@ async function addTransaction(){
   }
   const wasEditTxn = !!_editTxnId;
   const savedProduct = product;
-  const needsSplitReview = !wasEditTxn && savedTxn?.type === '출고' && savedTxn.stockRowId && typeof prepareManualSplitOutbound === 'function';
-  const outButton = needsSplitReview ? document.getElementById('t-add-btn') : null;
+  const rawCreate = !wasEditTxn && type==='출고' && globalThis.DBMTRawOutboundForm?.isRaw(selectedStock);
+  const needsSplitReview = !rawCreate && !wasEditTxn && savedTxn?.type === '출고' && savedTxn.stockRowId && typeof prepareManualSplitOutbound === 'function';
+  const outButton = (needsSplitReview || rawCreate || wasEditTxn) ? document.getElementById('t-add-btn') : null;
   const outCard = outButton?.closest?.('.card');
   const wasInert = outCard?.inert;
   if(outButton?.disabled) return;
   if(outButton) outButton.disabled = true;
   if(outCard) outCard.inert = true;
+  let optimistic = [];
   try{
+    if(rawCreate){
+      const balances=await bulkOutboundRawAvailability([selectedStock]);
+      const rows=buildBulkOutboundTransactions([{stockInfo:selectedStock,weight,boxCount,price,trader}],date,balances)
+        .map(row=>({...savedTxn,...row,note}));
+      if(rows.length>500)throw new Error('재고 원본이 500건을 넘습니다. 출고 항목을 나눠 저장해주세요.');
+      if(localStorage.getItem(SUPABASE_ENABLED_KEY)==='1'){
+        await DBMTRawOutboundSave.submit('single',rows);
+      }else{
+        optimistic=rows;
+        userTransactions.push(...rows);
+        transactions=[...EXCEL_TRANSACTIONS,...userTransactions];_stockMapCache=null;
+        await saveTransactionRows(rows);
+      }
+      DBMTRawOutboundForm.saved('single');
+      return;
+    }
     if(needsSplitReview && !await prepareManualSplitOutbound([savedTxn])) return;
-    if(!wasEditTxn) userTransactions.push(savedTxn);
+    if(wasEditTxn) userTransactions=userTransactions.map(t=>String(t.id)===String(savedTxn.id)?savedTxn:t);
+    else userTransactions.push(savedTxn);
+    optimistic=[savedTxn];
     transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
     _stockMapCache=null;
     await saveTransactionRows(savedTxn, null, null, {action: wasEditTxn ? '수정' : '저장'});
   }catch(err){
+    if(optimistic.length){
+      const failed=new Set(optimistic);
+      userTransactions=wasEditTxn ? userTransactions.map(t=>failed.has(t)?editTxn:t) : userTransactions.filter(t=>!failed.has(t));
+      transactions=[...EXCEL_TRANSACTIONS,...userTransactions];_stockMapCache=null;
+    }
     const reason = String(err?.message || err || '잠시 후 다시 시도해주세요.');
     showTransactionSaveStatus(`거래내역 저장 실패 — ${reason}`, true);
     toast(reason);
@@ -10555,7 +10629,9 @@ function bulkOutboundStockOptions(){
 function bulkOutboundShipmentStockOptions(){
   const rows=bulkOutboundStockOptions();
   if(bulkOutboundShipmentOptionsSource!==rows){
-    bulkOutboundShipmentOptionsCache=DBMTWorkOrderStockGroups.group(rows,userTransactions);
+    bulkOutboundShipmentOptionsCache=globalThis.DBMTRawOutboundForm
+      ? DBMTRawOutboundForm.shipmentOptions(rows,userTransactions,getStockMap())
+      : DBMTWorkOrderStockGroups.group(rows,userTransactions);
     bulkOutboundShipmentOptionsSource=rows;
   }
   return bulkOutboundShipmentOptionsCache;
@@ -10569,10 +10645,12 @@ async function bulkOutboundRawAvailability(groups){
   if(localStorage.getItem(SUPABASE_ENABLED_KEY)!=='1')return null;
   const sources=new Map();
   for(const group of groups){
-    for(const source of group._workOrderStockRows){
+    for(const source of group._workOrderStockRows || [group]){
+      if(!source.stockRowId)continue;
       sources.set(bulkOutboundSourceKey(source),{stockRowId:source.stockRowId,stockLocation:normalizeStockLocation(source.stockLocation)});
     }
   }
+  if(!sources.size)return null;
   if(sources.size>500)throw new Error('재고 원본이 500건을 넘습니다. 출고 항목을 나눠 저장해주세요.');
   const result=assertPersonalServerResult(await sbRpc('dbmt_erp_get_bulk_outbound_raw_stock',{
     p_token:personalServerWriteToken('transactions','create'),p_sources:[...sources.values()]
@@ -10581,18 +10659,7 @@ async function bulkOutboundRawAvailability(groups){
 }
 
 function bulkOutboundAvailableGroup(group,balances){
-  if(!balances)return group;
-  const sources=group._workOrderStockRows.map(source=>{
-    const balance=balances.get(bulkOutboundSourceKey(source));
-    if(!Number.isFinite(balance?.availableWeight)||!Number.isSafeInteger(balance?.reservedBoxes)){
-      throw new Error('묶음의 재고 원본이 변경되었습니다. 재고를 새로고침한 뒤 다시 선택해주세요.');
-    }
-    return {...source,stock:Math.min(source.stock,balance.availableWeight),
-      stockBoxes:source.stockBoxes===null?null:Math.max(0,source.stockBoxes-balance.reservedBoxes)};
-  }).filter(source=>source.stock>0);
-  return {...group,_workOrderStockRows:sources,
-    stock:sources.reduce((sum,source)=>sum+Math.round(source.stock*100),0)/100,
-    stockBoxes:sources.some(source=>source.stockBoxes===null)?null:sources.reduce((sum,source)=>sum+source.stockBoxes,0)};
+  return balances ? DBMTRawOutboundForm.withBookBalances(group,balances) : group;
 }
 
 let productionPickerWarmupScheduled = false;
@@ -10676,11 +10743,21 @@ function sameBulkOutboundStockOption(a, b){
 
 function outboundStockOptionsForEdit(editTxn=null){
   editTxn = editTxn || getEditingTransaction();
+  if(document.getElementById('t-type')?.value==='출고' && !editTxn && globalThis.DBMTRawOutboundForm) return bulkOutboundShipmentStockOptions();
   const editOption = stockOptionFromTransaction(editTxn);
   if(document.getElementById('t-type')?.value==='재고이동' && window.DBMTBulkTransfer?.isBatchMove(editTxn)){
     return DBMTBulkTransfer.ledgerOptions(editOption.key);
   }
   const options = [...bulkOutboundStockOptions()];
+  if(document.getElementById('t-type')?.value==='출고' && (editTxn?._erpRawOutbound || editTxn?.erpRawOutbound)){
+    const original = getStockMap()[editOption.key];
+    if(original){
+      const index = options.findIndex(s=>s.key===editOption.key);
+      const exact = {...original,key:editOption.key,erpRawSource:true};
+      if(index<0) options.push(exact);
+      else options[index]=exact;
+    }
+  }
   if(editOption && !options.some(s=>sameBulkOutboundStockOption(s, editOption))){
     options.push(editOption);
   }
@@ -10696,7 +10773,7 @@ function availableStockForEdit(selectedStock, editTxn){
   return current;
 }
 function availableBoxesForEdit(selectedStock, editTxn){
-  const current = parseOptionalBoxCount(selectedStock?.stockBoxes);
+  const current = Number.isSafeInteger(selectedStock?.stockBoxes) ? selectedStock.stockBoxes : parseOptionalBoxCount(selectedStock?.stockBoxes);
   if(current === null || Number.isNaN(current)) return null;
   const editOption = stockOptionFromTransaction(editTxn);
   if(editOption && sameBulkOutboundStockOption(selectedStock, editOption)){
@@ -10774,14 +10851,14 @@ async function confirmBulkOutboundStockGroup(input,selected,group){
   const version=txnStockPickerOpenVersion;
   try{
     const balances=await bulkOutboundRawAvailability([group]);
-    if(version!==txnStockPickerOpenVersion||txnStockPickerRows[txnStockPickerIndex]!==selected||!input.isConnected)return;
+    if(version!==txnStockPickerOpenVersion||txnStockPickerRows[txnStockPickerIndex]!==selected||(input&&!input.isConnected))return;
     const current=getTxnStockPickerOptions().find(stock=>stock.key===group.key);
-    if(stockGroupFingerprint(group)!==stockGroupFingerprint(current)){renderTxnStockPicker(true);return;}
+    if(!current || stockGroupFingerprint(group)!==stockGroupFingerprint(current)){renderTxnStockPicker(true);return;}
     const available=bulkOutboundAvailableGroup(current,balances);
-    if(available.stock<=0){toast('이 묶음의 바코드 관리 박스는 PDA에서 출고해주세요.');return;}
-    selectBulkOutboundStock(input,current.key,available,current);
+    if(input) selectBulkOutboundStock(input,current.key,available,current._workOrderStockRows ? current : null);
+    else selectTxnStock(current.key,available);
     closeTxnStockPicker(false);
-    requestAnimationFrame(()=>input.closest('tr')?.querySelector('.bulk-out-trader')?.focus());
+    requestAnimationFrame(()=>(input ? input.closest('tr')?.querySelector('.bulk-out-trader') : document.getElementById('t-trader'))?.focus());
   }catch(error){
     if(version===txnStockPickerOpenVersion)toast(error.message||'출고 가능한 재고를 확인하지 못했습니다. 다시 선택해주세요.');
   }finally{
@@ -10797,6 +10874,7 @@ function selectBulkOutboundStock(inp, key, s=bulkOutboundStockOptions().find(x=>
   if(tr.querySelector('.bulk-out-key')?.value && tr.querySelector('.bulk-out-key').value !== s.key){
     const boxEl = tr.querySelector('.bulk-out-box-count');
     if(boxEl){ boxEl.value = ''; boxEl.title = ''; }
+    if(globalThis.DBMTRawOutboundForm?.isRaw(s)) tr.querySelector('.bulk-out-weight').value='';
   }
   inp.value = bulkOutboundStockLabel(s);
   const setVal = (cls, val)=>{
@@ -10818,12 +10896,11 @@ function selectBulkOutboundStock(inp, key, s=bulkOutboundStockOptions().find(x=>
   if(originEl) originEl.textContent = s.origin || '-';
   if(lotEl) lotEl.textContent = s.lot || 'LOT 없음';
   if(stockEl){
-    const reserved=group&&s.stock<group.stock;
-    stockEl.textContent = `${reserved?'출고 가능 ':''}${Number(s.stock||0).toFixed(2)} KG`;
-    stockEl.title=reserved?`현재고 ${group.stock.toFixed(2)} KG · 바코드 관리 박스는 PDA에서 출고해주세요.`:'';
+    stockEl.textContent = `${Number(s.stock||0).toFixed(2)} KG`;
+    stockEl.title=globalThis.DBMTRawOutboundForm?.isRaw(s)?'장부 중량 · 실제 출고량 입력 가능':'';
   }
   const weightEl = tr.querySelector('.bulk-out-weight');
-  if(weightEl && !weightEl.value) weightEl.value = Number(s.stock||0).toFixed(2);
+  if(weightEl && !weightEl.value && Number(s.stock)>0) weightEl.value = Number(s.stock).toFixed(2);
   const boxEl = tr.querySelector('.bulk-out-box-count');
   const availableBoxes = parseOptionalBoxCount(s.stockBoxes);
   if(boxEl && !boxEl.value && availableBoxes !== null && !Number.isNaN(availableBoxes)){
@@ -10933,10 +11010,11 @@ function applyBulkOutboundTrader(){
 
 function buildBulkOutboundTransactions(staged,date,balances){
   return staged.flatMap(row=>{
-    const group=row.stockInfo._workOrderStockRows;
-    const allocations=group
-      ? DBMTWorkOrderStockGroups.allocate(bulkOutboundAvailableGroup(row.stockInfo,balances),row.weight,row.boxCount,'출고')
-      : [{stock:row.stockInfo,inputWeight:row.weight,boxCount:row.boxCount}];
+    const fresh=balances ? DBMTRawOutboundForm.withBookBalances(row.stockInfo,balances) : row.stockInfo;
+    const group=fresh._workOrderStockRows;
+    const raw=Boolean(group || globalThis.DBMTRawOutboundForm?.isRaw(fresh));
+    const allocations=raw ? DBMTWorkOrderStockGroups.allocateRawOutbound(fresh,row.weight,row.boxCount)
+      : [{stock:fresh,inputWeight:row.weight,boxCount:row.boxCount}];
     let weightCents=0,postedAmount=0;
     return allocations.map(({stock:s,inputWeight,boxCount})=>{
       weightCents+=Math.round(inputWeight*100);
@@ -10947,10 +11025,10 @@ function buildBulkOutboundTransactions(staged,date,balances){
         id:makeAppId('tx'), date, type:'출고', product:s.product, origin:s.origin, storage:'', packunit:s.packunit||'',
         labelProductId:s.labelProductId||'', productCode:s.productCode||'', brand:s.brand||'', factoryNo:s.factoryNo||'',
         nationalPartCode:s.nationalPartCode||'', nationalPartName:s.nationalPartName||nationalPartNameForCode(s.nationalPartCode),
-        taxType:normalizeLabelProductTaxType(s.taxType), trader:row.trader, lot:s.lot, proddate:s.proddate||'',
+        taxType:normalizeLabelProductTaxType(s.taxType), grade:s.grade||'',trader:row.trader, lot:s.lot, proddate:s.proddate||'',
         weight:inputWeight, boxCount, price:row.price, amount, note:'', stockUnitPrice:parseAppNumber(s.price),
         stockProddate:s.proddate||'', stockLocation:s.stockLocation||STOCK_LOCATION_DEFAULT,
-        sourceStockKey:s.key, stockRowId:s.stockRowId||'', stockNote:s.stockNote||'',
+        sourceStockKey:s.key, stockRowId:s.stockRowId||'', stockNote:s.stockNote||'', ...(raw?{erpRawOutbound:true}:{}),
         _isUser:true, _isProdUse:false, _isProdOut:false, _prodId:''
       };
     });
@@ -10960,6 +11038,7 @@ function buildBulkOutboundTransactions(staged,date,balances){
 async function saveBulkOutbound(){
   const saveButton=document.getElementById('bulk-out-save-btn');
   if(saveButton?.disabled) return;
+  if(globalThis.DBMTRawOutboundSave?.pending('bulk') && await DBMTRawOutboundForm.recover('bulk')) return;
   const date = document.getElementById('bulk-out-date')?.value || '';
   if(!date){ toast('출고일자를 선택하세요.'); return; }
   const stockByKey = {};
@@ -11012,6 +11091,7 @@ async function saveBulkOutbound(){
   }
   Object.keys(requested).some(key=>{
     const stockInfo = stockByKey[key];
+    if(globalThis.DBMTRawOutboundForm?.isRaw(stockInfo)) return false;
     if(stockInfo && requested[key] > Number(stockInfo.stock||0) + 0.01){
       const lotLabel = stockInfo.lot ? `LOT ${stockInfo.lot}` : 'LOT 없음';
       const locLabel = stockInfo.stockLocation ? ` / ${DBMTStockLocations.label(stockInfo.stockLocation)}` : '';
@@ -11028,7 +11108,8 @@ async function saveBulkOutbound(){
   });
   if(errorMsg){ toast(errorMsg); return; }
   if(!staged.length){ toast('저장할 출고 항목이 없습니다.'); return; }
-  const groups=staged.map(row=>row.stockInfo).filter(stock=>stock._workOrderStockRows);
+  const groups=staged.map(row=>row.stockInfo).filter(stock=>stock._workOrderStockRows ||
+    (globalThis.DBMTRawOutboundForm && stock.stockRowId && stock.source!=='생산입고'));
   const draftSnapshot=()=>JSON.stringify([...document.querySelectorAll('#bulk-outbound-tbody tr')].map(tr=>
     [...tr.querySelectorAll('input')].map(input=>input.value)));
   const before=groups.length?draftSnapshot():null;
@@ -11041,7 +11122,8 @@ async function saveBulkOutbound(){
     if(groups.length){
       const latest=bulkOutboundShipmentStockOptions();
       for(const group of groups){
-        if(stockGroupFingerprint(group)!==stockGroupFingerprint(latest.find(stock=>stock.key===group.key))){
+        const current=latest.find(stock=>stock.key===group.key);
+        if(!current || stockGroupFingerprint(group)!==stockGroupFingerprint(current)){
           throw new Error('묶음의 현재 재고가 변경되었습니다. 재고를 다시 선택해주세요.');
         }
       }
@@ -11054,6 +11136,11 @@ async function saveBulkOutbound(){
     if(!confirm(`출고 ${staged.length}건을 일괄 저장할까요?`)) return;
     if(panel)panel.inert=true;
     if(typeof prepareManualSplitOutbound === 'function' && !await prepareManualSplitOutbound(planned)) return;
+    if(planned.some(row=>row.erpRawOutbound) && localStorage.getItem(SUPABASE_ENABLED_KEY)==='1'){
+      await DBMTRawOutboundSave.submit('bulk',planned);
+      DBMTRawOutboundForm.saved('bulk');
+      return;
+    }
     addedRows=planned;
     userTransactions.push(...addedRows);
     transactions = [...EXCEL_TRANSACTIONS, ...userTransactions];
@@ -11468,7 +11555,7 @@ function loadTxnToForm(id){
   document.getElementById('t-lot').value     =t.lot||'';
   const productionDates=[...new Set((pdaRawReceiptEditRows.length?pdaRawReceiptEditRows:[t]).map(row=>row.proddate||''))];
   document.getElementById('t-proddate').value=productionDates.length===1?productionDates[0]:'';
-  document.getElementById('t-weight').value  =t.weight||'';
+  document.getElementById('t-weight').value  =t.weight??'';
   document.getElementById('t-box-count').value =parseOptionalBoxCount(t.boxCount) ?? '';
   document.getElementById('t-price').value   =t.price ?? '';
   document.getElementById('t-price').dataset.autofilled='0';
@@ -13441,7 +13528,7 @@ function openStockBoxBaseline(serialized){
   set('stock-box-date',localDateString());
   set('stock-box-product',[identity.product,identity.packunit,identity.lot,DBMTStockLocations.label(identity.stockLocation)].filter(Boolean).join(' / '));
   set('stock-box-weight',Number(identity.stock||0).toFixed(2));
-  set('stock-box-current',identity.stockBoxes === null ? '미기록' : boxCountDisplay(identity.stockBoxes));
+  set('stock-box-current',DBMTStockReceiptView.boxText(identity.stockBoxes,'미기록'));
   set('stock-box-actual','');
   set('stock-box-note','');
   document.getElementById('stock-box-baseline-modal')?.classList.remove('hidden');
@@ -13464,7 +13551,7 @@ async function saveStockBoxBaseline(){
   if(!current){ alert('선택한 재고가 변경됐습니다. 다시 조회해주세요.'); return; }
   const memo=(document.getElementById('stock-box-note')?.value || '').trim();
   const record={
-    id:makeAppId('boxbase'),date:localDateString(),type:'박스기준',
+    id:makeAppId('boxbase'),date:localDateString(),type:'박스기준',recordedAt:new Date().toISOString(),
     product:current.product,lot:current.lot||'',origin:current.origin||'',packunit:current.packunit||'',
     proddate:current.proddate||'',stockProddate:current.proddate||'',stockLocation:current.stockLocation||STOCK_LOCATION_DEFAULT,
     stockRowId:current.stockRowId||'',stockNote:current.stockNote||'',stockUnitPrice:parseAppNumber(current.price),
@@ -23766,6 +23853,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="document-request-detail.js?v=20261026delivery1"></script>
 <script src="outbound-price-save.js?v=20261028save1"></script>
 <script src="bulk-transfer-save.js?v=20261201"></script>
+<script src="erp-raw-outbound-save.js?v=20261202"></script>
 <script src="bulk-transfer.js?v=20261201"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="m02-auth.js?v=20261201bulktransfer"></script>

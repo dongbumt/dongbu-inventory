@@ -10,6 +10,53 @@ const pure={window:{}};
 for(const file of ['stock-ledger.js','work-order-stock-groups.js'])vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),pure);
 const group=pure.window.DBMTWorkOrderStockGroups.group,allocate=pure.window.DBMTWorkOrderStockGroups.allocate;
 const stockRows=rows=>Object.entries(pure.DBMTStockLedger.calculate(rows)).map(([key,row])=>({...row,key}));
+function checkRawShipmentLedger(){
+  const allocateRaw=pure.window.DBMTWorkOrderStockGroups.allocateRawOutbound;
+  const receive=(id,weight,boxCount)=>({id,type:'입고',date:'2026-12-01',product:'가상 원료육',lot:'QA-RAW-EDGE',stockRowId:id,
+    stockLocation:'가공장',price:5300,weight,boxCount,_pdaAction:'receive',_pdaRawRequestId:'qa-request'});
+  const sell=(stock,weight,boxCount)=>({id:'sale-'+stock.stockRowId,type:'출고',date:'2026-12-02',product:stock.product,lot:stock.lot,
+    stockLocation:stock.stockLocation,stockRowId:stock.stockRowId,stockUnitPrice:stock.price,price:7100,weight,boxCount,
+    _erpRawOutbound:true,_serverAudit:{savedAt:'2026-12-02T05:00:00Z'}});
+  const snapshot=(rows,id)=>{
+    const s=stockRows(rows).find(r=>r.stockRowId===id);
+    return [Math.round(s.stock*100),s.stockBoxes,Math.round(s.total_out*100)];
+  };
+  const boxOnly=receive('qa-cartons',0,1),kgOnly=receive('qa-weight',0.03,0);
+  const inputs=[boxOnly,kgOnly];
+  const bundle=group(stockRows(inputs),inputs)[0];
+  const pieces=Array.from(allocateRaw(bundle,0.04,2),r=>sell(r.stock,r.inputWeight,r.boxCount));
+  assert.deepEqual(pieces.map(r=>[r.stockRowId,r.weight,r.boxCount]).sort(),
+    [['qa-cartons',0,2],['qa-weight',0.04,0]],'record zero-kg box components on their actual source');
+  const records=inputs.concat(pieces);
+  assert.deepEqual(snapshot(records,boxOnly.id),[0,-1,0]);
+  assert.deepEqual(snapshot(records,kgOnly.id),[-1,0,4],'one cent over stock is an explicit negative');
+
+  const receipt=receive('qa-fix',2,1),sale=sell(receipt,2.01,2);
+  assert.deepEqual(snapshot([receipt,sale],receipt.id),[-1,-1,201]);
+  const correct={...sale,id:'qa-kg-adjust',type:'재고조정',weight:0.01,price:5300,boxCount:null,
+    _serverAudit:{savedAt:'2026-12-02T06:00:00Z'}};
+  const count={...sale,id:'qa-carton-count',type:'박스기준',weight:0,price:5300,boxCount:null,boxCountAfter:0,
+    _serverAudit:{savedAt:'2026-12-02T07:00:00Z'}};
+  delete correct._erpRawOutbound;
+  delete count._erpRawOutbound;
+  assert.deepEqual(snapshot([correct,sale,receipt],receipt.id),[0,-1,201],'a kg correction preserves the signed box count');
+  assert.deepEqual(snapshot([count,correct,sale,receipt],receipt.id),[0,0,201],
+    'posting timestamps restore the correct balances after a same-day kg adjustment and physical box count');
+  const amended={...sale,_erpRawOutboundPostedAt:sale._serverAudit.savedAt,_serverAudit:{savedAt:'2026-12-02T09:00:00Z'}};
+  const { _serverAudit:adjustAudit, ...adjustData }=correct;
+  assert.deepEqual(snapshot([count,{...adjustData,audit:adjustAudit},amended,receipt],receipt.id),[0,0,201],
+    'editing a sale after a physical count preserves the original posting order; stocktake RPC uses audit.savedAt');
+
+  const unknown=receive('qa-boxes-unknown',1,null),source=stockRows([unknown])[0];
+  const unknownPiece=allocateRaw(source,1,null)[0];
+  assert.equal(unknownPiece.boxCount,null);
+  assert.deepEqual(snapshot([unknown,sell(source,1,null)],source.stockRowId),[0,null,100]);
+  const uncounted=sell(receipt,1,null);
+  assert.deepEqual(snapshot([receipt,uncounted],receipt.id),[100,null,100],'missing carton count must remain unknown');
+  assert.deepEqual(snapshot([receipt,sell(receipt,1,0)],receipt.id),[100,1,100],'zero cartons leaves known box stock intact');
+  console.log('PASS: raw shipment cent/box overdraft, zero-kg cartons, unrecorded vs zero boxes, same-day kg and carton count reconciliation');
+}
+checkRawShipmentLedger();
 const stocks=stockRows(receipts),before=JSON.stringify({receipts,stocks}),summary=group(stocks,receipts);
 assert.equal(summary.length,1);assert.equal(summary[0].stock,2313.93);assert.equal(summary[0].stockBoxes,101);
 assert.equal(summary[0]._workOrderStockRows.length,10);assert.equal(summary[0].stockRowId,'');assert.equal(summary[0].proddate,'');

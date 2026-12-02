@@ -640,6 +640,7 @@ async function testBrowser() {
     }, html);
     await page.addStyleTag({content: fs.readFileSync(path.join(repo, 'styles/main.css'), 'utf8')});
     await page.addScriptTag({content: fs.readFileSync(path.join(repo, 'work-order-stock-groups.js'), 'utf8')});
+    await page.addScriptTag({content: fs.readFileSync(path.join(repo, 'stock-receipt-view.js'), 'utf8')});
     const extraFunctions = ['autoSetJobNo', 'getProdEntryNote', 'getProdJobType', 'makeProductionTxnId', 'getWeightedTxnPrice', 'getPriceFromLot'];
     if (html.includes('function normalizeSamsungMeta(')) extraFunctions.push('normalizeSamsungMeta');
     await page.addScriptTag({content: `

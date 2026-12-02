@@ -135,5 +135,38 @@
     if(boxCount===0)allocations.forEach(row=>row.boxCount=0);
     return allocations;
   }
-  global.DBMTWorkOrderStockGroups={group,members,allocate,workOrderInputs,productionInputs,productionTransactions};
+  // Raw ERP shipments use two independent books. A source may have kg and no
+  // cartons (or the reverse), especially after production. Keep even box-only
+  // components on their true source; post any excess to one identified source.
+  function allocateRawOutbound(stock,weight,boxCount){
+    const target=cents(weight);
+    if(!Number.isSafeInteger(target)||target<=0||Math.abs(Number(weight)*100-target)>.000001)
+      throw new Error('출고중량은 0보다 크게, 소수 둘째 자리까지 입력해주세요.');
+    if(boxCount!==null && boxes(boxCount)===null)throw new Error('출고 박스수는 0 이상의 정수로 입력해주세요.');
+    const parts=members(stock).slice().sort((a,b)=>text(a.proddate||'9999').localeCompare(text(b.proddate||'9999'))
+      ||text(a.key).localeCompare(text(b.key))).map(source=>({stock:source,kgCents:0,boxCount:boxCount===null?null:0}));
+    if(!parts.length || parts.some(part=>!part.stock.stockRowId))throw new Error('원료육 입고 원본을 다시 선택해주세요.');
+    let remainingBoxes=Number(boxCount)||0;
+    for(const part of parts){
+      if(!remainingBoxes)break;
+      const take=Math.min(remainingBoxes,Math.max(0,Number(part.stock.stockBoxes)||0));
+      part.boxCount=take;
+      remainingBoxes-=take;
+    }
+    if(remainingBoxes){
+      const extra=parts.find(part=>part.stock.stockBoxes==null)||parts.find(part=>part.boxCount>0)||parts[0];
+      extra.boxCount+=remainingBoxes;
+    }
+    const order=parts.filter(part=>part.boxCount>0).concat(parts.filter(part=>!(part.boxCount>0)));
+    let remaining=target;
+    for(const part of order){
+      if(!remaining)break;
+      part.kgCents=Math.min(remaining,Math.max(0,cents(part.stock.stock)));
+      remaining-=part.kgCents;
+    }
+    if(remaining)(order.find(part=>part.kgCents>0)||order[0]).kgCents+=remaining;
+    return parts.filter(part=>part.kgCents || part.boxCount>0)
+      .map(part=>({stock:part.stock,inputWeight:part.kgCents/100,boxCount:part.boxCount}));
+  }
+  global.DBMTWorkOrderStockGroups={group,members,allocate,allocateRawOutbound,workOrderInputs,productionInputs,productionTransactions};
 })(window);

@@ -22,7 +22,8 @@ const pdaBase={...base,product:'QA PDA 돈등심',lot:'QA-PDA-LOT',origin:'미�
   brand:'SWIFT',type:'입고',date:'2026-11-24',price:5300,trader:'QA 공급처',traderId:'qa-supplier',_pdaAction:'receive'};
 const pdaReceipt=(id,weight,boxCount,overrides={})=>({...pdaBase,id,stockRowId:id,_pdaRawRequestId:`request-${id}`,weight,boxCount,...overrides});
 const pdaReceipts=[
-  pdaReceipt('pda-a',25.54,1),pdaReceipt('pda-b',4.88,0,{proddate:'2026-09-03'}),pdaReceipt('pda-c',6.91,2),
+  pdaReceipt('pda-a',25.54,1),pdaReceipt('pda-b',4.88,0,{proddate:'2026-09-03'}),pdaReceipt('pda-c',11.69,0),
+  pdaReceipt('pda-d',26.68,0),pdaReceipt('pda-e',6.91,2),
   pdaReceipt('pda-other-date',1,1,{date:'2026-11-25'}),pdaReceipt('pda-other-cost',2,1,{price:5361}),
   pdaReceipt('pda-other-branch',3,1,{stockLocation:'물류창고'}),
   pdaReceipt('regular',4,1,{_pdaRawRequestId:undefined,_pdaAction:undefined})
@@ -137,142 +138,182 @@ async function checkBulkOutboundChoices(page){
   console.log('PASS: actual bulk outbound popup hides chosen stock, current-row editing, exact receipt/location and legacy keys, kg/boxes autofill, delete/replace/clear/all-clear release, stale confirmation and independent single entry');
 }
 
-async function checkPdaBulkOutbound(page){
-  await page.addScriptTag({content:`
-    var EXCEL_TRANSACTIONS=[],appIdSeq=0,transactionWritePending=0,rpcCalls=[],remoteReceipts=[],rawAvailability={};
-    const SUPABASE_ENABLED_KEY='qa-enabled';
-    const DBMTAuth={isPersonal:()=>true,can:()=>true,getSessionToken:()=> 'qa-token'};
-    localStorage.setItem(SUPABASE_ENABLED_KEY,'1');
-    window.confirm=()=>true;
-    function nationalPartNameForCode(){return '';}
-    function normalizeLabelProductTaxType(){return '면세';}
-    function gsShowSync(){}
-    function renderTransactions(){}
-    function updateProductList(){}
-    function updateOutProductList(){}
-    function markLocalCoreChanged(){invalidateStockMap();}
-    function invalidateStockMap(){_stockMapCache=null;}
-    function safeLocalStorageSet(){}
-    function recordTransactionChange(){}
-    async function refreshProtectedCoreAfterFailure(){throw Error('Unexpected save recovery');}
-    async function sbRpc(name,body){
-      rpcCalls.push({name,body:structuredClone(body)});
-      if(name==='dbmt_erp_get_bulk_outbound_raw_stock'){
-        return {ok:true,rows:body.p_sources.map(({stockRowId,stockLocation})=>{
-          const source=remoteReceipts.find(row=>row.stockRowId===stockRowId&&row.stockLocation===stockLocation&&row._pdaRawRequestId);
-          if(!source)throw Error('Availability lookup must use an original PDA source');
-          return {stockRowId,stockLocation,availableWeight:source.weight,reservedBoxes:0,...rawAvailability[stockRowId]};
-        })};
-      }
-      if(name!=='dbmt_erp_save_transactions')throw Error('Unexpected RPC '+name);
-      for(const row of body.p_rows){
-        const source=remoteReceipts.find(receipt=>receipt.stockRowId===row.stockRowId&&receipt.stockLocation===row.stockLocation);
-        if(!source||row.stockUnitPrice!==source.price||row.stockProddate!==source.proddate)throw Error('Original stock identity changed');
-      }
-      return {ok:true};
+// Use the full ERP for saving. The fixture is the server boundary and survives a page reload.
+async function checkPdaBulkOutbound(browser){
+  const origin='https://raw-outbound.test';
+  const page=await browser.newPage({viewport:{width:1440,height:960}});
+  page.setDefaultTimeout(6000);
+  const failures=[],dialogs=[],calls=[];
+  const managed=pdaReceipts.slice(0,5);
+  const reservations=[25.54,0,0,0,47.03];
+  assert.equal(reservations.reduce((sum,n)=>sum+Math.round(n*100),0),7257);
+  const moves=new Map(),batches=new Map();
+  let outcome='success';
+  page.on('pageerror',err=>failures.push(err.message));
+  page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+  const serverRows=()=>pdaReceipts.concat([...moves.values()]);
+  await page.exposeFunction('fixtureServer',(name,body)=>{
+    calls.push({name,body});
+    if(name==='dbmt_erp_get_manual_split_stock')return {ok:true,rows:[]};
+    if(name==='dbmt_erp_get_bulk_outbound_raw_stock'){
+      const all=Object.values(context.DBMTStockLedger.calculate(serverRows()));
+      return {ok:true,rows:body.p_sources.flatMap(({stockRowId,stockLocation})=>{
+        const i=pdaReceipts.findIndex(r=>r.stockRowId===stockRowId&&r.stockLocation===stockLocation&&r._pdaRawRequestId);
+        if(i<0)return [];
+        const balance=all.find(s=>s.stockRowId===stockRowId&&s.stockLocation===stockLocation);
+        return [{stockRowId,stockLocation,isPdaRaw:true,bookWeight:balance.stock,bookBoxes:balance.stockBoxes,
+          availableWeight:balance.stock,reservedBoxes:0,linkedBoxes:pdaReceipts[i].boxCount,linkedWeight:reservations[i]||0}];
+      })};
     }
-    ${['asArray','makeAppId','ensureUniqueRowIds','normalizeRowsForUpsert','personalServerWriteToken','assertPersonalServerResult','confirmBulkOutboundStockGroup',
-      'supabaseSaveTransactionRows','saveTransactionRows','parseTransactionUnitPrice','buildBulkOutboundTransactions','saveBulkOutbound'].map(source).join('\n')}
-  `});
-  async function reset(){
-    await page.evaluate(rows=>{
-      closeTxnStockPicker(false);remoteReceipts=rows;userTransactions=structuredClone(rows);transactions=[...userTransactions];
-      invalidateStockMap();rawAvailability={};rpcCalls=[];notices=[];clearBulkOutbound();
-      document.getElementById('bulk-out-date').value='2026-11-26';
-    },pdaReceipts);
-  }
-  const row=i=>page.locator('#bulk-outbound-tbody > tr').nth(i);
-  const choices=page.locator('#tsp-result-body tr[data-tsp-index]');
-  const bundle=choices.filter({hasText:'37.33 KG'});
-  async function open(i){
-    await row(i).locator('.bulk-out-stock-search button').click();
-    await page.locator('#tsp-search-all').fill('QA-PDA-LOT');
-  }
-  async function selectBundle(i){
-    await open(i);await bundle.click();await page.locator('#tsp-confirm').click();
-    await page.waitForFunction(index=>Boolean(document.querySelectorAll('.bulk-out-weight')[index]?.value),i,{timeout:5000});
-  }
-  const calls=()=>page.evaluate(()=>rpcCalls);
-  const writes=async()=>(await calls()).filter(call=>call.name==='dbmt_erp_save_transactions');
-  await reset();
-  await open(0);
-  assert.equal(await choices.count(),5,'Only the matching PDA receipts collapse into a single picker row');
-  assert.deepEqual(await choices.evaluateAll(rows=>rows.map(row=>Array.from(row.cells).slice(4,9).map(cell=>cell.innerText)).sort()),[
-    ['2026-11-24','5,300원','가공장','37.33 KG','3 박스'],['2026-11-24','5,300원','가공장','4.00 KG','1 박스'],
-    ['2026-11-24','5,300원','물류창고(한국푸드)','3.00 KG','1 박스'],['2026-11-24','5,361원','가공장','2.00 KG','1 박스'],
-    ['2026-11-25','5,300원','가공장','1.00 KG','1 박스']
-  ].sort());
-  await page.evaluate(()=>closeTxnStockPicker(false));
-  // Single-entry selection keeps its individual source rows.
-  await page.evaluate(()=>openTxnStockPicker('QA-PDA-LOT'));
-  assert.equal(await choices.count(),7);
-  await page.evaluate(()=>closeTxnStockPicker(false));
-  await selectBundle(0);
-  assert.equal(await row(0).locator('.bulk-out-weight').inputValue(),'37.33');
-  assert.equal(await row(0).locator('.bulk-out-box-count').inputValue(),'3');
-  const reads=await calls();
-  assert.equal(reads.length,1);
-  assert.equal(reads[0].name,'dbmt_erp_get_bulk_outbound_raw_stock');
-  assert.deepEqual(reads[0].body.p_sources.map(row=>[row.stockRowId,row.stockLocation]).sort(),[
-    ['pda-a','가공장'],['pda-b','가공장'],['pda-c','가공장']
-  ]);
-  await open(1);assert.equal(await choices.count(),4,'Another draft row already selected the bundle');
-  await page.evaluate(()=>closeTxnStockPicker(false));
-  await open(0);assert.equal(await bundle.count(),1,'The current draft row retains its bundle');
-  await page.evaluate(()=>closeTxnStockPicker(false));
-  await row(0).locator('button.btn-danger').click();await open(1);assert.equal(await bundle.count(),1,'Removing the row releases the bundle');
-  await page.evaluate(()=>closeTxnStockPicker(false));
-
-  // The picker cannot apply a stale bundle to two rows.
-  await open(1);await page.locator('#tsp-search-all').fill('37.33');
-  await page.evaluate(()=>{
-    const selected=txnStockPickerRows[txnStockPickerIndex];
-    selectBulkOutboundStock(document.querySelector('.bulk-out-stock-input'),selected.key,selected,selected);
+    if(name==='dbmt_erp_create_outbound_batch'){
+      if(outcome==='rejected')return {ok:false,code:'permission_denied',message:'저장 권한 없음'};
+      const alreadySaved=batches.has(body.p_request_id);
+      if(!alreadySaved){
+        const saved=body.p_rows.map(row=>({...row,_erpRawOutbound:true,_erpRawOutboundRevision:1}));
+        batches.set(body.p_request_id,saved);
+        saved.forEach(row=>moves.set(row.id,row));
+      }
+      if(outcome==='lost')return {fixtureNetworkError:true};
+      const saved=batches.get(body.p_request_id);
+      return {ok:true,alreadySaved,transactions:saved.length,transactionIds:saved.map(t=>t.id),rows:saved};
+    }
+    if(name==='dbmt_erp_save_transactions'){
+      const saved=body.p_rows.map(row=>({...row,_erpRawOutbound:true,_erpRawOutboundRevision:2}));
+      saved.forEach(row=>moves.set(row.id,row));
+      return {ok:true,updatedErpRawShipments:saved};
+    }
+    throw Error('Unexpected fixture request '+name);
   });
-  await page.locator('#tsp-confirm').click();
-  assert.equal(await row(1).locator('.bulk-out-key').inputValue(),'');
-  await page.evaluate(()=>closeTxnStockPicker(false));
-
-  await reset();await selectBundle(0);
-  await row(0).locator('.bulk-out-trader').fill('QA 거래처');
-  await row(0).locator('.bulk-out-price-input').fill('7553');
-  await page.evaluate(()=>{rawAvailability={'pda-a':{availableWeight:19.99,reservedBoxes:1}};});
-  await page.evaluate(()=>saveBulkOutbound());
-  assert.equal((await writes()).length,0,'A fresh availability check blocks excess draft weight before any write');
-  assert.equal(await row(0).locator('.bulk-out-weight').inputValue(),'37.33','A rejected save retains the draft');
-  assert.equal((await calls()).filter(call=>call.name==='dbmt_erp_get_bulk_outbound_raw_stock').length,2);
-
-  await reset();
-  await page.evaluate(()=>{rawAvailability={'pda-a':{availableWeight:19.99,reservedBoxes:1}};});
-  await selectBundle(0);
-  assert.equal(await row(0).locator('.bulk-out-weight').inputValue(),'31.78','Autofill accounts for current barcode-reserved weight');
-  assert.equal(await row(0).locator('.bulk-out-box-count').inputValue(),'2');
-  await row(0).locator('.bulk-out-trader').fill('QA 거래처');
-  await row(0).locator('.bulk-out-price-input').fill('7553');
-  await page.evaluate(()=>saveBulkOutbound());
-  const reservedWrites=await writes();
-  assert.equal(reservedWrites.length,1,'A reserved bundle still saves its free part once');
-  const freeRows=reservedWrites[0].body.p_rows;
-  assert.equal(freeRows.reduce((sum,tx)=>sum+Math.round(tx.weight*100),0),3178);
-  assert.equal(freeRows.reduce((sum,tx)=>sum+tx.boxCount,0),2);
-  assert.equal(freeRows.find(tx=>tx.stockRowId==='pda-a')?.weight,19.99);
-  assert.notEqual(freeRows.find(tx=>tx.stockRowId==='pda-a')?.boxCount,1,'A reserved barcode box stays on its original stock');
-
-  await reset();await selectBundle(0);
-  await row(0).locator('.bulk-out-trader').fill('QA 거래처');
-  await row(0).locator('.bulk-out-price-input').fill('7553');
-  await page.evaluate(()=>saveBulkOutbound());
-  const saved=await writes();
-  assert.equal(saved.length,1,'All original sources go through one existing bulk write RPC');
-  assert.deepEqual(saved[0].body.p_delete_ids,[]);
-  const savedRows=saved[0].body.p_rows;
-  assert.deepEqual(savedRows.map(row=>[row.stockRowId,row.weight,row.boxCount]).sort(),[['pda-a',25.54,1],['pda-b',4.88,0],['pda-c',6.91,2]]);
-  assert.equal(new Set(savedRows.map(row=>row.id)).size,3);
-  assert(savedRows.every(row=>row.price===7553&&row.trader==='QA 거래처'&&row.type==='출고'&&row.stockLocation==='가공장'));
-  assert.equal(savedRows.reduce((sum,row)=>sum+row.amount,0),281953,'Split sales amounts add up to the form amount');
-  const remaining=await page.evaluate(()=>Object.values(getStockMap()).filter(row=>row.stockRowId?.startsWith('pda-')&&['pda-a','pda-b','pda-c'].includes(row.stockRowId)).map(row=>[row.stock,row.stockBoxes]));
-  assert.deepEqual(remaining,[[0,0],[0,0],[0,0]],'The ledger deducts the submitted original sources exactly');
-  console.log('PASS: PDA outbound groups, boundaries, picker reservations, fresh barcode availability, exact per-source bulk write with mocked RPC');
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==origin)return route.abort();
+    const name=url.pathname.slice(1)||'index.html';
+    if(name==='m02-auth.js')return route.fulfill({contentType:'text/javascript',body:`
+      window.DBMTAuth={isPersonal:()=>true,canOpenPage:()=>true,can:()=>true,canAction:()=>true,
+        auditIdentity:()=>({userId:'qa-raw'}),getSessionToken:()=>'qa-token'};
+    `});
+    const file=path.resolve(root,name);
+    return file.startsWith(root+path.sep)&&fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});
+  });
+  async function load(fresh=true){
+    if(fresh){moves.clear();batches.clear();calls.length=0;outcome='success';}
+    await page.goto(origin);
+    await page.evaluate(({rows,fresh})=>{
+      if(fresh)sessionStorage.clear();
+      document.body.classList.remove('erp-auth-locked');
+      document.getElementById('m02-login-modal').classList.add('hidden');
+      document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active',p.id==='p-transactions'));
+      userTransactions=rows;transactions=[...rows];invalidateStockMap();
+      localStorage.setItem(SUPABASE_ENABLED_KEY,'1');
+      window.DBMTProductCatalog=undefined;
+      window.sbRpc=async(name,body)=>{
+        const result=await fixtureServer(name,body);
+        if(result.fixtureNetworkError)throw new TypeError('Failed to fetch');
+        return result;
+      };
+    },{rows:serverRows(),fresh});
+    await page.locator('#t-type').selectOption('출고');
+    await page.locator('#t-date').fill('2026-11-26');
+    await page.locator('#bulk-outbound-toggle').click();
+    await page.locator('#bulk-out-date').fill('2026-11-26');
+  }
+  const row=page.locator('#bulk-outbound-tbody > tr').first();
+  const picks=page.locator('#tsp-result-body tr[data-tsp-index]');
+  const view=(bulk)=>bulk?{
+    open:row.locator('.bulk-out-stock-search button'),qty:row.locator('.bulk-out-weight'),boxes:row.locator('.bulk-out-box-count'),
+    trader:row.locator('.bulk-out-trader'),price:row.locator('.bulk-out-price-input'),save:page.locator('#bulk-out-save-btn')
+  }:{
+    open:page.locator('#t-stock-search-wrap button'),qty:page.locator('#t-weight'),boxes:page.locator('#t-box-count'),
+    trader:page.locator('#t-trader'),price:page.locator('#t-price'),save:page.locator('#t-add-btn')
+  };
+  async function select(bulk){
+    const form=view(bulk);
+    await form.open.click();await page.locator('#tsp-search-all').fill('QA-PDA-LOT');
+    const lines=await picks.evaluateAll(rows=>rows.map(r=>Array.from(r.cells).slice(4,9).map(td=>td.innerText)));
+    assert.deepEqual(lines.sort(),[
+      ['2026-11-24','5,300원','가공장','75.70 KG','3 박스'],['2026-11-24','5,300원','가공장','4.00 KG','1 박스'],
+      ['2026-11-25','5,300원','가공장','1.00 KG','1 박스'],['2026-11-24','5,361원','가공장','2.00 KG','1 박스'],
+      ['2026-11-24','5,300원','물류창고(한국푸드)','3.00 KG','1 박스']].sort());
+    await picks.filter({hasText:'75.70 KG'}).click();await page.locator('#tsp-confirm').click();
+    await form.qty.evaluate(el=>new Promise((resolve,reject)=>{
+      let attempts=0;
+      const ready=()=>Number(el.value)===75.70?resolve():++attempts>75?reject(Error('bundle weight '+el.value)):setTimeout(ready,20);
+      ready();
+    }));
+    assert.equal(await form.boxes.inputValue(),'3');
+    await form.trader.fill('QA 거래처');await form.price.fill('7553');
+    return form;
+  }
+  const creates=()=>calls.filter(c=>c.name==='dbmt_erp_create_outbound_batch');
+  const sum=(rows,k)=>rows.reduce((a,r)=>a+Math.round(r[k]*100),0)/100;
+  const balances=()=>page.evaluate(()=>Object.values(getStockMap()).filter(s=>s.lot==='QA-PDA-LOT').map(s=>[s.stockRowId,s.stock,s.stockBoxes]));
+  for(const bulk of [false,true]){
+    await load();
+    const form=await select(bulk);
+    if(bulk){
+      await page.locator('#bulk-outbound-tbody > tr').nth(1).locator('.bulk-out-stock-search button').click();
+      await page.locator('#tsp-search-all').fill('QA-PDA-LOT');
+      assert.equal(await picks.filter({hasText:'75.70 KG'}).count(),0,'a second draft row cannot take the same raw bundle');
+      assert.equal(await picks.count(),4);
+      await page.evaluate(()=>closeTxnStockPicker(false));
+    }
+    await form.save.click();
+    try{await page.waitForFunction(()=>userTransactions.filter(t=>t._erpRawOutbound).length===5);}
+    catch(err){throw Error('PDA create failed ('+(bulk?'bulk':'single')+'): '+[...dialogs,...failures,...calls.map(c=>c.name),await page.locator('#toast').allTextContents()].join(' / '),{cause:err});}
+    const saved=[...moves.values()];
+    assert.equal(creates().length,1);
+    assert.deepEqual(saved.map(r=>[r.stockRowId,r.weight,r.boxCount]).sort(),managed.map(r=>[r.stockRowId,r.weight,r.boxCount]).sort());
+    assert.equal(sum(saved,'amount'),Math.round(75.70*7553));
+    const remaining=new Map((await balances()).map(([id,w,b])=>[id,[w,b]]));
+    for(const r of managed)assert.deepEqual(remaining.get(r.id),[0,0]);
+    assert.deepEqual(remaining.get('pda-other-date'),[1,1]);
+    assert.deepEqual(remaining.get('regular'),[4,1]);
+  }
+  // A manual ordinary receipt shares the LOT but does not allow raw-barcode overdrafts.
+  await load();
+  const ordinary=view(false);
+  await ordinary.open.click();await page.locator('#tsp-search-all').fill('QA-PDA-LOT');
+  await picks.filter({hasText:'4.00 KG'}).click();await page.locator('#tsp-confirm').click();
+  await ordinary.trader.fill('QA 거래처');await ordinary.price.fill('7553');await ordinary.qty.fill('5');
+  await ordinary.save.click();
+  assert.equal(moves.size,0);
+  assert.equal(creates().length,0);
+  await load();
+  const single=await select(false);
+  await single.qty.fill('78.23');await single.boxes.fill('0');
+  await single.save.click();
+  await page.waitForFunction(()=>userTransactions.some(t=>t._erpRawOutbound));
+  assert.equal(sum([...moves.values()],'weight'),78.23);
+  assert.equal(sum([...moves.values()],'boxCount'),0,'manual zero boxes remain independent of extra kg');
+  await load();
+  const form=await select(true);
+  await form.qty.fill('78.23');
+  outcome='rejected';await form.save.click();
+  await page.waitForFunction(()=>document.getElementById('bulk-out-save-btn').disabled===false);
+  assert.equal(moves.size,0);
+  assert.equal(await form.qty.inputValue(),'78.23','rejection keeps editable weight');
+  outcome='lost';await form.save.click();
+  await page.waitForFunction(()=>window.DBMTRawOutboundSave?.pending('bulk') && !document.getElementById('bulk-out-save-btn').disabled);
+  assert.equal(sum([...moves.values()],'weight'),78.23,'an actual sale may exceed the ledger');
+  assert.equal(sum([...moves.values()],'boxCount'),3);
+  const originalAttempt=creates().at(-1).body;
+  outcome='success';await load(false);
+  await view(true).save.click();
+  await page.waitForFunction(()=>!DBMTRawOutboundSave.pending('bulk') && !document.getElementById('bulk-out-save-btn').disabled);
+  assert.deepEqual(creates().at(-1).body,originalAttempt);
+  assert.equal(batches.size,1);
+  const negative=(await balances()).find(([id,w])=>managed.some(r=>r.id===id)&&w<0);
+  assert.equal(Math.round(negative?.[1]*100),-253);
+  const edited=[...moves.values()].find(r=>r.stockRowId===negative[0]);
+  await page.evaluate(id=>loadTxnToForm(id),edited.id);
+  await view(false).qty.fill((edited.weight+.25).toFixed(2));
+  await view(false).save.click();
+  await page.waitForFunction(()=>userTransactions.some(t=>t._erpRawOutboundRevision===2));
+  assert.equal(moves.get(edited.id).weight,Number((edited.weight+.25).toFixed(2)));
+  assert.equal(Math.round((await balances()).find(([id])=>id===negative[0])[1]*100),-278);
+  assert.deepEqual(failures,[]);
+  await page.close();
+  console.log('PASS: PDA receipt bundles in single and bulk shipment, kg/boxes, amount, exact source dates, oversell, retry and edit.');
 }
 
 async function checkProductionInputChoices(page){
@@ -393,7 +434,7 @@ async function checkProductionInputChoices(page){
     assert.equal(await page.locator('#tsp-result-head th').nth(7).innerText(),'입고(생산)일');assert.ok((await page.locator('#tsp-result-body').innerText()).includes('2026-10-10'));
     await checkProductionInputChoices(page);
     await checkBulkOutboundChoices(page);
-    await checkPdaBulkOutbound(page);
+    await checkPdaBulkOutbound(browser);
     assert.deepEqual(errors,[]);
     console.log('PASS: separate raw receipt dates, preserved production dates/identities, transfers, legacy aggregates, unknown dates, date search, raw selection weight/boxes and fully consumed edit restoration');
     console.log('Artifacts: '+artifacts);

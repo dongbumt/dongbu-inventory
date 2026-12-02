@@ -169,6 +169,8 @@ function calculate(transactions, options={}){
   if(asOfDate && !cutoff) throw new Error('올바른 재고 기준일을 선택해주세요.');
   if(cutoff && EXCEL_STOCK.length) throw new Error('기초재고의 기준일 정보가 없어 날짜별 재고를 계산할 수 없습니다.');
   const map={};
+  const rawShipmentSites=new Set();
+  const rawSiteKey=(id,location)=>JSON.stringify([id,stockLocationKey(location)]);
   // 박스수는 중량과 독립적인 장부다. 과거 미기록분을 0박스로 추정하지 않는다.
   const applyStockBoxes = (bucket, value, sign=1) => {
     const boxes = parseOptionalBoxCount(value);
@@ -177,7 +179,7 @@ function calculate(transactions, options={}){
       return;
     }
     const next = bucket.stockBoxes + sign * boxes;
-    bucket.stockBoxes = next >= 0 ? next : null;
+    bucket.stockBoxes = next >= 0 || rawShipmentSites.has(rawSiteKey(bucket.stockRowId,bucket.stockLocation)) ? next : null;
   };
 
   // EXCEL_STOCK 기준값 (빈 배열이면 건너뜀)
@@ -243,9 +245,15 @@ function calculate(transactions, options={}){
   const txnDay=t=>cutoff?stockLedgerDateKey(t.date):String(t.date||'').replace(/\//g,'-');
   const sourceDayKey=(t,date)=>JSON.stringify([Boolean(t.stockRowId),String(t.stockRowId || t.lot || ''),date]);
   const isReceipt=t=>t.type==='입고'||t.type==='생산입고';
+  const isRawShipment=t=>t.type==='출고' && t.stockRowId && (t._erpRawOutbound===true || t.erpRawOutbound===true);
+  const firstRawSaleDay=new Map();
+  for(const row of userTransactions.filter(isRawShipment)){
+    const date=txnDay(row);
+    if(!firstRawSaleDay.has(row.stockRowId) || date<firstRawSaleDay.get(row.stockRowId)) firstRawSaleDay.set(row.stockRowId,date);
+  }
   const transferDays=new Set(userTransactions.filter(t=>t.type==='재고이동'&&(t.transferBatchId || (t._pdaAction==='transfer'&&t.stockRowId)))
     .map(t=>sourceDayKey(t,txnDay(t))));
-  const postedAt=t=>Date.parse(t.transferBatchSavedAt || t._serverAudit?.savedAt)||0;
+  const postedAt=t=>Date.parse(t._erpRawOutboundPostedAt || t.transferBatchSavedAt || t._serverAudit?.savedAt || t.audit?.savedAt || t.recordedAt)||0;
   const legacyFirstMove=new Map();
   for(const t of userTransactions){
     if(t.stockRowId || !t.transferBatchId || !t.transferSourceLedgerKey) continue;
@@ -256,7 +264,8 @@ function calculate(transactions, options={}){
     .map((t, idx)=>{
       const date=txnDay(t);
       const sourceDay=t.stockRowId&&date?sourceDayKey(t,date):null;
-      const transferDay=transferDays.size>0 && transferDays.has(sourceDay || sourceDayKey(t,date));
+      const transferDay=(firstRawSaleDay.has(t.stockRowId) && date>=firstRawSaleDay.get(t.stockRowId)) ||
+        (transferDays.size>0 && transferDays.has(sourceDay || sourceDayKey(t,date)));
       let postingOrder=transferDay ? postedAt(t) : 0;
       if(!sourceDay && transferDay && legacyFirstMove.size && isReceipt(t)){
         // Editing a receipt changes its audit time, but it still supplied
@@ -318,6 +327,8 @@ function calculate(transactions, options={}){
     // Untagged history stays in its original aggregate; never allocate it to new production rows.
     const stockRowId = String(t.stockRowId || '');
     const matchesRow = s => String(s.stockRowId || '') === stockRowId;
+    const site=rawSiteKey(stockRowId,stockLocation);
+    if(isRawShipment(t)) rawShipmentSites.add(site);
 
     if(t.type==='박스기준'){
       const baselineKey = stockMapKey(product, lot, unitPrice, t.origin, packunit, stockProddate, stockLocation, stockRowId);
@@ -338,7 +349,9 @@ function calculate(transactions, options={}){
       applyBucketProductMeta(bucket, t);
       bucket.total_adjust += weight;
       bucket.stock += weight;
-      applyStockBoxes(bucket, t.boxCount, weight >= 0 ? 1 : -1);
+      if(!rawShipmentSites.has(site) || parseOptionalBoxCount(t.boxCount)!==null){
+        applyStockBoxes(bucket, t.boxCount, weight >= 0 ? 1 : -1);
+      }
       if(!bucket.source) bucket.source = '재고조정';
     } else if(t.type==='입고' || t.type==='생산입고'){
       const bucket = ensureBucket(product, lot, t.origin, unitPrice, packunit, stockProddate, stockLocation, stockRowId);
@@ -417,6 +430,15 @@ function calculate(transactions, options={}){
       if((pdaTransfer && hasOrigin && Number.isSafeInteger(recordedBoxes)) || (moveBoxesKnown && movedBuckets[0].stockBoxes !== null)) applyStockBoxes(dest, t.boxCount);
       else dest.stockBoxes = null;
       if(!dest.source) dest.source = '재고이동';
+    } else if(rawShipmentSites.has(site)){
+      // A barcode receipt has an exact source. Debit the actual kg and boxes
+      // independently, including a box-only component or a one-cent shortage.
+      const bucket=ensureBucket(product,lot,t.origin,selectedStockPrice,packunit,stockProddate,stockLocation,stockRowId);
+      applyBucketProductMeta(bucket,t);
+      if(t.type==='출고') bucket.total_out+=weight;
+      else bucket.total_use+=weight;
+      bucket.stock-=weight;
+      applyStockBoxes(bucket,t.boxCount,-1);
     } else {
       let remaining = weight;
       const usedBuckets = [];
