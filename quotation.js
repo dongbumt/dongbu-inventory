@@ -159,6 +159,16 @@ function quotationCenterPrices(record,row){
   return quotationCenterFees(record).map(center=>({...center,price:base ? Math.round(base*100/(100-center.rate)) : 0}));
 }
 
+function quotationWelstoryRowPrices(record,row){
+  return [{key:'base',label:'수수료 전 단가',price:quotationDisplayedPrice1(row)},
+    ...quotationCenterPrices(record,row)];
+}
+
+function quotationPriceWon(price){
+  const amount=qMoney(price);
+  return amount==='-' ? amount : `${amount} 원`;
+}
+
 function quotationApplyMultiplier(record, row){
   if(quotationIsWelstory(record)) return;
   const multiplier=quotationMultiplier(record);
@@ -302,6 +312,7 @@ function renderQuotationRows(){
   body.innerHTML = quotationDraft.rows.map((row,index)=>{
     const calc = quotationCalc(row);
     const marginClass = calc.margin < 0 ? ' quote-calc-negative' : '';
+    const centerPrices=welstory ? quotationWelstoryRowPrices(quotationDraft,row) : [];
     return `<tr data-quote-row="${row.id}">
       <td class="quote-order-cell"><div class="quote-row-tools">
         <button type="button" class="quote-row-grip" draggable="true" data-quote-drag="${htmlEscape(row.id)}" aria-label="${index+1}번 품목 드래그로 순서 이동" title="드래그해서 품목 순서 이동">⠿ ${index+1}</button>
@@ -327,7 +338,11 @@ function renderQuotationRows(){
       <td style="text-align:center;"><button type="button" class="btn btn-danger btn-sm" onclick="removeQuotationRow('${row.id}')" title="품목 삭제">×</button></td>
     </tr>
     <tr class="quote-spec-row" data-quote-detail="${htmlEscape(row.id)}">
-      <td colspan="${welstory?7:8}"><div style="display:grid;grid-template-columns:52px 1fr;gap:6px;align-items:center;"><strong>스펙</strong>${quotationInput(row,'spec','text','class="quote-spec-input" placeholder="예) 냉동, 1.3 × 30 × 60MM 세절, 5KG 실링포장"')}</div></td>
+      <td colspan="${welstory?7:8}">
+        <div style="display:grid;grid-template-columns:52px 1fr;gap:6px;align-items:center;"><strong>스펙</strong>${quotationInput(row,'spec','text','class="quote-spec-input" placeholder="예) 냉동, 1.3 × 30 × 60MM 세절, 5KG 실링포장"')}</div>
+        ${welstory ? `<div class="quote-welstory-prices" id="qt-welstory-prices-${htmlEscape(row.id)}">${centerPrices.map(({key,label,price})=>
+          `<span>${label} <strong data-quote-center-price="${key}">${quotationPriceWon(price)}</strong></span>`).join('')}</div>` : ''}
+      </td>
       <td colspan="9"><div class="quote-calc-summary">
         <span>로스반영 <strong id="qt-loss-${row.id}">${qMoney(calc.lossAdjusted)}</strong></span>
         <span>생산원가 <strong id="qt-production-summary-${row.id}">${qMoney(calc.productionCost)}</strong></span>
@@ -354,6 +369,12 @@ function renderQuotationComputedRow(row){
   if(margin){
     margin.textContent = `${qMoney(calc.margin)} (${calc.suggestedPrice?calc.marginRate.toFixed(1):'0.0'}%)`;
     margin.classList.toggle('quote-calc-negative', calc.margin < 0);
+  }
+  const centerPrices=document.getElementById(`qt-welstory-prices-${row.id}`);
+  if(centerPrices){
+    for(const {key,price} of quotationWelstoryRowPrices(quotationDraft,row)){
+      centerPrices.querySelector(`[data-quote-center-price="${key}"]`).textContent=quotationPriceWon(price);
+    }
   }
 }
 
@@ -389,7 +410,7 @@ function quotationRowChanged(id, field, value){
     const price2=document.querySelector(`tr[data-quote-row="${id}"] td:nth-child(7) input`);
     if(price2) price2.value=row.price2;
   }
-  if(['monthlyUsage','targetPrice','rawPrice','yieldRate','overheadCost','salePrice'].includes(field)) renderQuotationComputedRow(row);
+  if(['price1','monthlyUsage','targetPrice','rawPrice','yieldRate','overheadCost','salePrice'].includes(field)) renderQuotationComputedRow(row);
   scheduleQuotationPreview();
 }
 
@@ -570,8 +591,20 @@ function setQuotationPreviewType(type, rerender=true){
   if(rerender) scheduleQuotationPreview(true);
 }
 
+function toggleQuotationPreview(){
+  const body=document.getElementById('qt-preview-body');
+  const button=document.getElementById('qt-preview-toggle');
+  if(!body || !button) return;
+  body.hidden=!body.hidden;
+  button.setAttribute('aria-expanded',String(!body.hidden));
+  button.textContent=body.hidden ? '펼치기' : '접기';
+  if(body.hidden) quotationPreviewSerial++;
+  scheduleQuotationPreview(true);
+}
+
 function scheduleQuotationPreview(immediate=false){
   clearTimeout(quotationPreviewTimer);
+  if(document.getElementById('qt-preview-body')?.hidden) return;
   const run = ()=>renderQuotationPreview().catch(err=>console.error('견적서 미리보기 실패:',err));
   if(immediate) run(); else quotationPreviewTimer=setTimeout(run,320);
 }
@@ -893,6 +926,7 @@ window.deleteQuotation=deleteQuotation;
 window.renderQuotationHistory=renderQuotationHistory;
 window.initQuotationPage=initQuotationPage;
 window.setQuotationPreviewType=setQuotationPreviewType;
+window.toggleQuotationPreview=toggleQuotationPreview;
 window.copyQuotationImage=copyQuotationImage;
 window.downloadQuotationImage=downloadQuotationImage;
 window.printQuotationImage=printQuotationImage;

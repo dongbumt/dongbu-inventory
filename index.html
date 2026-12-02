@@ -35,7 +35,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261201locations">
+<link rel="stylesheet" href="styles/main.css?v=20261202quotation1">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
@@ -3263,9 +3263,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <button class="btn btn-secondary btn-sm" onclick="downloadQuotationImage('internal')">내부용 PNG</button>
         <button class="btn btn-secondary btn-sm" onclick="printQuotationImage('external')">외부용 인쇄</button>
         <button class="btn btn-secondary btn-sm" onclick="printQuotationImage('internal')">내부용 인쇄</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="qt-preview-toggle" aria-expanded="true" aria-controls="qt-preview-body"
+          onclick="toggleQuotationPreview()">접기</button>
       </div>
     </div>
-    <div class="quote-preview-shell"><canvas id="qt-preview-canvas" width="2480" height="3508"></canvas></div>
+    <div id="qt-preview-body" class="quote-preview-shell"><canvas id="qt-preview-canvas" width="2480" height="3508"></canvas></div>
   </div>
 
   <div class="card">
@@ -23827,7 +23829,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 
 </script>
 <script src="company-master.js?v=20261118labelidentity1"></script>
-<script src="quotation.js?v=20261112history1"></script>
+<script src="quotation.js?v=20261202welstory1"></script>
 <script src="cold-storage-request.js?v=20260827requiredlogin1"></script>
 <script src="meatwatch-lookup.js?v=20260826bulktrace1"></script>
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
