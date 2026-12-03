@@ -16,7 +16,7 @@
   const options=(values,selected,all)=>'<option value="">'+esc(all)+'</option>'+values.map(v=>
     '<option value="'+esc(v)+'"'+(v===selected?' selected':'')+'>'+esc(v)+'</option>').join('');
   const distinct=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));
-  const dateMonth=()=>typeof localDateString==='function'?localDateString().slice(0,7):new Date().toISOString().slice(0,7);
+  const dateMonth=()=>model.koreaDate().slice(0,7);
   const lotText=r=>r.lot||'—';
   const location=r=>root.DBMTStockLocations?.label(r.stockLocation)||r.stockLocation||'가공장';
   function message(value='',error=false){
@@ -29,18 +29,18 @@
     host.dataset.welstoryReady='1';
     host.innerHTML='<div class="card ws-card"><div class="section-header"><div class="card-title"><div class="ct-bar"></div>삼성웰스토리</div>'+
       btn('refresh','새로고침')+'</div><div class="ws-filters">'+
-      label('조회 월','<input type="month" data-ws-el="month">')+
+      label('월사용량 기준월','<input type="month" data-ws-el="month">')+
       label('영업담당','<select data-ws-el="rep"></select>')+
       label('거래처','<select data-ws-el="trader"></select>')+
       label('검색','<input type="search" data-ws-el="query" placeholder="품목·스펙·비고 검색">')+
       '</div><div data-ws-el="message" class="ws-message" role="status" aria-live="polite"></div>'+
       '<div data-ws-el="editor" class="ws-panel" hidden></div>'+
-      '<div class="ws-list-head"><strong>거래처별 납품 현황</strong><span data-ws-el="count"></span></div>'+
-      '<div class="ws-table-wrap"><table class="ws-overview"><thead><tr><th>거래처</th><th>영업담당</th><th>품목</th><th>세절·포장 스펙</th><th>단가</th><th>예상월사용량</th><th>월 출고량</th><th>현재 비축재고</th><th>관리</th></tr></thead><tbody data-ws-el="rows"></tbody></table></div>'+
+      '<div class="ws-list-head"><strong>거래처별 납품 현황</strong><span data-ws-el="count"></span><span data-ws-el="period"></span></div>'+
+      '<div class="ws-table-wrap"><table class="ws-overview"><thead><tr><th>거래처</th><th>영업담당</th><th>품목</th><th>세절·포장 스펙</th><th>단가</th><th>예상월사용량</th><th>평균 월사용량</th><th>현재 비축재고</th><th>관리</th></tr></thead><tbody data-ws-el="rows"></tbody></table></div>'+
       '<div data-ws-el="detail" class="ws-panel" hidden></div></div>'+
       '<div class="card ws-card" data-ws-el="issues-card" hidden><div class="ws-list-head"><strong>연결 확인</strong><span data-ws-el="issue-count"></span>'+
       btn('issues','펼치기','aria-expanded="false"')+'</div><div data-ws-el="issues" hidden></div></div>';
-    el('month').value=dateMonth();
+    el('month').max=el('month').value=dateMonth();
     el('rep').innerHTML=options([],'','전체 담당자');
     el('trader').innerHTML=options([],'','전체 거래처');
     host.addEventListener('click',handleClick);
@@ -49,7 +49,7 @@
       if(event.target===el('sku-query'))fillProducts();
     });
     host.addEventListener('change',event=>{
-      if(event.target===el('month')){if(!el('month').value)el('month').value=dateMonth();renderReport();}
+      if(event.target===el('month'))renderReport();
       else if(event.target===el('rep')){syncFilterChoices();renderRows();}
       else if(event.target===el('trader'))renderRows();
       else if(event.target===el('sku')){state.editor.product=el('sku').value;fillObserved();}
@@ -58,7 +58,7 @@
   function clear(){
     Object.assign(state,{serial:state.serial+1,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null});
     if(!el('rows'))return;
-    el('rows').replaceChildren();el('count').textContent='';
+    el('rows').replaceChildren();el('count').textContent='';el('period').textContent='';
     el('rep').innerHTML=options([],'','전체 담당자');el('trader').innerHTML=options([],'','전체 거래처');
     el('month').value=dateMonth();el('query').value='';
     for(const name of ['editor','detail','issues']){el(name).replaceChildren();el(name).hidden=true;}
@@ -84,7 +84,12 @@
   }
   function renderReport(){
     if(!state.data)return;
-    state.report=model.report(state.data,el('month').value);
+    const month=el('month'),today=model.koreaDate();
+    month.max=today.slice(0,7);
+    if(!month.value||month.value>month.max)month.value=month.max;
+    state.report=model.report(state.data,month.value,today);
+    const {start,end}=state.report.period;
+    el('period').textContent='사용량 산정 기간 '+start+' ~ '+end;
     renderRows();renderIssues();
   }
   function visibleRows(){
@@ -95,17 +100,20 @@
   function renderRows(){
     const rows=visibleRows();
     el('count').textContent=rows.length+'개 스펙';
-    el('rows').innerHTML=rows.map(({spec:s,sales,stock,saleRows,stockRows,wholeItemStock})=>{
+    el('rows').innerHTML=rows.map(({spec:s,usage,stock,stockRows,wholeItemStock})=>{
       const id='data-id="'+esc(s.id)+'"';
-      const metric=(action,value,count)=>!count&&!s.sales_product_id?'—':'<button type="button" class="ws-qty" data-ws="'+action+'" '+id+'>'+qty(value)+' kg</button>';
+      const stockCell=!stockRows.length&&!s.sales_product_id?'—':'<button type="button" class="ws-qty" data-ws="stock" '+id+'>'+qty(stock)+' kg</button>';
+      const usageCell=usage.monthly===null?'<span aria-label="출고 이력 없음" title="기준일까지 연결된 출고 이력이 없습니다.">—</span>':
+        '<button type="button" class="ws-qty" data-ws="sales" '+id+'>'+qty(usage.monthly)+' kg/월</button>'+
+        (usage.mode==='projected'?'<small>30일 환산</small>':'');
       const price=[s.price_kg!=null?number(s.price_kg)+'원/kg':'',s.price_box!=null?number(s.price_box)+'원/BOX':''].filter(Boolean);
       const rep=can('update')?'<button type="button" class="ws-qty" data-ws="edit-rep" '+id+' title="거래처 영업담당 변경">'+
         esc(s.sales_rep||'담당자 지정')+'</button>':esc(s.sales_rep||'—');
       return '<tr><td>'+esc(s.trader)+'</td><td>'+rep+'</td><td><strong>'+esc(s.material)+'</strong>'+
         '<small>'+esc([s.brand,s.origin].filter(Boolean).join(' · '))+'</small></td><td>'+esc(s.cutting_spec||'—')+
         '<small>'+esc([s.inner_packaging_spec,s.outer_packaging_spec].filter(Boolean).join(' / '))+'</small></td><td class="ws-num">'+(price.join('<br>')||'—')+
-        '</td><td class="ws-num">'+(s.monthly_usage==null?'—':number(s.monthly_usage)+' kg')+'</td><td class="ws-num">'+metric('sales',sales,saleRows.length)+
-        '</td><td class="ws-num">'+metric('stock',stock,stockRows.length)+(wholeItemStock?'<small>품목 전체 재고</small>':'')+'</td><td>'+ (can('update')?
+        '</td><td class="ws-num">'+(s.monthly_usage==null?'—':number(s.monthly_usage)+' kg')+'</td><td class="ws-num">'+usageCell+
+        '</td><td class="ws-num">'+stockCell+(wholeItemStock?'<small>품목 전체 재고</small>':'')+'</td><td>'+ (can('update')?
           btn('settings',s.sales_product_id?'설정':'연결',id):esc(s.sales_product_id?s.preset||'연결됨':'미연결'))+'</td></tr>';
     }).join('')||'<tr><td colspan="9" class="ws-empty">표시할 삼성웰스토리 제품스펙이 없습니다.</td></tr>';
     if(state.detail&&!rows.some(({spec})=>String(spec.id)===state.detail.id))state.detail=null;
@@ -116,12 +124,16 @@
     if(!info){box.hidden=true;box.replaceChildren();return;}
     const line=state.report.rows.find(r=>String(r.spec.id)===info.id);
     if(!line){box.hidden=true;return;}
-    const stock=info.type==='stock',rows=stock?line.stockRows:line.saleRows.slice().sort((a,b)=>b.date.localeCompare(a.date));
+    const stock=info.type==='stock',usage=line.usage;
+    if(!stock&&usage.monthly===null){state.detail=null;box.hidden=true;box.replaceChildren();return;}
+    const rows=stock?line.stockRows:usage.rows.slice().sort((a,b)=>b.date.localeCompare(a.date));
     const fields=stock?['보관 지점','입고(생산)일','이력번호','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
     box.hidden=false;
-    const detailTitle=stock?(line.wholeItemStock?'품목 전체 재고':'현재 비축재고'):el('month').value+' 출고내역';
+    const detailTitle=stock?(line.wholeItemStock?'품목 전체 재고':'현재 비축재고'):'평균 월사용량 산출 내역';
+    const formula=stock?'':usage.start+' ~ '+usage.end+' · 출고 합계 '+qty(usage.total)+' kg ÷ '+
+      (usage.mode==='projected'?usage.days+'일 × 30일':'2개월')+' = '+qty(usage.monthly)+' kg/월';
     box.innerHTML='<div class="ws-list-head"><strong>'+esc(line.spec.trader+' · '+line.spec.material+' · '+detailTitle)+'</strong>'+btn('close-detail','닫기')+
-      '</div><div class="ws-table-wrap"><table><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
+      '</div>'+(formula?'<p class="ws-rule-scope">'+esc(formula)+'</p>':'')+'<div class="ws-table-wrap"><table><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
       rows.map(r=>'<tr>'+ (stock?[location(r),r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
         [r.date,r.trader,lotText(r),r.stockNote||'—',number(r.boxCount),number(r.weight)+' kg']).map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+
       (rows.length?'':'<tr><td colspan="6" class="ws-empty">해당 내역이 없습니다.</td></tr>')+'</tbody></table></div>';

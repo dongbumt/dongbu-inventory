@@ -30,8 +30,8 @@ const ledger=[
   tx('move','재고이동','src1',10,'',{date:'2026-12-02',fromLocation:'가공장',toLocation:'물류창고'})
 ];
 const snapshot={ok:true,products:[product,{id:'p2',name:product.name,productCode:'QA2',origin:'스페인산',kind:'제품'}],specs,ledger};
-function calculate(data,month='2026-12'){
-  const model=DBMTWelstoryModel.prepare(data),report=DBMTWelstoryModel.report(model,month);
+function calculate(data,month='2026-12',today='2026-12-02'){
+  const model=DBMTWelstoryModel.prepare(data),report=DBMTWelstoryModel.report(model,month,today);
   return {model,report,line:id=>report.rows.find(r=>r.spec.id===id)};
 }
 const {line,report}=calculate(snapshot);
@@ -127,18 +127,52 @@ assert.equal(calculate(legacyPool).line('all').stock,3000,'one legacy SKU can ha
 legacyPool.ledger[1].labelProductId='raw';
 assert.equal(calculate(legacyPool).line('all').stock,0,'a legacy bucket containing contradictory SKU IDs must not be assigned to either item');
 
+const shipment=(id,date,kg,variant='제육')=>sale(id,id,kg,'가상급식('+variant+')',{date});
+const usageSnapshot={...snapshot,specs:[...specs,spec('old','과거'),spec('future','예정')],ledger:[
+  shipment('opening','2026-10-03',40.11),shipment('closing','2026-12-02',20.02),
+  shipment('zero','2026-10-01',0,'갈비'),
+  shipment('new','2026-11-23',30,'갈비'),shipment('repeat','2026-12-02',10,'갈비'),
+  shipment('tomorrow','2026-12-03',900),shipment('later','2026-12-16',400,'예정'),
+  shipment('outside','2026-10-02',9,'과거'),shipment('unknown','2026-12-01',300,'미연결')
+]};
+const usageReport=calculate(usageSnapshot);
+assert.equal(usageReport.report.period.start,'2026-10-03');
+assert.equal(usageReport.report.period.end,'2026-12-02');
+const average=usageReport.line('spicy').usage,projected=usageReport.line('rib').usage;
+assert.deepEqual([average.mode,average.total,average.monthly],['average',6013,3007],'two-month total is divided then rounded once');
+assert.deepEqual(average.rows.map(r=>r.id).sort(),['closing','opening']);
+assert.deepEqual([projected.mode,projected.start,projected.end,projected.days,projected.total,projected.monthly],
+  ['projected','2026-11-23','2026-12-02',10,4000,12000],'non-shipping days count from first shipment through today');
+assert.deepEqual(projected.rows.map(r=>r.id).sort(),['new','repeat']);
+assert.equal(usageReport.line('spicy').sales,2002,'selected-month actuals exclude future dates and remain distinct from averages');
+assert.equal(usageReport.line('old').usage.monthly,0,'a mature item with no recent shipments averages zero');
+assert.equal(usageReport.line('future').usage.monthly,null);
+assert.equal(usageReport.line('unmapped').usage.monthly,null);
+assert(usageReport.report.issues.some(i=>i.sales===30000),'unmatched shipments stay in the review list');
+const historical=calculate(usageSnapshot,'2026-11');
+assert.equal(historical.report.period.start,'2026-10-01');assert.equal(historical.report.period.end,'2026-11-30');
+assert.deepEqual([historical.line('rib').usage.days,historical.line('rib').usage.monthly],[8,11250]);
+assert.equal(historical.line('spicy').stock,usageReport.line('spicy').stock);
+const leap=calculate({...snapshot,ledger:[shipment('start','2024-01-01',60),shipment('last','2024-02-29',20),
+  shipment('first-day','2024-02-29',12,'갈비'),shipment('outside','2024-03-01',10)]},'2024-02');
+assert.equal(leap.report.period.start,'2024-01-01');assert.equal(leap.report.period.end,'2024-02-29');
+assert.equal(leap.line('spicy').usage.monthly,4000);
+assert.deepEqual([leap.line('rib').usage.days,leap.line('rib').usage.monthly],[1,36000]);
+assert.equal(calculate(snapshot,'2024-04','2024-04-29').report.period.start,'2024-02-29','shorter start month clamps to leap day');
+console.log('PASS: rolling two calendar months, inclusive first-day projections, cutoff and leap dates, no shipments and inactive items.');
+
 async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
     const page=await browser.newPage({viewport:{width:1440,height:900}});
+    await page.clock.setFixedTime(new Date('2026-12-02T03:00:00Z'));
     const source=fs.readFileSync(path.join(repo,'index.html'),'utf8');
     const section=source.match(/<div class="tab-panel" id="p-welstory-management"><\/div>/)?.[0];
     assert(section);await page.setContent(section);
     await page.evaluate(data=>{
       window.remote=data;window.session='a';window.rights={view:true,update:true};
       window.DBMTAuth={isPersonal:()=>!!window.session,can:(menu,act)=>menu==='welstory_management'&&window.rights[act],getSessionToken:()=>window.session};
-      window.localDateString=()=>'2026-12-02';
       window.confirm=()=>true;window.calls=[];
       window.sbRpc=async(name,args)=>{
         window.calls.push({name,args});
@@ -161,7 +195,7 @@ async function browserCheck(){
     assert.equal(await button('stock','spicy').textContent(),'65 kg');
     await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);
     assert.equal(await button('stock','rib').textContent(),'46 kg');
-    assert.equal(await button('sales','rib').textContent(),'6 kg');
+    assert.equal(await button('sales','rib').textContent(),'90 kg/월');
     await button('sales','rib').click();assert.match(await el('detail').textContent(),/삼성\(평택센터\)/);
     await button('issues').click();await page.locator('[data-ws-issue]').selectOption('spicy');
     await button('review').click();assert.equal(await el('aliases').inputValue(),'가상급식제육');
@@ -171,7 +205,9 @@ async function browserCheck(){
     await el('rep').selectOption('');await button('settings','unmapped').click();
     await el('sku-query').fill('QA2');await el('sku').selectOption('p2');await el('preset').fill('다른업체(큐브)');
     await button('save-map').click();assert.equal(await page.evaluate(()=>remote.specs[2].sales_product_id),'p2');
-    await el('month').fill('2026-11');assert.equal(await button('sales','rib').textContent(),'3 kg');
+    await el('month').fill('2026-11');assert.equal(await button('sales','rib').textContent(),'90 kg/월');
+    await button('sales','rib').click();assert.equal(await el('detail').locator('tbody tr').count(),1);
+    assert.match(await el('detail').locator('tbody').textContent(),/2026-11-30/);
     const overlaps={...snapshot,ledger:[
       tx('r','생산입고','a',10,mixedMemo),sale('s','a',2,mixedMemo),
       sale('conflicting-sku','a',1,mixedMemo,{labelProductId:'p2'}),
@@ -185,7 +221,7 @@ async function browserCheck(){
     await page.locator('[data-ws-issue]').selectOption('rib');
     await button('review').click();assert.equal(await el('aliases').inputValue(),mixedMemo);
     await button('save-map').click();
-    await page.waitForFunction(()=>document.querySelector('[data-ws="sales"][data-id="rib"]').textContent==='2 kg');
+    await page.waitForFunction(()=>document.querySelector('[data-ws="sales"][data-id="rib"]')?.textContent==='30 kg/월');
     assert.equal(await button('stock','rib').textContent(),'7 kg');
     assert.equal(await issues.count(),2);
     assert.equal(await button('review').count(),0);
@@ -211,9 +247,9 @@ async function browserCheck(){
     await button('save-map').click();
     assert.equal(await page.evaluate(()=>remote.specs[0].sales_product_id),raw.id);
     assert.equal(await button('stock','rawSpec').textContent(),'78 kg');
-    assert.equal(await button('sales','rawSpec').textContent(),'22 kg');
+    assert.equal(await button('sales','rawSpec').textContent(),'330 kg/월');
     assert.equal(await button('stock','rib').textContent(),'6 kg');
-    assert.equal(await button('sales','rib').textContent(),'4 kg');
+    assert.equal(await button('sales','rib').textContent(),'60 kg/월');
     const beforeBlank=structuredClone(wholeSku);
     beforeBlank.specs.find(s=>s.id==='all').preset='가상급식(전체재고)';
     await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},beforeBlank);
@@ -228,7 +264,19 @@ async function browserCheck(){
     await button('stock','all').click();
     assert.match(await el('detail').locator('strong').textContent(),/품목 전체 재고/);
     assert.equal(await el('detail').locator('tbody tr').count(),whole.line('all').stockRows.length);
-    assert.equal(await button('sales','all').textContent(),'4 kg');
+    assert.equal(await button('sales','all').textContent(),'60 kg/월');
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},usageSnapshot);
+    await el('month').fill('2026-12');
+    assert.match(await el('month').locator('..').textContent(),/기준\s*월/);
+    assert.match(await el('rows').locator('..').locator('thead').textContent(),/평균\s*월\s*사용량/);
+    assert.equal(await button('sales','spicy').textContent(),'30.07 kg/월');
+    await button('sales','spicy').click();
+    assert.equal(await el('detail').locator('tbody tr').count(),2);
+    assert.match(await el('detail').textContent(),/60\.13/);
+    assert.equal(await button('sales','rib').textContent(),'120 kg/월');
+    await button('sales','rib').click();
+    assert.match(await el('detail').textContent(),/10\s*일/);
+    assert.match(await el('detail').textContent(),/30\s*일/);
     await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
     assert.equal(await button('settings').count(),0);
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});

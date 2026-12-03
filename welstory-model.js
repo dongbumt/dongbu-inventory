@@ -113,11 +113,34 @@
     return {specs,products:ctx.products,stocks,sales};
   }
 
-  function report(data,month){
+  const dayMs=86400000;
+  const isoDate=date=>date.toISOString().slice(0,10);
+  const koreaDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+
+  function usagePeriod(month,today){
+    const validMonth=/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month);
+    let end=today;
+    if(validMonth && month<today.slice(0,7)){
+      const monthEnd=new Date(month+'-01T00:00:00Z');
+      monthEnd.setUTCMonth(monthEnd.getUTCMonth()+1,0);
+      end=isoDate(monthEnd);
+    }
+    // Two calendar months preceding the exclusive end. Clamp the shifted
+    // day to the length of its month (including February in a leap year).
+    const exclusive=new Date(Date.parse(end)+dayMs);
+    const start=new Date(exclusive);
+    start.setUTCMonth(exclusive.getUTCMonth()-1,0);
+    start.setUTCDate(Math.min(exclusive.getUTCDate(),start.getUTCDate()));
+    return {start:isoDate(start),end};
+  }
+
+  function report(data,month,today=koreaDate()){
+    const period=usagePeriod(month,today),actualMonth=period.end.slice(0,7);
     const bySpec=new Map(),wholeByProduct=new Map();
     for(const spec of data.specs){
       const id=text(spec.sales_product_id),wholeItemStock=Boolean(id&&!key(spec.preset));
-      const line={spec,wholeItemStock,stock:0,sales:0,stockRows:[],saleRows:[]};
+      const usage={monthly:null,mode:'none',start:'',end:period.end,days:0,total:0,rows:[]};
+      const line={spec,wholeItemStock,stock:0,sales:0,stockRows:[],saleRows:[],usage};
       bySpec.set(String(spec.id),line);
       if(wholeItemStock){
         if(!wholeByProduct.has(id))wholeByProduct.set(id,[]);
@@ -140,14 +163,34 @@
       }
       for(const target of targets){target.stock+=cents(row.stock);target.stockRows.push(row);}
     }
+    const firstShipment=new Map();
     for(const {row,link} of data.sales){
-      if(row.date.slice(0,7)!==month)continue;
-      const target=bySpec.get(text(link.spec?.id))||issueFor(link);
-      target.sales+=cents(row.weight);target.saleRows.push(row);
+      if(!row.date||row.date>period.end)continue;
+      const line=bySpec.get(text(link.spec?.id)),weight=cents(row.weight);
+      if(line){
+        const first=firstShipment.get(line);
+        if(weight>0 && (!first || row.date<first))firstShipment.set(line,row.date);
+        if(row.date>=period.start)line.usage.rows.push(row);
+      }
+      if(row.date.slice(0,7)===actualMonth){
+        const target=line||issueFor(link);
+        target.sales+=weight;target.saleRows.push(row);
+      }
     }
-    return {rows:Array.from(bySpec.values()).sort((a,b)=>collator.compare(a.spec.trader,b.spec.trader)||
+    for(const line of bySpec.values()){
+      const usage=line.usage,first=firstShipment.get(line);
+      if(!first){usage.rows=[];continue;}
+      const established=first<=period.start;
+      usage.mode=established?'average':'projected';
+      usage.start=established?period.start:first;
+      usage.days=(Date.parse(period.end)-Date.parse(usage.start))/dayMs+1;
+      if(!established)usage.rows=usage.rows.filter(row=>row.date>=first);
+      usage.total=usage.rows.reduce((sum,row)=>sum+cents(row.weight),0);
+      usage.monthly=Math.round(established?usage.total/2:usage.total*30/usage.days)||0;
+    }
+    return {period,rows:Array.from(bySpec.values()).sort((a,b)=>collator.compare(a.spec.trader,b.spec.trader)||
       collator.compare(a.spec.material,b.spec.material)||collator.compare(a.spec.cutting_spec,b.spec.cutting_spec)),
       issues:Array.from(issues.values()).sort((a,b)=>collator.compare(a.productName,b.productName)||collator.compare(a.memo,b.memo))};
   }
-  root.DBMTWelstoryModel=Object.freeze({prepare,report,key});
+  root.DBMTWelstoryModel=Object.freeze({prepare,report,key,koreaDate});
 })(globalThis);
