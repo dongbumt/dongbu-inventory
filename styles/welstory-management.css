@@ -1,6 +1,7 @@
 .ws-card .card-title{margin:0}
 .ws-card .ct-bar{background:#68747a}
-.ws-filters,.ws-edit-grid{display:grid;gap:10px;grid-template-columns:minmax(130px,.7fr) repeat(2,minmax(140px,1fr)) minmax(160px,1.3fr)}
+.ws-filters,.ws-edit-grid{display:grid;gap:10px}
+.ws-filters{grid-template-columns:repeat(2,minmax(140px,1fr)) minmax(160px,1.3fr)}
 .ws-card label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;color:#475569;font-weight:600}
 .ws-card input,.ws-card select,.ws-card textarea{width:100%;min-width:0;font:inherit;font-size:12px;border:1px solid var(--border);border-radius:6px;background:#fff;color:inherit;padding:7px 9px}
 .ws-card textarea{resize:vertical;line-height:1.4}
@@ -26,4 +27,4 @@
 .ws-message{min-height:18px;margin:6px 0;color:#55626c;font-size:12px}
 .ws-message.error{color:#a12626}
 .ws-table-wrap td select{max-width:260px}
-@media(max-width:800px){.ws-filters,.ws-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-panel{padding:8px}.ws-table-wrap td select{max-width:160px}}
+@media(max-width:800px){.ws-filters,.ws-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-filters>label:last-child{grid-column:1/-1}.ws-panel{padding:8px}.ws-table-wrap td select{max-width:160px}}

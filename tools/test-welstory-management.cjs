@@ -165,7 +165,7 @@ async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
-    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    const page=await browser.newPage({viewport:{width:1440,height:900},timezoneId:'America/Los_Angeles'});
     await page.clock.setFixedTime(new Date('2026-12-02T03:00:00Z'));
     const source=fs.readFileSync(path.join(repo,'index.html'),'utf8');
     const section=source.match(/<div class="tab-panel" id="p-welstory-management"><\/div>/)?.[0];
@@ -173,6 +173,7 @@ async function browserCheck(){
     await page.evaluate(data=>{
       window.remote=data;window.session='a';window.rights={view:true,update:true};
       window.DBMTAuth={isPersonal:()=>!!window.session,can:(menu,act)=>menu==='welstory_management'&&window.rights[act],getSessionToken:()=>window.session};
+      window.activePageId=()=>'p-welstory-management';window.localCoreRevision=1;
       window.confirm=()=>true;window.calls=[];
       window.sbRpc=async(name,args)=>{
         window.calls.push({name,args});
@@ -205,16 +206,12 @@ async function browserCheck(){
     await el('rep').selectOption('');await button('settings','unmapped').click();
     await el('sku-query').fill('QA2');await el('sku').selectOption('p2');await el('preset').fill('다른업체(큐브)');
     await button('save-map').click();assert.equal(await page.evaluate(()=>remote.specs[2].sales_product_id),'p2');
-    await el('month').fill('2026-11');assert.equal(await button('sales','rib').textContent(),'90 kg/월');
-    await button('sales','rib').click();assert.equal(await el('detail').locator('tbody tr').count(),1);
-    assert.match(await el('detail').locator('tbody').textContent(),/2026-11-30/);
     const overlaps={...snapshot,ledger:[
       tx('r','생산입고','a',10,mixedMemo),sale('s','a',2,mixedMemo),
       sale('conflicting-sku','a',1,mixedMemo,{labelProductId:'p2'}),
       tx('mixed1','입고','',11,'가상급식(제육)'),tx('mixed2','입고','',12,'가상급식(갈비)')
     ]};
     await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},overlaps);
-    await el('month').fill('2026-12');
     const issues=el('issues').locator('tbody tr');
     assert.equal(await issues.count(),3,'overlapping presets, conflicting shipment SKU and mixed legacy receipts stay separate');
     assert.equal(await button('review').count(),1,'only the overlapping presets can be resolved by alias');
@@ -266,8 +263,7 @@ async function browserCheck(){
     assert.equal(await el('detail').locator('tbody tr').count(),whole.line('all').stockRows.length);
     assert.equal(await button('sales','all').textContent(),'60 kg/월');
     await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},usageSnapshot);
-    await el('month').fill('2026-12');
-    assert.match(await el('month').locator('..').textContent(),/기준\s*월/);
+    assert.equal(await page.locator('#p-welstory-management input[type=month]').count(),0);
     assert.match(await el('rows').locator('..').locator('thead').textContent(),/평균\s*월\s*사용량/);
     assert.equal(await button('sales','spicy').textContent(),'30.07 kg/월');
     await button('sales','spicy').click();
@@ -277,11 +273,22 @@ async function browserCheck(){
     await button('sales','rib').click();
     assert.match(await el('detail').textContent(),/10\s*일/);
     assert.match(await el('detail').textContent(),/30\s*일/);
+    const startingStock=await button('stock','spicy').textContent();
+    await page.clock.setFixedTime(new Date('2026-12-02T15:00:00Z'));
+    await page.evaluate(()=>DBMTWelstoryManagement.refreshLocal());
+    await page.waitForFunction(()=>document.querySelector('[data-ws="sales"][data-id="spicy"]')?.textContent==='460.01 kg/월');
+    assert.equal(await button('sales','rib').textContent(),'109.09 kg/월');
+    await button('sales','spicy').click();assert.match(await el('detail').textContent(),/2026-12-03/);
+    await page.clock.setFixedTime(new Date('2026-12-31T15:00:00Z'));
+    await page.evaluate(()=>DBMTWelstoryManagement.refreshLocal());
+    await page.waitForFunction(()=>document.querySelector('[data-ws="sales"][data-id="rib"]')?.textContent==='30 kg/월');
+    assert.equal(await button('sales','future').textContent(),'705.88 kg/월');
+    assert.equal(await button('stock','spicy').textContent(),startingStock);
     await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
     assert.equal(await button('settings').count(),0);
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});
     assert.equal(await el('rows').textContent(),'');
-    console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, finished and raw SKU selection, blank memo whole-SKU stock, monthly selection, permissions.');
+    console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, SKU selection, whole-SKU stock, Korea date and year rollover, permissions.');
   }finally{await browser.close();}
 }
 browserCheck().catch(error=>{console.error(error);process.exitCode=1;});

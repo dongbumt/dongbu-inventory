@@ -11,12 +11,12 @@
   const page=()=>document.getElementById('p-welstory-management');
   const el=name=>page()?.querySelector('[data-ws-el="'+name+'"]');
   const state={session:'',serial:0,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null,editable:false};
+  let dayTimer;
   const label=(caption,control)=>'<label>'+caption+control+'</label>';
   const btn=(action,caption,attrs='')=>'<button type="button" class="btn btn-secondary btn-sm" data-ws="'+action+'" '+attrs+'>'+caption+'</button>';
   const options=(values,selected,all)=>'<option value="">'+esc(all)+'</option>'+values.map(v=>
     '<option value="'+esc(v)+'"'+(v===selected?' selected':'')+'>'+esc(v)+'</option>').join('');
   const distinct=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));
-  const dateMonth=()=>model.koreaDate().slice(0,7);
   const lotText=r=>r.lot||'—';
   const location=r=>root.DBMTStockLocations?.label(r.stockLocation)||r.stockLocation||'가공장';
   function message(value='',error=false){
@@ -29,7 +29,6 @@
     host.dataset.welstoryReady='1';
     host.innerHTML='<div class="card ws-card"><div class="section-header"><div class="card-title"><div class="ct-bar"></div>삼성웰스토리</div>'+
       btn('refresh','새로고침')+'</div><div class="ws-filters">'+
-      label('월사용량 기준월','<input type="month" data-ws-el="month">')+
       label('영업담당','<select data-ws-el="rep"></select>')+
       label('거래처','<select data-ws-el="trader"></select>')+
       label('검색','<input type="search" data-ws-el="query" placeholder="품목·스펙·비고 검색">')+
@@ -40,7 +39,6 @@
       '<div data-ws-el="detail" class="ws-panel" hidden></div></div>'+
       '<div class="card ws-card" data-ws-el="issues-card" hidden><div class="ws-list-head"><strong>연결 확인</strong><span data-ws-el="issue-count"></span>'+
       btn('issues','펼치기','aria-expanded="false"')+'</div><div data-ws-el="issues" hidden></div></div>';
-    el('month').max=el('month').value=dateMonth();
     el('rep').innerHTML=options([],'','전체 담당자');
     el('trader').innerHTML=options([],'','전체 거래처');
     host.addEventListener('click',handleClick);
@@ -49,18 +47,18 @@
       if(event.target===el('sku-query'))fillProducts();
     });
     host.addEventListener('change',event=>{
-      if(event.target===el('month'))renderReport();
-      else if(event.target===el('rep')){syncFilterChoices();renderRows();}
+      if(event.target===el('rep')){syncFilterChoices();renderRows();}
       else if(event.target===el('trader'))renderRows();
       else if(event.target===el('sku')){state.editor.product=el('sku').value;fillObserved();}
     });
   }
   function clear(){
+    clearTimeout(dayTimer);
     Object.assign(state,{serial:state.serial+1,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null});
     if(!el('rows'))return;
     el('rows').replaceChildren();el('count').textContent='';el('period').textContent='';
     el('rep').innerHTML=options([],'','전체 담당자');el('trader').innerHTML=options([],'','전체 거래처');
-    el('month').value=dateMonth();el('query').value='';
+    el('query').value='';
     for(const name of ['editor','detail','issues']){el(name).replaceChildren();el(name).hidden=true;}
     el('editor').inert=false;
     el('issues-card').hidden=true;el('issue-count').textContent='';
@@ -84,13 +82,12 @@
   }
   function renderReport(){
     if(!state.data)return;
-    const month=el('month'),today=model.koreaDate();
-    month.max=today.slice(0,7);
-    if(!month.value||month.value>month.max)month.value=month.max;
-    state.report=model.report(state.data,month.value,today);
+    state.report=model.report(state.data);
     const {start,end}=state.report.period;
     el('period').textContent='사용량 산정 기간 '+start+' ~ '+end;
     renderRows();renderIssues();
+    clearTimeout(dayTimer);
+    dayTimer=setTimeout(refreshLocal,Math.max(1,Date.parse(end+'T24:00:00+09:00')-Date.now()));
   }
   function visibleRows(){
     const rep=el('rep').value,trader=el('trader').value,q=model.key(el('query').value);
@@ -145,7 +142,7 @@
     el('issue-count').textContent=list.length+'건 · 전체 거래처 기준';
     const toggle=card.querySelector('[data-ws="issues"]');toggle.textContent=state.issueOpen?'접기':'펼치기';toggle.setAttribute('aria-expanded',String(state.issueOpen));
     box.hidden=!state.issueOpen;if(box.hidden)return;
-    box.innerHTML='<div class="ws-table-wrap"><table><thead><tr><th>제품</th><th>미연결 재고 비고</th><th>월 센터 출고</th><th>현재 재고</th><th>연결할 스펙</th></tr></thead><tbody>'+
+    box.innerHTML='<div class="ws-table-wrap"><table><thead><tr><th>제품</th><th>미연결 재고 비고</th><th>이달 센터 출고</th><th>현재 재고</th><th>연결할 스펙</th></tr></thead><tbody>'+
       list.map((issue,i)=>{
         const valid=can('update')&&issue.memo&&(!issue.ambiguous||issue.overlappingPresets)&&!issue.explicit&&issue.options.length;
         const control=valid?(issue.overlappingPresets?'여러 스펙과 일치 · ':'')+'<select aria-label="연결할 스펙 선택" data-ws-issue="'+i+'"><option value="">선택</option>'+
@@ -272,8 +269,10 @@
     }
   }
   function refreshLocal(){
-    if(!state.data||state.busy||state.saving||state.editor||typeof localCoreRevision==='undefined' || localCoreRevision===state.revision)return;
-    if(typeof activePageId==='function' && activePageId()==='p-welstory-management')load();
+    if(!state.data||!can('view')||token()!==state.session)return;
+    if(typeof activePageId==='function'&&activePageId()!=='p-welstory-management')return;
+    if(state.report?.period.end!==model.koreaDate())renderReport();
+    if(!state.busy&&!state.saving&&!state.editor&&typeof localCoreRevision!=='undefined'&&localCoreRevision!==state.revision)load();
   }
   root.DBMTWelstoryManagement=Object.freeze({load,applyPermissions,refreshLocal});
 })(window);
