@@ -161,6 +161,75 @@ assert.deepEqual([leap.line('rib').usage.days,leap.line('rib').usage.monthly],[1
 assert.equal(calculate(snapshot,'2024-04','2024-04-29').report.period.start,'2024-02-29','shorter start month clamps to leap day');
 console.log('PASS: rolling two calendar months, inclusive first-day projections, cutoff and leap dates, no shipments and inactive items.');
 
+async function checkDeliverySelection(page,button,el){
+  const first='가상급식',second='다른가상업체',third='서부 & <납품처>';
+  const data={...snapshot,specs:[...specs,{...spec('west','얇은 제육'),trader:third,sales_rep:'서부담당'}]};
+  await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},data);
+  const clients=()=>el('rows').locator('tr td:first-child:not([colspan])').allTextContents();
+  const openChoices=async()=>{
+    if(await el('trader-picker').getAttribute('open')===null)await el('trader-toggle').click();
+  };
+  const closeChoices=async()=>{
+    if(await el('trader-picker').getAttribute('open')!==null)await el('trader-toggle').click();
+  };
+  const choice=name=>el('trader-picker').getByRole('checkbox',{name,exact:true});
+  await openChoices();
+  for(const name of [first,second,third])assert(await choice(name).isChecked());
+  assert.equal((await clients()).length,4,'all clients and all their specs start selected');
+  await choice(second).uncheck();
+  assert.deepEqual((await clients()).sort(),[first,first,third].sort(),'unchecking one client excludes only that client');
+  await page.evaluate(()=>DBMTWelstoryManagement.load());
+  assert.deepEqual((await clients()).sort(),[first,first,third].sort(),'an ordinary refresh preserves exclusions');
+  await openChoices();await button('traders-none').click();
+  assert.deepEqual(await clients(),[]);
+  assert(await button('print').isDisabled(),'an empty selection cannot print');
+  await openChoices();await choice(first).check();await choice(third).check();await closeChoices();
+  await el('query').fill('제육');
+  assert.deepEqual((await clients()).sort(),[first,third].sort(),'search intersects the selected clients');
+  await el('rep').selectOption('가상담당');
+  assert.deepEqual(await clients(),[first],'sales rep, clients and item query all apply together');
+  await el('rep').selectOption('');
+  assert.deepEqual((await clients()).sort(),[first,third].sort(),'selections survive switching representative');
+  await page.evaluate(()=>{
+    const open=window.open;
+    window.open=function(...args){
+      const popup=open.apply(window,args);
+      popup.print=()=>{popup.document.documentElement.dataset.printInvoked='yes';};
+      return popup;
+    };
+  });
+  const screenRows=await el('rows').locator('tr').evaluateAll(rows=>rows.map(row=>
+    [row.cells[0].textContent,row.cells[2].querySelector('strong').textContent]));
+  const [printPage]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
+  try{
+    await printPage.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
+    assert.deepEqual(await printPage.locator('thead th').allTextContents(),
+      (await el('rows').locator('..').locator('thead th').allTextContents()).slice(0,-1));
+    const printed=await printPage.locator('tbody tr').evaluateAll(rows=>rows.map(row=>
+      Array.from(row.cells,cell=>cell.innerText)));
+    assert.equal(printed.length,screenRows.length);
+    screenRows.forEach(([client,item],index)=>{
+      assert.equal(printed[index][0],client,'client text, including markup characters, prints literally');
+      assert(printed[index][2].includes(item),'item and order match the filtered overview');
+    });
+    const spicy=printed.find(row=>row[0]===first);
+    assert.match(spicy[4],/6,000/);assert.match(spicy[4],/60,000/);
+    assert.match(spicy[5],/100/);assert.match(spicy[6],/225/);assert.match(spicy[7],/65/);
+    assert.match(spicy[6],/30일 환산/);
+    assert.deepEqual(printed.find(row=>row[0]===third).slice(6),['—','0 kg']);
+    assert.equal(await printPage.locator('button, input, select').count(),0);
+  }finally{await printPage.close();}
+  await el('query').fill('없는납품품목');assert(await button('print').isDisabled());
+  await openChoices();await button('traders-all').click();await closeChoices();await el('query').fill('');
+  assert.deepEqual((await clients()).sort(),[first,first,second,third].sort());
+  await el('rep').selectOption('서부담당');await openChoices();await button('traders-none').click();
+  await closeChoices();await el('rep').selectOption('');
+  assert.deepEqual((await clients()).sort(),[first,first,second].sort(),'bulk changes under one rep leave other clients selected');
+  await openChoices();await button('traders-all').click();await closeChoices();
+  await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
+  console.log('PASS: client checkboxes, exclusion, no selection, reload, combined filters and printed A4 report rows.');
+}
+
 async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -188,11 +257,12 @@ async function browserCheck(){
         return {ok:true};
       };
     },snapshot);
-    for(const file of ['ledger-model.js','stock-ledger.js','welstory-model.js','welstory-management.js'])await page.addScriptTag({path:path.join(repo,file)});
+    for(const file of ['ledger-model.js','stock-ledger.js','welstory-model.js','welstory-print.js','welstory-management.js'])await page.addScriptTag({path:path.join(repo,file)});
     await page.addStyleTag({path:path.join(repo,'styles/welstory-management.css')});
     await page.evaluate(()=>DBMTWelstoryManagement.load());
     const button=(action,id)=>page.locator('[data-ws="'+action+'"]'+(id?'[data-id="'+id+'"]':''));
     const el=name=>page.locator('[data-ws-el="'+name+'"]');
+    await checkDeliverySelection(page,button,el);
     assert.equal(await button('stock','spicy').textContent(),'65 kg');
     await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);
     assert.equal(await button('stock','rib').textContent(),'46 kg');
@@ -286,6 +356,7 @@ async function browserCheck(){
     assert.equal(await button('stock','spicy').textContent(),startingStock);
     await page.evaluate(()=>{window.rights.update=false;return DBMTWelstoryManagement.load();});
     assert.equal(await button('settings').count(),0);
+    assert(await button('print').isEnabled(),'view-only users can print the report');
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});
     assert.equal(await el('rows').textContent(),'');
     console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, SKU selection, whole-SKU stock, Korea date and year rollover, permissions.');

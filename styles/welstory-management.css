@@ -2,9 +2,22 @@
 .ws-card .ct-bar{background:#68747a}
 .ws-filters,.ws-edit-grid{display:grid;gap:10px}
 .ws-filters{grid-template-columns:repeat(2,minmax(140px,1fr)) minmax(160px,1.3fr)}
-.ws-card label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;color:#475569;font-weight:600}
+.ws-card label,.ws-trader-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;color:#475569;font-weight:600}
 .ws-card input,.ws-card select,.ws-card textarea{width:100%;min-width:0;font:inherit;font-size:12px;border:1px solid var(--border);border-radius:6px;background:#fff;color:inherit;padding:7px 9px}
 .ws-card textarea{resize:vertical;line-height:1.4}
+.ws-trader-picker{position:relative}
+.ws-trader-picker summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;box-sizing:border-box;padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:#fff;cursor:pointer}
+.ws-trader-picker summary::-webkit-details-marker{display:none}
+.ws-trader-picker summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);flex:none;margin-right:3px}
+.ws-trader-picker[open] summary::after{transform:rotate(225deg)}
+.ws-trader-picker summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-trader-menu{position:absolute;z-index:5;top:calc(100% + 3px);left:0;right:0;border:1px solid var(--border);border-radius:6px;background:#fff;box-shadow:0 5px 15px #18253224}
+.ws-trader-actions{display:flex;gap:4px;flex-wrap:wrap;padding:6px;border-bottom:1px solid var(--border)}
+.ws-trader-options{max-height:min(245px,40vh);overflow:auto;overscroll-behavior:contain;padding:3px}
+.ws-trader-options label{flex-direction:row;align-items:center;gap:7px;padding:5px;cursor:pointer;font-weight:400;overflow-wrap:anywhere}
+.ws-trader-options label:hover,.ws-trader-options label:focus-within{background:#f3f4f5}
+.ws-card .ws-trader-options input{width:15px;height:15px;flex:none;margin:0;padding:0}
+.ws-no-traders{display:block;padding:5px;font-weight:400}
 .ws-list-head,.ws-actions,.ws-rep-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ws-list-head{margin:0 0 10px;font-size:13px}
 .ws-list-head>span{color:#64748b;font-size:12px}

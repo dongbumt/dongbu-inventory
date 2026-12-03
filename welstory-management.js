@@ -11,6 +11,8 @@
   const page=()=>document.getElementById('p-welstory-management');
   const el=name=>page()?.querySelector('[data-ws-el="'+name+'"]');
   const state={session:'',serial:0,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null,editable:false};
+  let tradersSelectedByDefault=true;
+  const traderExceptions=new Set();
   let dayTimer;
   const label=(caption,control)=>'<label>'+caption+control+'</label>';
   const btn=(action,caption,attrs='')=>'<button type="button" class="btn btn-secondary btn-sm" data-ws="'+action+'" '+attrs+'>'+caption+'</button>';
@@ -30,17 +32,30 @@
     host.innerHTML='<div class="card ws-card"><div class="section-header"><div class="card-title"><div class="ct-bar"></div>삼성웰스토리</div>'+
       btn('refresh','새로고침')+'</div><div class="ws-filters">'+
       label('영업담당','<select data-ws-el="rep"></select>')+
-      label('거래처','<select data-ws-el="trader"></select>')+
+      '<div class="ws-trader-field"><span id="ws-trader-label">거래처</span><details class="ws-trader-picker" data-ws-el="trader-picker">'+
+      '<summary data-ws-el="trader-toggle" aria-labelledby="ws-trader-label ws-selected-traders"><span id="ws-selected-traders" data-ws-el="trader-summary">전체 거래처</span></summary>'+
+      '<div class="ws-trader-menu"><div class="ws-trader-actions">'+btn('traders-all','전체 선택')+btn('traders-none','전체 해제')+
+      '</div><div class="ws-trader-options" data-ws-el="trader-options" role="group" aria-label="거래처 선택"></div></div></details></div>'+
       label('검색','<input type="search" data-ws-el="query" placeholder="품목·스펙·비고 검색">')+
       '</div><div data-ws-el="message" class="ws-message" role="status" aria-live="polite"></div>'+
       '<div data-ws-el="editor" class="ws-panel" hidden></div>'+
-      '<div class="ws-list-head"><strong>거래처별 납품 현황</strong><span data-ws-el="count"></span><span data-ws-el="period"></span></div>'+
+      '<div class="ws-list-head"><strong>거래처별 납품 현황</strong><span data-ws-el="count"></span><span data-ws-el="period"></span>'+
+      btn('print','인쇄 (A4)','data-ws-el="print" disabled')+'</div>'+
       '<div class="ws-table-wrap"><table class="ws-overview"><thead><tr><th>거래처</th><th>영업담당</th><th>품목</th><th>세절·포장 스펙</th><th>단가</th><th>예상월사용량</th><th>평균 월사용량</th><th>현재 비축재고</th><th>관리</th></tr></thead><tbody data-ws-el="rows"></tbody></table></div>'+
       '<div data-ws-el="detail" class="ws-panel" hidden></div></div>'+
       '<div class="card ws-card" data-ws-el="issues-card" hidden><div class="ws-list-head"><strong>연결 확인</strong><span data-ws-el="issue-count"></span>'+
       btn('issues','펼치기','aria-expanded="false"')+'</div><div data-ws-el="issues" hidden></div></div>';
     el('rep').innerHTML=options([],'','전체 담당자');
-    el('trader').innerHTML=options([],'','전체 거래처');
+    const picker=el('trader-picker');
+    document.addEventListener('click',event=>{
+      if(picker.open&&!picker.contains(event.target))picker.open=false;
+    });
+    picker.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&picker.open){picker.open=false;el('trader-toggle').focus();event.preventDefault();}
+    });
+    picker.addEventListener('focusout',event=>{
+      if(event.relatedTarget&&!picker.contains(event.relatedTarget))picker.open=false;
+    });
     host.addEventListener('click',handleClick);
     host.addEventListener('input',event=>{
       if(event.target===el('query'))renderRows();
@@ -48,7 +63,9 @@
     });
     host.addEventListener('change',event=>{
       if(event.target===el('rep')){syncFilterChoices();renderRows();}
-      else if(event.target===el('trader'))renderRows();
+      else if(event.target.matches('[data-ws-trader]')){
+        setTraderSelected(event.target.value,event.target.checked);syncTraderChecks();renderRows();
+      }
       else if(event.target===el('sku')){state.editor.product=el('sku').value;fillObserved();}
     });
   }
@@ -57,7 +74,9 @@
     Object.assign(state,{serial:state.serial+1,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null});
     if(!el('rows'))return;
     el('rows').replaceChildren();el('count').textContent='';el('period').textContent='';
-    el('rep').innerHTML=options([],'','전체 담당자');el('trader').innerHTML=options([],'','전체 거래처');
+    el('rep').innerHTML=options([],'','전체 담당자');
+    traderExceptions.clear();tradersSelectedByDefault=true;el('trader-picker').open=false;
+    el('trader-options').replaceChildren();syncTraderChecks();el('print').disabled=true;
     el('query').value='';
     for(const name of ['editor','detail','issues']){el(name).replaceChildren();el(name).hidden=true;}
     el('editor').inert=false;
@@ -77,8 +96,35 @@
   function syncFilterChoices(){
     const specs=state.data?.specs||[],rep=el('rep').value;
     el('rep').innerHTML=options(distinct(specs.map(s=>s.sales_rep)),rep,'전체 담당자');
-    const names=distinct(specs.filter(s=>!el('rep').value||s.sales_rep===el('rep').value).map(s=>s.trader));
-    el('trader').innerHTML=options(names,el('trader').value,'전체 거래처');
+    const currentRep=el('rep').value;
+    const names=[...new Set(specs.filter(s=>!currentRep||s.sales_rep===currentRep).map(s=>text(s.trader).trim()))].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));
+    el('trader-options').innerHTML=names.map(name=>'<label><input type="checkbox" data-ws-trader value="'+esc(name)+'"><span>'+esc(name||'거래처 미입력')+'</span></label>').join('')||
+      '<span class="ws-no-traders">등록된 거래처가 없습니다.</span>';
+    syncTraderChecks();
+  }
+  function isTraderSelected(name){
+    return traderExceptions.has(name)?!tradersSelectedByDefault:tradersSelectedByDefault;
+  }
+  function setTraderSelected(name,checked){
+    if(checked===tradersSelectedByDefault)traderExceptions.delete(name);
+    else traderExceptions.add(name);
+  }
+  function syncTraderChecks(){
+    const boxes=el('trader-options').querySelectorAll('[data-ws-trader]'),selected=[];
+    for(const box of boxes){
+      box.checked=isTraderSelected(box.value);
+      if(box.checked)selected.push(box.value||'거래처 미입력');
+    }
+    el('trader-summary').textContent=!boxes.length||selected.length===boxes.length?'전체 거래처':
+      !selected.length?'선택 없음':selected.length===1?selected[0]:selected.length+'개 거래처 선택';
+  }
+  function setAllTraders(checked){
+    if(el('rep').value){
+      for(const box of el('trader-options').querySelectorAll('[data-ws-trader]'))setTraderSelected(box.value,checked);
+    }else{
+      tradersSelectedByDefault=checked;traderExceptions.clear();
+    }
+    syncTraderChecks();renderRows();
   }
   function renderReport(){
     if(!state.data)return;
@@ -90,12 +136,13 @@
     dayTimer=setTimeout(refreshLocal,Math.max(1,Date.parse(end+'T24:00:00+09:00')-Date.now()));
   }
   function visibleRows(){
-    const rep=el('rep').value,trader=el('trader').value,q=model.key(el('query').value);
-    return (state.report?.rows||[]).filter(({spec:s})=>(!rep||s.sales_rep===rep)&&(!trader||s.trader===trader)&&
+    const rep=el('rep').value,q=model.key(el('query').value);
+    return (state.report?.rows||[]).filter(({spec:s})=>(!rep||s.sales_rep===rep)&&isTraderSelected(text(s.trader).trim())&&
       (!q||[s.trader,s.sales_rep,s.sales_product_name,s.material,s.brand,s.origin,s.preset,...(s.aliases||[]),s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].some(v=>model.key(v).includes(q))));
   }
   function renderRows(){
     const rows=visibleRows();
+    syncPrintButton(rows);
     el('count').textContent=rows.length+'개 스펙';
     el('rows').innerHTML=rows.map(({spec:s,usage,stock,stockRows,wholeItemStock})=>{
       const id='data-id="'+esc(s.id)+'"';
@@ -115,6 +162,18 @@
     }).join('')||'<tr><td colspan="9" class="ws-empty">표시할 삼성웰스토리 제품스펙이 없습니다.</td></tr>';
     if(state.detail&&!rows.some(({spec})=>String(spec.id)===state.detail.id))state.detail=null;
     renderDetail();
+  }
+  function syncPrintButton(rows=visibleRows()){
+    el('print').disabled=!rows.length||state.busy||state.saving||!can('view');
+  }
+  async function printReport(){
+    const session=state.session,serial=state.serial;
+    if(state.busy||state.saving||!isCurrent(session,serial))return;
+    const rows=visibleRows();
+    if(!rows.length)return;
+    try{
+      await root.DBMTWelstoryPrint.print(rows,{asOf:state.report.period.end,period:el('period').textContent});
+    }catch(error){if(isCurrent(session,serial))message(error.message||'납품현황을 인쇄하지 못했습니다.',true);}
   }
   function renderDetail(){
     const box=el('detail'),info=state.detail;
@@ -210,7 +269,7 @@
   function isCurrent(session,serial){return state.serial===serial && token()===session && can('view');}
   async function load(){
     mount();applyPermissions();if(!can('view')||state.saving)return;
-    const session=token(),serial=++state.serial;state.session=session;state.busy=true;message('조회 중…');
+    const session=token(),serial=++state.serial;state.session=session;state.busy=true;el('print').disabled=true;message('조회 중…');
     try{
       const data=await sbRpc('dbmt_erp_get_welstory_management',{p_token:session});
       if(!isCurrent(session,serial))return;
@@ -221,7 +280,7 @@
       closeEditor();syncFilterChoices();renderReport();message();
     }catch(error){
       if(isCurrent(session,serial))message((state.data?'이전 조회 결과입니다. ':'')+(error.message||'조회에 실패했습니다.'),true);
-    }finally{if(isCurrent(session,serial))state.busy=false;}
+    }finally{if(isCurrent(session,serial)){state.busy=false;syncPrintButton();}}
   }
   async function save(action){
     if(state.busy||state.saving||!can('update')||!state.editor)return;
@@ -237,7 +296,7 @@
       args.p_revision=editor.mappingRevision;
       if(!remove && !args.p_product_id){message('납품 품목을 선택해주세요.',true);return;}
     }
-    state.saving=true;el('editor').inert=true;message('저장 중…');
+    state.saving=true;el('print').disabled=true;el('editor').inert=true;message('저장 중…');
     try{
       const result=await sbRpc(rep?'dbmt_erp_save_welstory_rep':'dbmt_erp_save_welstory_mapping',args);
       if(!isCurrent(session,serial))return;
@@ -245,12 +304,15 @@
       state.saving=false;
       await load();
     }catch(error){if(isCurrent(session,serial))message(error.message||'저장하지 못했습니다.',true);}
-    finally{if(token()===session){state.saving=false;el('editor').inert=false;}}
+    finally{if(token()===session){state.saving=false;el('editor').inert=false;syncPrintButton();}}
   }
   function handleClick(event){
     const button=event.target.closest('[data-ws]');if(!button||state.saving)return;
     switch(button.dataset.ws){
       case 'refresh':if(discardEditor())load();break;
+      case 'traders-all':setAllTraders(true);break;
+      case 'traders-none':setAllTraders(false);break;
+      case 'print':printReport();break;
       case 'settings':openEditor(button.dataset.id);break;
       case 'edit-rep':openEditor(button.dataset.id,null,'rep');break;
       case 'close-editor':if(discardEditor())closeEditor();break;
