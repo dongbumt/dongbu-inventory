@@ -181,14 +181,16 @@
     const stillVisible=()=>tr.isConnected&&session===token()&&can('view')&&
       (typeof activePageId!=='function'||activePageId()==='p-welstory-management');
     if(!session||!stillVisible())return;
+    const origin=root.normalizeOriginName(stock.origin||defaultOrigin);
     let result;
     try{
-      result=await root.DBMTWelstoryStockDocuments.lookup({lot:stock.lot,origin:stock.origin||defaultOrigin,product:stock.product},session,stillVisible);
+      result=await root.DBMTWelstoryStockDocuments.lookup({lot:stock.lot,origin,product:stock.product},session,stillVisible);
     }catch{result={status:'unavailable'};}
     if(!stillVisible())return;
     if(result.records?.length){
-      numberCell.textContent=result.records.map(record=>record.number||'—').join('\n');
-      dateCell.textContent=result.records.map(record=>record.date||'—').join('\n');
+      const records=origin==='국내산'?result.records.slice(0,1):result.records;
+      numberCell.textContent=records.map(record=>record.number||'—').join('\n');
+      dateCell.textContent=records.map(record=>record.date||'—').join('\n');
     }else{
       const messages={empty:'조회 결과 없음',unsupported:'조회 대상 아님',unavailable:'조회 실패'};
       numberCell.textContent=messages[result.status]||'조회 결과 없음';
