@@ -230,6 +230,57 @@ async function checkDeliverySelection(page,button,el){
   console.log('PASS: client checkboxes, exclusion, no selection, reload, combined filters and printed A4 report rows.');
 }
 
+async function checkStockDocuments(page,button,el){
+  const data={...snapshot,ledger:[
+    tx('import','생산입고','import',10,'가상급식(제육)',{lot:'IMPORT'}),
+    tx('domestic','생산입고','domestic',5,'가상급식(갈비)',{lot:'DOMESTIC',origin:'국내산'}),
+    tx('empty','입고','empty',3,'가상급식(갈비)',{lot:'EMPTY'}),
+    tx('failed','입고','failed',1,'가상급식(갈비)',{lot:'FAILED'}),
+    tx('no-lot','입고','no-lot',1,'가상급식(갈비)',{lot:''})
+  ]};
+  await page.evaluate(data=>{
+    window.docCalls=[];
+    window.DBMTWelstoryStockDocuments={lookup:async(row,session,stillVisible)=>{
+      docCalls.push({...row,session});
+      if(row.lot==='IMPORT')return new Promise(resolve=>{window.finishImport=resolve;window.importStillVisible=stillVisible;});
+      if(row.lot==='EMPTY')return {status:'empty',records:[]};
+      if(row.lot==='FAILED')throw Error('Source temporarily unavailable');
+      return {status:'found',records:[
+        {number:'<확인서01>',date:'2026-11-27'},{number:'확인서02',date:''}
+      ]};
+    }};
+    window.remote=data;return DBMTWelstoryManagement.load();
+  },data);
+  assert.equal(await page.evaluate(()=>docCalls.length),0,'Look up documents only when the detail is open');
+  const detail=el('detail');
+  await button('stock','spicy').click();
+  assert.deepEqual(await detail.locator('th').allTextContents(),
+    ['보관 지점','입고(생산)일','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']);
+  assert.equal(await detail.getByRole('link',{name:'미트워치'}).getAttribute('href'),'https://www.meatwatch.go.kr/');
+  assert.equal(await detail.getByRole('link',{name:'축산물품질평가원'}).getAttribute('href'),'https://www.data.go.kr/data/15057101/openapi.do');
+  assert.match(await detail.innerText(),/조회 중/);
+  await button('stock','rib').click();
+  const domestic=detail.locator('tbody tr').filter({has:page.getByText('DOMESTIC',{exact:true})});
+  assert.deepEqual((await domestic.locator('td').allTextContents()).slice(3,5),
+    ['<확인서01>\n확인서02','2026-11-27\n—'],'Keep document numbers and dates paired, including a missing date');
+  assert.match(await detail.innerText(),/이력번호 없음/);
+  assert.match(await detail.innerText(),/조회 결과 없음/);
+  assert.match(await detail.innerText(),/조회 실패/);
+  assert.equal(await page.evaluate(()=>importStillVisible()),false,'Pending lookups can skip a closed detail');
+  await page.evaluate(()=>finishImport({status:'found',records:[{number:'OLD-BL',date:'2026-11-29'}]}));
+  assert.doesNotMatch(await detail.innerText(),/OLD-BL/,'A late result must not appear in a different product');
+  const calls=await page.evaluate(()=>docCalls);
+  assert(calls.every(row=>row.session==='a'&&row.product===product.name&&row.lot));
+  assert.equal(calls.find(row=>row.lot==='IMPORT').origin,product.origin,'Use linked product origin if the receipt lacks one');
+  assert.equal(calls.find(row=>row.lot==='DOMESTIC').origin,'국내산','Use the lot’s actual origin when available');
+  await button('stock','spicy').click();
+  await page.evaluate(()=>finishImport({status:'found',records:[{number:'SAMPLE-BL',date:'2026-11-29'}]}));
+  assert.match(await detail.innerText(),/SAMPLE-BL/);assert.match(await detail.innerText(),/2026-11-29/);
+  await button('close-detail').click();
+  await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
+  console.log('PASS: reserve-stock evidence columns, source fields, missing and multiple certificates, and a stale lookup.');
+}
+
 async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -262,6 +313,7 @@ async function browserCheck(){
     await page.evaluate(()=>DBMTWelstoryManagement.load());
     const button=(action,id)=>page.locator('[data-ws="'+action+'"]'+(id?'[data-id="'+id+'"]':''));
     const el=name=>page.locator('[data-ws-el="'+name+'"]');
+    await checkStockDocuments(page,button,el);
     await checkDeliverySelection(page,button,el);
     assert.equal(await button('stock','spicy').textContent(),'65 kg');
     await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);

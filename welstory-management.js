@@ -175,6 +175,26 @@
       await root.DBMTWelstoryPrint.print(rows,{asOf:state.report.period.end,period:el('period').textContent});
     }catch(error){if(isCurrent(session,serial))message(error.message||'납품현황을 인쇄하지 못했습니다.',true);}
   }
+  async function fillStockDocuments(tr,stock,defaultOrigin,session){
+    const numberCell=tr.cells[3],dateCell=tr.cells[4];
+    if(!stock.lot){numberCell.textContent='이력번호 없음';return;}
+    const stillVisible=()=>tr.isConnected&&session===token()&&can('view')&&
+      (typeof activePageId!=='function'||activePageId()==='p-welstory-management');
+    if(!session||!stillVisible())return;
+    let result;
+    try{
+      result=await root.DBMTWelstoryStockDocuments.lookup({lot:stock.lot,origin:stock.origin||defaultOrigin,product:stock.product},session,stillVisible);
+    }catch{result={status:'unavailable'};}
+    if(!stillVisible())return;
+    if(result.records?.length){
+      numberCell.textContent=result.records.map(record=>record.number||'—').join('\n');
+      dateCell.textContent=result.records.map(record=>record.date||'—').join('\n');
+    }else{
+      const messages={empty:'조회 결과 없음',unsupported:'조회 대상 아님',unavailable:'조회 실패'};
+      numberCell.textContent=messages[result.status]||'조회 결과 없음';
+      if(result.message)numberCell.title=result.message;
+    }
+  }
   function renderDetail(){
     const box=el('detail'),info=state.detail;
     if(!info){box.hidden=true;box.replaceChildren();return;}
@@ -183,16 +203,23 @@
     const stock=info.type==='stock',usage=line.usage;
     if(!stock&&usage.monthly===null){state.detail=null;box.hidden=true;box.replaceChildren();return;}
     const rows=stock?line.stockRows:usage.rows.slice().sort((a,b)=>b.date.localeCompare(a.date));
-    const fields=stock?['보관 지점','입고(생산)일','이력번호','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
+    const fields=stock?['보관 지점','입고(생산)일','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
     box.hidden=false;
     const detailTitle=stock?(line.wholeItemStock?'품목 전체 재고':'현재 비축재고'):'평균 월사용량 산출 내역';
     const formula=stock?'':usage.start+' ~ '+usage.end+' · 출고 합계 '+qty(usage.total)+' kg ÷ '+
       (usage.mode==='projected'?usage.days+'일 × 30일':'2개월')+' = '+qty(usage.monthly)+' kg/월';
     box.innerHTML='<div class="ws-list-head"><strong>'+esc(line.spec.trader+' · '+line.spec.material+' · '+detailTitle)+'</strong>'+btn('close-detail','닫기')+
-      '</div>'+(formula?'<p class="ws-rule-scope">'+esc(formula)+'</p>':'')+'<div class="ws-table-wrap"><table><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
-      rows.map(r=>'<tr>'+ (stock?[location(r),r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
+      '</div>'+(formula?'<p class="ws-rule-scope">'+esc(formula)+'</p>':'')+'<div class="ws-table-wrap"><table'+(stock?' class="ws-stock-detail"':'')+'><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(r=>'<tr>'+ (stock?[location(r),r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),'조회 중…','—',r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
         [r.date,r.trader,lotText(r),r.stockNote||'—',number(r.boxCount),number(r.weight)+' kg']).map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+
-      (rows.length?'':'<tr><td colspan="6" class="ws-empty">해당 내역이 없습니다.</td></tr>')+'</tbody></table></div>';
+      (rows.length?'':'<tr><td colspan="'+fields.length+'" class="ws-empty">해당 내역이 없습니다.</td></tr>')+'</tbody></table></div>'+
+      (stock?'<p class="ws-rule-scope">수입육 선하증권번호·수입연월일은 <a href="https://www.meatwatch.go.kr/" target="_blank" rel="noopener noreferrer">미트워치</a>, 국내산 등급판정서 확인서번호·발급일자는 <a href="https://www.data.go.kr/data/15057101/openapi.do" target="_blank" rel="noopener noreferrer">축산물품질평가원</a>에서 조회합니다.</p>':'');
+    if(stock&&rows.length){
+      const product=state.data.products.find(p=>String(p.id)===String(line.spec.sales_product_id));
+      const defaultOrigin=product?.origin||line.spec.origin||'';
+      const tableRows=box.querySelector('tbody').rows;
+      rows.forEach((row,index)=>fillStockDocuments(tableRows[index],row,defaultOrigin,state.session));
+    }
   }
   function renderIssues(){
     const list=state.report?.issues||[],card=el('issues-card'),box=el('issues');

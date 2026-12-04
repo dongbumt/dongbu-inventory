@@ -4,6 +4,7 @@ interface LookupRequest {
   sessionToken?: string;
   traceNo?: string;
   permissionAction?: "create" | "update";
+  purpose?: "welstory-stock-documents";
 }
 
 interface ErpSession {
@@ -16,6 +17,7 @@ interface ErpSession {
   };
   permissions?: Array<{
     menuCode?: string;
+    canView?: boolean;
     canCreate?: boolean;
     canUpdate?: boolean;
   }>;
@@ -70,6 +72,61 @@ function permissionGranted(session: ErpSession, action: "create" | "update") {
   return action === "update" ? row?.canUpdate === true : row?.canCreate === true;
 }
 
+type MeatwatchResult = Record<string, unknown>;
+
+async function fetchMeatwatch(systemId: string, traceNo: string, signal: AbortSignal, bundle = false) {
+  const method = bundle ? "selectDistbHistInfoWsrvList" : "selectDistbHistInfoWsrvDetail";
+  const url = `https://www.meatwatch.go.kr/rest/${method}/${encodeURIComponent(systemId)}/${encodeURIComponent(traceNo)}/list.do`;
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { Accept: "application/json" }, signal });
+  } catch {
+    throw new Error(signal.aborted ? "MeatWatch 조회 시간이 초과되었습니다." : "MeatWatch 서버에 연결하지 못했습니다.");
+  }
+  if (!response.ok) throw new Error(`MeatWatch 조회 오류 (${response.status})`);
+  let data: MeatwatchResult;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("MeatWatch 응답 형식을 확인할 수 없습니다.");
+  }
+  const code = String(data?.returnCode ?? "");
+  if (code === "-401") return null; // Official response for a number with no records.
+  if (code !== "0") throw new Error("MeatWatch에서 조회를 처리하지 못했습니다. 조회 서비스 설정을 확인해주세요.");
+  return data;
+}
+
+async function stockDocuments(systemId: string, traceNo: string, signal: AbortSignal) {
+  let members = [traceNo];
+  if (traceNo.length === 24) {
+    const bundle = await fetchMeatwatch(systemId, traceNo, signal, true);
+    if (!bundle) return [];
+    const detail = bundle.bundleDetailVO as { bundleNo?: string } | null;
+    if (detail?.bundleNo !== traceNo || !Array.isArray(bundle.bundleListVO)) {
+      throw new Error("MeatWatch 묶음번호 조회 응답을 확인할 수 없습니다.");
+    }
+    members = [...new Set<string>(bundle.bundleListVO.map((row) => cleanTraceNo(row?.distbIdntfcNo)))];
+    if (members.some((member) => !/^\d{12}$/.test(member))) {
+      throw new Error("MeatWatch 묶음 구성 이력번호를 확인할 수 없습니다.");
+    }
+  }
+  const documents = new Map<string, { number: string; date: string }>();
+  for (let index = 0; index < members.length; index += 4) {
+    await Promise.all(members.slice(index, index + 4).map(async (member) => {
+      const row = await fetchMeatwatch(systemId, member, signal);
+      if (!row && members.length === 1) return;
+      if (!row || cleanTraceNo(row.distbIdntfcNo) !== member) {
+        throw new Error("MeatWatch에서 요청한 이력번호를 확인할 수 없습니다.");
+      }
+      // DistbHistInfoWsrvVO: blNo = 선하증권번호, applyDt = 수입일자.
+      const number = String(row.blNo ?? "").trim();
+      const date = isoDate(row.applyDt);
+      if (number || date) documents.set(JSON.stringify([number, date]), { number, date });
+    }));
+  }
+  return [...documents.values()].sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders(req) });
@@ -86,6 +143,7 @@ Deno.serve(async (req) => {
 
   const sessionToken = String(payload.sessionToken || "").trim();
   const traceNo = cleanTraceNo(payload.traceNo);
+  const isStockLookup = payload.purpose === "welstory-stock-documents";
   const permissionAction = payload.permissionAction === "update" ? "update" : "create";
   if (!sessionToken) return json(req, 401, { error: "개인 사용자 로그인이 필요합니다." });
   if (!/^[0-9A-Z]{10,30}$/.test(traceNo)) {
@@ -96,7 +154,7 @@ Deno.serve(async (req) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const systemId = String(Deno.env.get("MEATWATCH_SYS_ID") || "").trim();
-  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+  if (!supabaseUrl || !anonKey || (!isStockLookup && !serviceRoleKey)) {
     return json(req, 503, { error: "ERP 서버 설정을 확인해주세요." });
   }
   if (!systemId) {
@@ -113,42 +171,25 @@ Deno.serve(async (req) => {
   if (sessionError || session.ok !== true) {
     return json(req, 401, { error: "개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요." });
   }
-  if (!permissionGranted(session, permissionAction)) {
+  if (isStockLookup && !session.permissions?.some((row) => row.menuCode === "welstory_management" && row.canView === true)) {
+    return json(req, 403, { error: "삼성 거래처·품목 재고를 조회할 권한이 없습니다." });
+  }
+  if (!isStockLookup && !permissionGranted(session, permissionAction)) {
     return json(req, 403, { error: "거래내역을 입력하거나 수정할 권한이 없습니다." });
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  let response: Response;
+  const signal = AbortSignal.timeout(15000);
+  let source: MeatwatchResult | null;
   try {
-    const endpoint = `https://www.meatwatch.go.kr/rest/selectDistbHistInfoWsrvDetail/${encodeURIComponent(systemId)}/${encodeURIComponent(traceNo)}/list.do`;
-    response = await fetch(endpoint, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      redirect: "follow",
-      signal: controller.signal,
-    });
+    if (isStockLookup) {
+      const documents = await stockDocuments(systemId, traceNo, signal);
+      return json(req, 200, { ok: true, traceNo, documents });
+    }
+    source = await fetchMeatwatch(systemId, traceNo, signal);
   } catch (error) {
-    const message = error instanceof DOMException && error.name === "AbortError"
-      ? "MeatWatch 조회 시간이 초과되었습니다."
-      : "MeatWatch 서버에 연결하지 못했습니다.";
-    return json(req, 502, { error: message });
-  } finally {
-    clearTimeout(timeout);
+    return json(req, 502, { error: error instanceof Error ? error.message : "MeatWatch 조회에 실패했습니다." });
   }
-  if (!response.ok) {
-    return json(req, 502, { error: `MeatWatch 조회 오류 (${response.status})` });
-  }
-
-  let source: Record<string, unknown>;
-  try {
-    source = await response.json();
-  } catch {
-    return json(req, 502, { error: "MeatWatch 응답 형식을 확인할 수 없습니다." });
-  }
-  if (String(source.returnCode ?? "") !== "0") {
-    return json(req, 404, { error: String(source.returnMsg || "조회 결과가 없습니다.") });
-  }
+  if (!source) return json(req, 404, { error: "조회 결과가 없습니다." });
   const sourceBeginDate = isoDate(source.prcssBeginDe);
   const sourceEndDate = isoDate(source.prcssEndDe);
   const validProcessDates = [sourceBeginDate, sourceEndDate].filter(Boolean).sort();

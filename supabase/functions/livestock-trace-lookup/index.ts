@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse";
+type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse" | "welstory-stock-documents";
 
 interface LookupRequest {
   sessionToken?: string;
@@ -112,12 +112,7 @@ function serviceKeyValue(value: string) {
   }
 }
 
-async function fetchOption(serviceKey: string, traceNo: string, optionNo: number, signal: AbortSignal): Promise<OptionResult> {
-  const endpoint = new URL("http://data.ekape.or.kr/openapi-data/service/user/animalTrace/traceNoSearch");
-  endpoint.searchParams.set("serviceKey", serviceKeyValue(serviceKey));
-  endpoint.searchParams.set("traceNo", traceNo);
-  endpoint.searchParams.set("optionNo", String(optionNo));
-
+async function fetchEkapeRows(endpoint: URL, optionNo: number, signal: AbortSignal): Promise<OptionResult> {
   let response: Response;
   try {
     response = await fetch(endpoint, {
@@ -140,6 +135,14 @@ async function fetchOption(serviceKey: string, traceNo: string, optionNo: number
   return { ok: code === "00" && rows.length > 0, optionNo, code, message, rows };
 }
 
+function fetchOption(serviceKey: string, traceNo: string, optionNo: number, signal: AbortSignal) {
+  const endpoint = new URL("http://data.ekape.or.kr/openapi-data/service/user/animalTrace/traceNoSearch");
+  endpoint.searchParams.set("serviceKey", serviceKeyValue(serviceKey));
+  endpoint.searchParams.set("traceNo", traceNo);
+  endpoint.searchParams.set("optionNo", String(optionNo));
+  return fetchEkapeRows(endpoint, optionNo, signal);
+}
+
 async function fetchOptions(serviceKey: string, traceNo: string, optionNos: number[]) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
@@ -151,6 +154,9 @@ async function fetchOptions(serviceKey: string, traceNo: string, optionNos: numb
 }
 
 function permissionGranted(session: ErpSession, action: "create" | "update", purpose?: LookupPurpose) {
+  if (purpose === "welstory-stock-documents") {
+    return session.permissions?.some((row) => row.menuCode === "welstory_management" && row.canView === true);
+  }
   const menu = purpose === "work-order-slaughterhouse" ? "workorders"
     : purpose === "manual-label-slaughterhouse" ? "label" : "transactions";
   const row = (session.permissions || []).find((item) => item?.menuCode === menu);
@@ -190,6 +196,50 @@ function inferSpecies(rows: TraceRow[]) {
   return "";
 }
 
+// data.go.kr datasets 15057101 (issued certificates) and 15058923 (bundle members).
+function checkedDocumentRows(result: OptionResult): TraceRow[] {
+  if (result.code === "00" || result.code === "03") return result.rows;
+  if (result.code === "22") throw new Error("축산물품질평가원 API 일일 조회 한도에 도달했습니다.");
+  if (["20","30","31","32"].includes(result.code) || /서비스키|인증키|승인|권한/i.test(result.message)) {
+    throw new Error("축산물품질평가원 API 서비스키와 활용 승인을 확인해주세요.");
+  }
+  throw new Error("축산물품질평가원에서 확인서 정보를 조회하지 못했습니다.");
+}
+
+function domesticAnimalNo(traceNo: string) {
+  // Domestic cattle numbers can include the ISO country code 410.
+  return /^410\d{12}$/.test(traceNo) ? traceNo.slice(3) : traceNo;
+}
+
+async function gradeDocuments(traceNo: string, gradeKey: string, traceKey: string, signal: AbortSignal) {
+  const cattleBundle = traceNo.startsWith("L0");
+  let numbers = [domesticAnimalNo(traceNo)];
+  if (traceNo.startsWith("L") && !cattleBundle) {
+    const rows = checkedDocumentRows(await fetchOption(traceKey, traceNo, 9, signal));
+    const members = rows.filter(row => cleanTraceNo(row.lotNo) === traceNo);
+    numbers = distinct(members, ["pigNo", "histNo"]).map(cleanTraceNo).filter(no => /^\d{12}$/.test(no));
+  }
+  const documents = new Map<string, {number: string; date: string}>();
+  // Limit simultaneous public API calls for a bundle with many component animals.
+  for (let start = 0; start < numbers.length; start += 4) {
+    const groups = await Promise.all(numbers.slice(start, start+4).map(async (number) => {
+      const operation = cattleBundle ? "cattleLotIssueNo" : /^[235]/.test(number) ? "poultryIssueNo" : "issueNo";
+      const field = cattleBundle ? "lotNo" : "animalNo";
+      const url = new URL("http://data.ekape.or.kr/openapi-data/service/user/grade/confirm/" + operation);
+      url.searchParams.set("serviceKey", serviceKeyValue(gradeKey));
+      url.searchParams.set(field, number);
+      const rows = checkedDocumentRows(await fetchEkapeRows(url, 0, signal));
+      return rows.filter(row => domesticAnimalNo(cleanTraceNo(row[field])) === number);
+    }));
+    for (const row of groups.flat()) {
+      const number = (row.issueNo || "").trim();
+      const date = isoDate(row.issueDate);
+      if (number || date) documents.set(number+"|"+date, {number, date});
+    }
+  }
+  return [...documents.values()];
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
   if (req.method !== "POST") return json(req, 405, { error: "POST 요청만 지원합니다." });
@@ -203,27 +253,33 @@ Deno.serve(async (req) => {
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)
     || (payload.purpose !== undefined && payload.purpose !== "work-order-slaughterhouse"
-      && payload.purpose !== "manual-label-slaughterhouse")) {
+      && payload.purpose !== "manual-label-slaughterhouse" && payload.purpose !== "welstory-stock-documents")) {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
   }
 
   const purpose = payload.purpose;
+  const stockDocuments = purpose === "welstory-stock-documents";
   const sessionToken = String(payload.sessionToken || "").trim();
   const traceNo = cleanTraceNo(payload.traceNo);
-  const speciesHint = purpose || payload.speciesHint === "cattle" ? "cattle" : payload.speciesHint === "pig" ? "pig" : "";
+  const speciesHint = purpose === "work-order-slaughterhouse" || purpose === "manual-label-slaughterhouse" ? "cattle" : payload.speciesHint;
   const permissionAction = purpose !== "manual-label-slaughterhouse" && payload.permissionAction === "update" ? "update" : "create";
   if (!sessionToken) return json(req, 401, { error: "개인 사용자 로그인이 필요합니다." });
   if (!/^[0-9A-Z]{12,30}$/.test(traceNo)) {
     return json(req, 400, { error: "국내산 소·돼지 이력번호 또는 묶음번호를 확인해주세요." });
   }
-  if (!speciesHint) return json(req, 400, { error: "품목의 육종 정보를 확인해주세요." });
+  if (stockDocuments && !/^(?:\d{12}|410\d{12}|L\d{14})$/.test(traceNo)) {
+    return json(req, 400, { error: "국내산 이력번호 또는 묶음번호 형식을 확인해주세요." });
+  }
+  if (!stockDocuments && speciesHint !== "cattle" && speciesHint !== "pig") {
+    return json(req, 400, { error: "품목의 육종 정보를 확인해주세요." });
+  }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const traceServiceKey = String(Deno.env.get("EKAPE_TRACE_SERVICE_KEY") || "").trim();
   if (!supabaseUrl || !anonKey || !serviceRoleKey) return json(req, 503, { error: "ERP 서버 설정을 확인해주세요." });
-  if (!traceServiceKey) {
+  if (!stockDocuments && !traceServiceKey) {
     return json(req, 503, { error: "축산물이력제 공공데이터 서비스키가 설정되지 않았습니다." });
   }
 
@@ -240,8 +296,26 @@ Deno.serve(async (req) => {
   if (!permissionGranted(session, permissionAction, purpose)) {
     const error = purpose === "work-order-slaughterhouse" ? "작업지시를 등록하거나 수정할 권한이 없습니다."
       : purpose === "manual-label-slaughterhouse" ? "라벨을 출력할 권한이 없습니다."
+      : stockDocuments ? "삼성 거래처·품목 재고 조회 권한이 없습니다."
       : "거래내역을 입력하거나 수정할 권한이 없습니다.";
     return json(req, 403, { error });
+  }
+
+  if (stockDocuments) {
+    const gradeKey = Deno.env.get("EKAPE_GRADE_SERVICE_KEY")?.trim() || traceServiceKey;
+    if (!gradeKey || (!traceServiceKey && traceNo.startsWith("L") && !traceNo.startsWith("L0"))) {
+      return json(req, 503, { error: "축산물품질평가원 API 서비스키 설정을 확인해주세요." });
+    }
+    const signal = AbortSignal.timeout(20000);
+    try {
+      const documents = await gradeDocuments(traceNo, gradeKey, traceServiceKey, signal);
+      return json(req, 200, { ok: true, traceNo, documents });
+    } catch (error) {
+      const message = signal.aborted ? "축산물품질평가원 확인서 조회 시간이 초과되었습니다."
+        : error instanceof Error && error.message.startsWith("축산물품질평가원") ? error.message
+        : "축산물품질평가원 확인서를 조회하지 못했습니다.";
+      return json(req, 502, { error: message });
+    }
   }
 
   let optionResults: OptionResult[];

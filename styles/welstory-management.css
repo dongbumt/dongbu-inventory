@@ -25,6 +25,7 @@
 .ws-table-wrap{overflow-x:auto;width:100%;max-height:65vh}
 .ws-table-wrap table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px}
 .ws-overview{min-width:880px}
+.ws-stock-detail td:nth-child(4),.ws-stock-detail td:nth-child(5){white-space:pre;line-height:1.6}
 .ws-table-wrap th,.ws-table-wrap td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
 .ws-table-wrap th{position:sticky;top:0;background:#f4f5f6;z-index:1;font-size:11px;color:#475569;white-space:nowrap}
 .ws-table-wrap td small{display:block;font-size:11px;line-height:1.5;color:#64748b}
