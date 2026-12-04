@@ -4,7 +4,7 @@ interface LookupRequest {
   sessionToken?: string;
   traceNo?: string;
   permissionAction?: "create" | "update";
-  purpose?: "welstory-stock-documents";
+  purpose?: "welstory-stock-documents" | "inventory-stock-documents";
 }
 
 interface ErpSession {
@@ -141,9 +141,16 @@ Deno.serve(async (req) => {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
   }
 
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
+  }
+  const stockMenu = payload.purpose === "inventory-stock-documents" ? "stock"
+    : payload.purpose === "welstory-stock-documents" ? "welstory_management" : null;
+  if (payload.purpose !== undefined && !stockMenu) {
+    return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
+  }
   const sessionToken = String(payload.sessionToken || "").trim();
   const traceNo = cleanTraceNo(payload.traceNo);
-  const isStockLookup = payload.purpose === "welstory-stock-documents";
   const permissionAction = payload.permissionAction === "update" ? "update" : "create";
   if (!sessionToken) return json(req, 401, { error: "개인 사용자 로그인이 필요합니다." });
   if (!/^[0-9A-Z]{10,30}$/.test(traceNo)) {
@@ -154,7 +161,7 @@ Deno.serve(async (req) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const systemId = String(Deno.env.get("MEATWATCH_SYS_ID") || "").trim();
-  if (!supabaseUrl || !anonKey || (!isStockLookup && !serviceRoleKey)) {
+  if (!supabaseUrl || !anonKey || (!stockMenu && !serviceRoleKey)) {
     return json(req, 503, { error: "ERP 서버 설정을 확인해주세요." });
   }
   if (!systemId) {
@@ -171,17 +178,18 @@ Deno.serve(async (req) => {
   if (sessionError || session.ok !== true) {
     return json(req, 401, { error: "개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요." });
   }
-  if (isStockLookup && !session.permissions?.some((row) => row.menuCode === "welstory_management" && row.canView === true)) {
-    return json(req, 403, { error: "삼성 거래처·품목 재고를 조회할 권한이 없습니다." });
+  if (stockMenu && !session.permissions?.some((row) => row.menuCode === stockMenu && row.canView === true)) {
+    const error = stockMenu === "stock" ? "재고현황 조회 권한이 없습니다." : "삼성 거래처·품목 재고를 조회할 권한이 없습니다.";
+    return json(req, 403, { error });
   }
-  if (!isStockLookup && !permissionGranted(session, permissionAction)) {
+  if (!stockMenu && !permissionGranted(session, permissionAction)) {
     return json(req, 403, { error: "거래내역을 입력하거나 수정할 권한이 없습니다." });
   }
 
   const signal = AbortSignal.timeout(15000);
   let source: MeatwatchResult | null;
   try {
-    if (isStockLookup) {
+    if (stockMenu) {
       const documents = await stockDocuments(systemId, traceNo, signal);
       return json(req, 200, { ok: true, traceNo, documents });
     }

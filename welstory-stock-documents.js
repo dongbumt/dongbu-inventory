@@ -5,10 +5,10 @@
   const queue = [];
   let session = '', active = 0;
 
-  function canRead(token){
+  function canRead(token, menu){
     const auth = root.DBMTAuth;
     return Boolean(token && auth?.getSessionToken() === token && auth.isPersonal() &&
-      auth.can('welstory_management','view'));
+      auth.can(menu,'view'));
   }
 
   function drain(){
@@ -19,8 +19,10 @@
     }
   }
 
-  async function lookup(row, token, isCurrent = ()=>true){
-    if(!canRead(token)) return {status:'unavailable',records:[],message:'삼성 비축재고 조회 권한을 확인해주세요.'};
+  async function lookup(menu, row, token, isCurrent = ()=>true){
+    const inventory = menu === 'stock';
+    if(!canRead(token,menu)) return {status:'unavailable',records:[],message:inventory
+      ? '재고현황 조회 권한을 확인해주세요.' : '삼성 비축재고 조회 권한을 확인해주세요.'};
     if(session !== token){
       session = token;
       cache.clear();
@@ -34,7 +36,7 @@
       return {status:'unsupported',records:[]};
     }
     const endpoint = domestic ? 'livestock-trace-lookup' : 'meatwatch-lookup';
-    const key = endpoint+'/'+traceNo;
+    const key = menu+'/'+endpoint+'/'+traceNo;
     const cached = cache.get(key);
     if(cached && cached.expires > Date.now()) return cached.result;
     const existing = pending.get(key);
@@ -49,12 +51,13 @@
     queue.push(async ()=>{
       let result = {status:'unavailable',records:[]};
       try{
-        if(canRead(token) && job.views.some(view=>view())){
-          const data = await root.sbFunctionRequest(endpoint,{sessionToken:token,traceNo,purpose:'welstory-stock-documents'});
+        if(canRead(token,menu) && job.views.some(view=>view())){
+          const purpose = inventory ? 'inventory-stock-documents' : 'welstory-stock-documents';
+          const data = await root.sbFunctionRequest(endpoint,{sessionToken:token,traceNo,purpose});
           if(data?.ok !== true || !Array.isArray(data.documents)) throw new Error('이력조회 응답을 확인해주세요.');
-          if(canRead(token) && session === token){
+          if(canRead(token,menu) && session === token){
             const records = data.documents.filter(record=>record && (record.number || record.date));
-            result = {status:records.length ? 'found' : 'empty',records};
+            result = {status:records.length ? 'found' : 'empty',records:inventory && domestic ? records.slice(0,1) : records};
             if(cache.size >= 300) cache.delete(cache.keys().next().value);
             cache.set(key,{result,expires:Date.now()+(records.length ? 15 : 1)*60000});
           }
@@ -69,5 +72,6 @@
     drain();
     return job.promise;
   }
-  root.DBMTWelstoryStockDocuments = Object.freeze({lookup});
+  root.DBMTWelstoryStockDocuments = Object.freeze({lookup:lookup.bind(null,'welstory_management')});
+  root.DBMTStockDocuments = Object.freeze({lookup:lookup.bind(null,'stock')});
 })(globalThis);

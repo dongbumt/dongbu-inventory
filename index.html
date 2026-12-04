@@ -1523,6 +1523,20 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   </div>
 </div>
 
+<dialog id="stock-documents-modal" class="edit-modal" aria-labelledby="stock-documents-title" style="margin:auto;border:0;">
+  <div class="section-header">
+    <h3 id="stock-documents-title" style="margin:0">이력번호 증빙 조회</h3>
+    <form method="dialog"><button id="stock-documents-close" class="btn btn-secondary btn-sm" autofocus>닫기</button></form>
+  </div>
+  <p id="stock-documents-context" style="margin:0 0 14px;overflow-wrap:anywhere;"></p>
+  <p id="stock-documents-status" role="status"></p>
+  <table id="stock-documents-table" hidden>
+    <thead><tr><th id="stock-documents-number" scope="col">발급번호</th><th id="stock-documents-date" scope="col">등록일자</th></tr></thead>
+    <tbody id="stock-documents-body"></tbody>
+  </table>
+  <p id="stock-documents-source" hidden style="margin-top:12px;font-size:12px;">자료 제공 · <a target="_blank" rel="noopener noreferrer"></a></p>
+</dialog>
+
 <div id="stock-adjust-modal" class="edit-modal-bg hidden">
   <div class="edit-modal" style="max-width:620px;">
     <h3>재고정리</h3>
@@ -7418,6 +7432,7 @@ async function showPage(id, btn){
     if(typeof toast === 'function') toast('이 메뉴를 조회할 권한이 없습니다.');
     return false;
   }
+  if(id !== 'p-stock') document.getElementById('stock-documents-modal')?.close();
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
   document.getElementById(id).classList.add('active');
@@ -13244,7 +13259,7 @@ function stockCanAdjustCurrent(){
 }
 
 function stockTableColspan(){
-  return stockCanAdjustCurrent() ? 17 : 16;
+  return stockPersonalCan('view') || stockCanAdjustCurrent() ? 17 : 16;
 }
 
 function setStockExportEnabled(enabled){
@@ -13342,6 +13357,8 @@ function runStockSearch(){
 function renderStock(){
   applyStockPermissionState();
   const canAdjustStock = stockCanAdjustCurrent();
+  const canViewDocuments = stockPersonalCan('view');
+  const showManagement = canViewDocuments || canAdjustStock;
   const canSetBoxBaseline = canAdjustStock && typeof DBMTAuth === 'object' && DBMTAuth.can('transactions','create');
   const filters = getStockQueryFilters();
   if(document.getElementById('stock-as-of-date')?.validity?.badInput) throw new Error('올바른 재고 기준일을 선택해주세요.');
@@ -13399,7 +13416,7 @@ function renderStock(){
 
   const b=document.getElementById('stock-body');
   if(!rows.length){
-    b.innerHTML=`<tr><td colspan="${canAdjustStock ? 17 : 16}" style="text-align:center;padding:20px;color:#888">항목 없음</td></tr>`;
+    b.innerHTML=`<tr><td colspan="${showManagement ? 17 : 16}" style="text-align:center;padding:20px;color:#888">항목 없음</td></tr>`;
     return;
   }
   b.innerHTML=rows.map((s,index)=>{
@@ -13412,6 +13429,8 @@ function renderStock(){
     const stkStyle=isMinus?'text-align:right;font-weight:700;color:#e74c3c':'text-align:right;font-weight:700';
     const rowBg=isMinus?'background:#fff5f5;':'';
     const detailButton=grouped?`<button type="button" class="stock-receipt-toggle" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">입고묶음 상세</button>`:'';
+    const lookupButton=canViewDocuments?`<button type="button" class="btn btn-secondary btn-sm stock-documents-btn" aria-haspopup="dialog" aria-controls="stock-documents-modal" title="이력번호 증빙 조회" onclick="openStockDocuments(${index})">조회</button>`:'';
+    const adjustButtons=!canAdjustStock?'':grouped?`<button type="button" class="btn btn-sm stock-adjust-btn" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">상세/정리</button>`:stockManagementButtons(s,canSetBoxBaseline);
     return `<tr style="${rowBg}">
       <td class="stock-col-location"><span class="stock-location-badge">${htmlEscape(DBMTStockLocations.label(s.stockLocation || STOCK_LOCATION_DEFAULT))}</span></td>
       <td>${htmlEscape(s.product||'')}${s.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(s.packunit)}</span>`:''}${detailButton}</td>
@@ -13429,8 +13448,8 @@ function renderStock(){
       <td style="text-align:right;font-weight:700;">${stockAmount?stockAmount.toLocaleString():'-'}</td>
       <td><span class="${cls}">${label}</span></td>
       <td class="stock-col-note">${htmlEscape(s.stockNote||'')}</td>
-      ${canAdjustStock ? `<td class="stock-col-manage">${grouped?`<button type="button" class="btn btn-sm stock-adjust-btn" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">상세/정리</button>`:stockManagementButtons(s,canSetBoxBaseline)}</td>` : ''}
-    </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,canSetBoxBaseline):''}`;
+      ${showManagement ? `<td class="stock-col-manage">${lookupButton}${adjustButtons}</td>` : ''}
+    </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,canSetBoxBaseline,showManagement):''}`;
   }).join('');
 }
 
@@ -13439,8 +13458,8 @@ function stockManagementButtons(s,canSetBoxBaseline){
   return `<button type="button" class="btn btn-sm stock-adjust-btn" onclick="openStockAdjust(${jsArg(s.product)},${jsArg(s.lot)},${jsArg(s.origin)},${Number(s.price)||0},${Number(s.stock)||0},${jsArg(s.proddate||'')},${jsArg(s.packunit||'')},${jsArg(s.stockLocation||STOCK_LOCATION_DEFAULT)},${jsArg(s.stockRowId||'')},${jsArg(s.stockNote||'')},${jsArg(DBMTStockReceiptView.displayDate(s))})">정리</button>${canSetBoxBaseline?` <button type="button" class="btn btn-sm btn-secondary" onclick="openStockBoxBaseline(${jsArg(boxIdentity)})">박스기준</button>`:''}`;
 }
 
-function renderStockReceiptDetails(s,index,canAdjust,canSetBoxes){
-  return `<tr id="stock-receipt-${index}" class="stock-receipt-details" hidden><td colspan="${canAdjust?17:16}">
+function renderStockReceiptDetails(s,index,canAdjust,canSetBoxes,showManagement){
+  return `<tr id="stock-receipt-${index}" class="stock-receipt-details" hidden><td colspan="${showManagement?17:16}">
     <div class="stock-receipt-caption">PDA 입고일 ${htmlEscape(s.inboundDate||'-')} · 원본 재고 ${s._inventoryStockRows.length}건${canAdjust?' · 아래 원본 재고별로 정리할 수 있습니다.':''}</div>
     <div class="stock-receipt-scroll"><table class="stock-receipt-table"><thead><tr><th>No.</th><th>총입고(KG)</th><th>총사용(KG)</th><th>총출고(KG)</th><th>조정(KG)</th><th>재고(KG)</th><th>박스수</th>${canAdjust?'<th>관리</th>':''}</tr></thead>
     <tbody>${s._inventoryStockRows.map((source,i)=>`<tr${DBMTStockReceiptView.hasNegative(source)?' class="stock-ng"':''}>
@@ -13464,8 +13483,69 @@ function stockPersonalCan(action){
 function applyStockPermissionState(){
   const canAdjust = stockCanAdjustCurrent();
   const head = document.getElementById('stock-manage-head');
-  if(head) head.style.display = canAdjust ? '' : 'none';
+  if(head) head.style.display = stockPersonalCan('view') || canAdjust ? '' : 'none';
+  const dialog = document.getElementById('stock-documents-modal');
+  if(dialog?.open && !dialog.lookupIsCurrent?.()) dialog.close();
   if(!canAdjust){ closeStockAdjust(); closeStockBoxBaseline(); }
+}
+
+async function openStockDocuments(index){
+  if(!stockPersonalCan('view')){ toast('재고현황 조회 권한이 없습니다.'); return; }
+  const row = stockQuerySnapshot?.rows[index];
+  if(!row){ toast('재고현황을 다시 조회해주세요.'); return; }
+
+  const dialog = document.getElementById('stock-documents-modal');
+  const status = document.getElementById('stock-documents-status');
+  const table = document.getElementById('stock-documents-table');
+  const body = document.getElementById('stock-documents-body');
+  const source = document.getElementById('stock-documents-source');
+  const token = DBMTAuth.getSessionToken();
+  const isCurrent = () => dialog.open && dialog.lookupIsCurrent === isCurrent && activePageId() === 'p-stock' &&
+    stockPersonalCan('view') && DBMTAuth.getSessionToken() === token;
+  dialog.lookupIsCurrent = isCurrent;
+  const context = document.getElementById('stock-documents-context');
+  dialog.onclose = () => {
+    if(dialog.open) return;
+    context.textContent = status.textContent = '';
+    body.replaceChildren();
+    dialog.lookupIsCurrent = dialog.onclose = null;
+  };
+  context.textContent = [row.product, row.origin, row.lot && '이력번호 ' + row.lot].filter(Boolean).join(' · ');
+  table.hidden = source.hidden = true;
+  body.replaceChildren();
+  status.textContent = row.lot ? '증빙을 조회하고 있습니다…' : '이 재고에는 이력번호가 등록되어 있지 않습니다.';
+  if(!dialog.open) dialog.showModal();
+  if(!row.lot) return;
+
+  let result;
+  try{
+    result = await DBMTStockDocuments.lookup(row, token, isCurrent);
+  }catch{
+    result = {status:'unavailable'};
+  }
+  if(!isCurrent()) return;
+  if(result.status === 'unsupported'){
+    status.textContent = '원산지와 이력번호가 올바르게 등록되어 있는지 확인해주세요.';
+    return;
+  }
+  const domestic = normalizeOriginName(row.origin) === '국내산';
+  document.getElementById('stock-documents-number').textContent = domestic ? '발급번호(확인서번호)' : '발급번호(B/L)';
+  document.getElementById('stock-documents-date').textContent = domestic ? '등록일자(발급일자)' : '등록일자(수입연월일)';
+  const link = source.querySelector('a');
+  link.textContent = domestic ? '축산물품질평가원' : '미트워치';
+  link.href = domestic ? 'https://www.data.go.kr/data/15057101/openapi.do' : 'https://www.meatwatch.go.kr/';
+  source.hidden = false;
+  if(result.status !== 'found'){
+    status.textContent = result.status === 'empty' ? '이 이력번호에 등록된 증빙이 없습니다.' : '증빙을 불러오지 못했습니다. 잠시 후 다시 조회해주세요.';
+    return;
+  }
+  for(const record of result.records){
+    const tr = body.insertRow();
+    tr.insertCell().textContent = record.number || '—';
+    tr.insertCell().textContent = record.date || '—';
+  }
+  status.textContent = '';
+  table.hidden = false;
 }
 
 function openStockAdjust(product, lot, origin, price, stock, proddate='', packunit='', stockLocation='', stockRowId='', stockNote='', displayDate=''){
@@ -23943,7 +24023,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="product-specs.js?v=20261202welstory"></script>
 <script src="welstory-model.js?v=20261203usage1"></script>
 <script src="welstory-print.js?v=20261203print"></script>
-<script src="welstory-stock-documents.js?v=20261204stockdocs"></script>
+<script src="welstory-stock-documents.js?v=20261204inventorydocs"></script>
 <script src="welstory-management.js?v=20261204firstcert"></script>
 <script src="welstory-delivery-model.js?v=20261204weekend"></script>
 <script src="welstory-deliveries.js?v=20261204weekend"></script>

@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
-type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse" | "welstory-stock-documents";
+type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse"
+  | "welstory-stock-documents" | "inventory-stock-documents";
 
 interface LookupRequest {
   sessionToken?: string;
@@ -154,10 +155,14 @@ async function fetchOptions(serviceKey: string, traceNo: string, optionNos: numb
   }
 }
 
+function stockDocumentMenu(purpose?: LookupPurpose) {
+  return purpose === "inventory-stock-documents" ? "stock"
+    : purpose === "welstory-stock-documents" ? "welstory_management" : null;
+}
+
 function permissionGranted(session: ErpSession, action: "create" | "update", purpose?: LookupPurpose) {
-  if (purpose === "welstory-stock-documents") {
-    return session.permissions?.some((row) => row.menuCode === "welstory_management" && row.canView === true);
-  }
+  const stockMenu = stockDocumentMenu(purpose);
+  if (stockMenu) return session.permissions?.some((row) => row.menuCode === stockMenu && row.canView === true);
   const menu = purpose === "work-order-slaughterhouse" ? "workorders"
     : purpose === "manual-label-slaughterhouse" ? "label" : "transactions";
   const row = (session.permissions || []).find((item) => item?.menuCode === menu);
@@ -295,12 +300,12 @@ Deno.serve(async (req) => {
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)
     || (payload.purpose !== undefined && payload.purpose !== "work-order-slaughterhouse"
-      && payload.purpose !== "manual-label-slaughterhouse" && payload.purpose !== "welstory-stock-documents")) {
+      && payload.purpose !== "manual-label-slaughterhouse" && !stockDocumentMenu(payload.purpose))) {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
   }
 
   const purpose = payload.purpose;
-  const stockDocuments = purpose === "welstory-stock-documents";
+  const stockMenu = stockDocumentMenu(purpose);
   const sessionToken = String(payload.sessionToken || "").trim();
   const traceNo = cleanTraceNo(payload.traceNo);
   const speciesHint = purpose === "work-order-slaughterhouse" || purpose === "manual-label-slaughterhouse" ? "cattle" : payload.speciesHint;
@@ -309,10 +314,10 @@ Deno.serve(async (req) => {
   if (!/^[0-9A-Z]{12,30}$/.test(traceNo)) {
     return json(req, 400, { error: "국내산 소·돼지 이력번호 또는 묶음번호를 확인해주세요." });
   }
-  if (stockDocuments && !/^(?:\d{12}|410\d{12}|L\d{14})$/.test(traceNo)) {
+  if (stockMenu && !/^(?:\d{12}|410\d{12}|L\d{14})$/.test(traceNo)) {
     return json(req, 400, { error: "국내산 이력번호 또는 묶음번호 형식을 확인해주세요." });
   }
-  if (!stockDocuments && speciesHint !== "cattle" && speciesHint !== "pig") {
+  if (!stockMenu && speciesHint !== "cattle" && speciesHint !== "pig") {
     return json(req, 400, { error: "품목의 육종 정보를 확인해주세요." });
   }
 
@@ -320,8 +325,8 @@ Deno.serve(async (req) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const traceServiceKey = String(Deno.env.get("EKAPE_TRACE_SERVICE_KEY") || "").trim();
-  if (!supabaseUrl || !anonKey || !serviceRoleKey) return json(req, 503, { error: "ERP 서버 설정을 확인해주세요." });
-  if (!stockDocuments && !traceServiceKey) {
+  if (!supabaseUrl || !anonKey || (!stockMenu && !serviceRoleKey)) return json(req, 503, { error: "ERP 서버 설정을 확인해주세요." });
+  if (!stockMenu && !traceServiceKey) {
     return json(req, 503, { error: "축산물이력제 공공데이터 서비스키가 설정되지 않았습니다." });
   }
 
@@ -338,12 +343,13 @@ Deno.serve(async (req) => {
   if (!permissionGranted(session, permissionAction, purpose)) {
     const error = purpose === "work-order-slaughterhouse" ? "작업지시를 등록하거나 수정할 권한이 없습니다."
       : purpose === "manual-label-slaughterhouse" ? "라벨을 출력할 권한이 없습니다."
-      : stockDocuments ? "삼성 거래처·품목 재고 조회 권한이 없습니다."
+      : stockMenu === "stock" ? "재고현황 조회 권한이 없습니다."
+      : stockMenu === "welstory_management" ? "삼성 거래처·품목 재고 조회 권한이 없습니다."
       : "거래내역을 입력하거나 수정할 권한이 없습니다.";
     return json(req, 403, { error });
   }
 
-  if (stockDocuments) {
+  if (stockMenu) {
     const gradeKey = Deno.env.get("EKAPE_GRADE_SERVICE_KEY")?.trim() || traceServiceKey;
     if (!gradeKey || (!traceServiceKey && traceNo.startsWith("L") && !traceNo.startsWith("L0"))) {
       return json(req, 503, { error: "축산물품질평가원 API 서비스키 설정을 확인해주세요." });

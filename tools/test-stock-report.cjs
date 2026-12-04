@@ -17,7 +17,7 @@ const functions = ['stock-locations.js','stock-ledger.js','work-order-stock-grou
   'stockLedgerDateKey','parseOptionalBoxCount','boxCountDisplay','getStockMap','invalidateStockMap','htmlEscape','jsArg',
   'stockCanAdjustCurrent','stockTableColspan','setStockExportEnabled','getStockQueryFilters','stockQueryDescription',
   'showStockQueryState','markStockSearchPending','runStockSearch','resetStockAsOfDate','renderStock',
-  'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails',
+  'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','openStockDocuments',
   'stockPersonalCan','applyStockPermissionState','closeStockAdjust','closeStockBoxBaseline','openStockAdjust','saveStockAdjust',
   'getStockExportSnapshot','printStockReport','printStockCountSheet','exportStockCSV','stockSort'
 ].map(name => {
@@ -192,6 +192,78 @@ async function testLogic(){
   console.log('PASS: cutoff, inclusive dates, production, transfers, adjustments, cost/LOT buckets, cache isolation, filters, permissions, CSV, stale guards');
 }
 
+async function testStockDocuments(page){
+  await page.addScriptTag({path:path.join(repo,'welstory-stock-documents.js')});
+  await page.evaluate(()=>{
+    DBMTAuth.can=(menu,action)=>menu==='stock' && action==='view';
+    DBMTAuth.getSessionToken=()=>'viewer-session';
+    const receipts=[
+      ['가상 수입육','호주산','801000000001'], ['가상 국내육','국내산','L02610011234001'],
+      ['늦은 응답','호주산','801000000002'], ['빈 결과','미국산','801000000003'], ['번호 없음','국내산','']
+    ];
+    userTransactions=receipts.map(([product,origin,lot])=>({product,origin,lot,date:'2026-09-01',
+      type:'입고',stockLocation:'가공장',weight:10,price:1000}));
+    invalidateStockMap();
+    window.documentCalls=[];
+    window.sbFunctionRequest=async(endpoint,params)=>{
+      documentCalls.push({endpoint,...params});
+      if(params.traceNo==='801000000002') return new Promise(resolve=>{
+        window.releaseDocument=()=>resolve({ok:true,documents:[{number:'OLD-BL',date:'2026-01-01'}]});
+      });
+      const documents=params.traceNo==='801000000001' ? [
+        {number:'BL-ONE',date:'2026-04-16'}, {number:'BL-TWO',date:'2026-03-07'}
+      ] : params.traceNo==='L02610011234001' ? [
+        {number:'CERT-FIRST',date:''}, {number:'CERT-SECOND',date:'2026-05-09'}
+      ] : [];
+      return {ok:true,documents};
+    };
+  });
+  await page.locator('#stock-search').fill('');
+  await page.locator('#stock-search-btn').click();
+  const buttons=page.locator('#stock-body > tr > td:last-child .stock-documents-btn');
+  await buttons.first().waitFor();
+  assert.equal(await buttons.count(),5);
+  assert(await page.locator('#stock-manage-head').isVisible());
+  assert.equal(await page.locator('#stock-body .stock-adjust-btn').count(),0);
+  const open=product=>page.locator('#stock-body > tr').filter({hasText:product}).getByRole('button',{name:'조회',exact:true}).click();
+  const dialog=page.locator('#stock-documents-modal');
+  const records=dialog.locator('#stock-documents-body tr');
+  const close=()=>dialog.locator('#stock-documents-close').click();
+
+  await open('가상 수입육');
+  await records.getByText('BL-TWO',{exact:true}).waitFor();
+  assert((await dialog.locator('#stock-documents-context').innerText()).includes('801000000001'));
+  assert.deepEqual(await records.evaluateAll(rows=>rows.map(row=>[...row.cells].map(cell=>cell.innerText))),
+    [['BL-ONE','2026-04-16'],['BL-TWO','2026-03-07']]);
+  await close();
+  await open('늦은 응답');
+  await page.waitForFunction(()=>!!window.releaseDocument);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await open('가상 국내육');
+  await records.getByText('CERT-FIRST',{exact:true}).waitFor();
+  await page.evaluate(()=>releaseDocument());
+  assert.equal(await records.count(),1);
+  assert.equal(await records.locator('td').first().innerText(),'CERT-FIRST');
+  assert.match(await records.locator('td').nth(1).innerText(),/^[—-]$/);
+  assert.doesNotMatch(await dialog.innerText(),/OLD-BL|CERT-SECOND|2026-05-09/);
+  await close();
+  await open('빈 결과');
+  await dialog.locator('#stock-documents-status').getByText(/없/).waitFor();
+  assert.equal(await records.count(),0);
+  await close();
+  await open('번호 없음');
+  assert.match(await dialog.locator('#stock-documents-status').innerText(),/이력번호/);
+  await close();
+  const calls=await page.evaluate(()=>window.documentCalls);
+  assert.deepEqual(calls.map(call=>[call.endpoint,call.traceNo]),[
+    ['meatwatch-lookup','801000000001'],['meatwatch-lookup','801000000002'],
+    ['livestock-trace-lookup','L02610011234001'],['meatwatch-lookup','801000000003']
+  ]);
+  assert(calls.every(call=>call.purpose==='inventory-stock-documents' && call.sessionToken==='viewer-session'));
+  console.log('PASS: view-only stock documents, paired import records, first domestic certificate, missing trace, no data and stale dialog response');
+}
+
 async function testBrowser(){
   const {chromium} = require('playwright');
   const {PDFDocument} = require('pdf-lib');
@@ -247,6 +319,7 @@ async function testBrowser(){
     await page.waitForFunction(()=>!stockSearchDirty);
     assert.equal(await page.locator('#stock-as-of-date').inputValue(), '');
     assert.equal(await page.locator('.stock-adjust-btn').count(), 1);
+    await testStockDocuments(page);
 
     const ctx = harness();
     const report = ctx.window.DBMTStockReport;
