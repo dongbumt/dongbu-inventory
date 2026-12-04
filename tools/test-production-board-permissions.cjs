@@ -4,11 +4,11 @@ const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const auth=fs.readFileSync(path.join(root,'m02-auth.js'),'utf8');new vm.Script(auth);
 const source=name=>{const match=html.match(new RegExp('(?:async )?function '+name+'\\([^]*?\\n\\}'));assert(match,name);return match[0]};
-const nav=id=>{const match=html.match(new RegExp('<div\\b[^>]*\\bid="'+id+'"[^>]*>[\\s\\S]*?</div>'));assert(match,id);return match[0]};
+const navigation=html.match(/<nav class="nav-tabs">[\s\S]*?<\/nav>/)[0];
 const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><meta charset="utf-8">
     <header><button id="m02-user-button"></button><span id="m02-auth-mode-label"></span></header>
-    <nav><div class="nav-group" id="base-group">${nav('nav-schedule')}</div><div class="nav-group" id="production-group">${nav('nav-production-board-standalone')}${nav('nav-production-board')}</div></nav>
+    ${navigation}
     <main><div class="tab-panel active" id="p-schedule">일정관리</div><div class="tab-panel" id="p-production-board">
     <input id="production-board-view-date" type="date"><div id="production-board-view-status"></div></div></main>
     <script>
@@ -45,12 +45,11 @@ const server=http.createServer((req,res)=>{
     const assertHidden=async()=>{
       assert(await page.locator('#nav-production-board').isHidden());
       assert(await page.locator('#nav-production-board-standalone').isHidden());
-      assert(await page.locator('#production-group').isHidden());
+      assert(await page.locator('[data-nav-group="production"]').isHidden());
       assert.equal(await page.evaluate(()=>DBMTAuth.canOpenPage('p-production-board')),false);
     };
     await assertHidden();
     assert.equal(await page.evaluate(()=>DBMTAuth.openProductionBoard()),false);
-    await page.evaluate(()=>document.getElementById('nav-production-board-standalone').click());
     assert.equal(await page.evaluate(()=>__opened.length),0,'Hidden menu/programmatic calls must not open a new tab');
     assert.equal(await page.evaluate(()=>showPage('p-production-board')),false);
     assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-schedule');
@@ -58,10 +57,14 @@ const server=http.createServer((req,res)=>{
     assert.match(await page.locator('#production-board-view-status').innerText(),/조회 권한이 없습니다/);
     assert.equal(await page.evaluate(()=>__calls.filter(call=>call.name==='dbmt_erp_get_production_board').length),0);
     await switchPermissions([{menuCode:'production_board',canView:true,canCreate:false,canDelete:false}]);
-    assert(await page.locator('#nav-production-board').isVisible());assert(await page.locator('#nav-production-board-standalone').isVisible());
-    assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-production-board');
-    assert.equal(await page.evaluate(()=>__opened.length),0,'Board-only login must select its ERP panel rather than auto-open the dedicated screen');
-    await page.locator('#nav-production-board-standalone').click();
+    assert(await page.locator('[data-nav-group="production"]').isHidden());
+    assert.equal(await page.locator('.tab-panel.active').count(),0);
+    assert.equal(await page.evaluate(()=>__opened.length),0);
+    await switchPermissions([{menuCode:'schedule',canView:true},{menuCode:'production',canView:true},{menuCode:'production_board',canView:true}]);
+    assert(await page.locator('#nav-production').isVisible());
+    assert.equal(await page.locator('#nav-production-board, #nav-production-board-standalone').count(),0);
+    assert.equal(await page.evaluate(()=>showPage('p-production-board')),true);
+    await page.evaluate(()=>{DBMTAuth.openProductionBoard()});
     assert.deepEqual(await page.evaluate(()=>__opened[0]),['production-board.html?v=20260831board9','_blank','noopener']);
     await page.evaluate(()=>loadProductionBoardPage());
     assert.equal(await page.evaluate(()=>__calls.filter(call=>call.name==='dbmt_erp_get_production_board').length),1);
