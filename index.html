@@ -8692,6 +8692,7 @@ function renderTxnStockPicker(resetSelection=false){
   const origin = document.getElementById('tsp-search-origin')?.value || '';
   const location = document.getElementById('tsp-search-location')?.value || '';
   const productionInput = isProductionInputStockPicker();
+  const bulkOutbound = Boolean(txnStockPickerTargetInput?.closest?.('#bulk-outbound-tbody > tr'));
   const filtered = getTxnStockPickerOptions()
     .filter(stock=>{
       if(!allQ) return true;
@@ -8702,7 +8703,14 @@ function renderTxnStockPicker(resetSelection=false){
     .filter(stock=>!lotQ || bulkOutboundSearchKey(stock.lot || '').includes(lotQ))
     .filter(stock=>!origin || sameOriginText(stock.origin, origin))
     .filter(stock=>!location || stockLocationKey(stock.stockLocation) === stockLocationKey(location))
-    .sort((a,b)=>String(a.product||'').localeCompare(String(b.product||''),'ko') || String(a.lot||'').localeCompare(String(b.lot||''),'ko') || stockPickerDisplayDate(a).localeCompare(stockPickerDisplayDate(b)) || (Number(a.price)||0) - (Number(b.price)||0));
+    .sort((a,b)=>{
+      const productOrder = String(a.product||'').localeCompare(String(b.product||''),'ko');
+      if(productOrder) return productOrder;
+      const dateA = stockPickerDisplayDate(a);
+      const dateB = stockPickerDisplayDate(b);
+      if(bulkOutbound) return Number(!dateA) - Number(!dateB) || dateA.localeCompare(dateB);
+      return String(a.lot||'').localeCompare(String(b.lot||''),'ko') || dateA.localeCompare(dateB) || (Number(a.price)||0) - (Number(b.price)||0);
+    });
   const previousKey = !resetSelection && txnStockPickerRows[txnStockPickerIndex]?.key;
   txnStockPickerRows = filtered;
   txnStockPickerIndex = previousKey === undefined ? (filtered.length ? 0 : -1) : filtered.findIndex(stock=>stock.key === previousKey);

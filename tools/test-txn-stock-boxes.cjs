@@ -101,6 +101,24 @@ assert.equal(rowFields.get('.bulk-out-box-count').value,'12');
 context.selectBulkOutboundStock(input,'B');
 assert.equal(rowFields.get('.bulk-out-box-count').value,'');
 
+const newer = {...stockA,key:'newer',lot:'LOT-A',source:'입고',inboundDate:'2026-12-03',proddate:'2026-11-01'};
+const older = {...stockA,key:'older',lot:'LOT-Z',source:'생산입고',inboundDate:'2026-12-04',proddate:'2026-11-24'};
+const sameDate = {...newer,key:'same-date',lot:'LOT-0',price:900};
+const undated = {...stockA,key:'undated',lot:'LOT-00',proddate:''};
+const firstProduct = {...newer,key:'first-product',product:'갈비살',inboundDate:'2026-12-10'};
+const existingStocks = context.stocks;
+context.stocks = [newer,sameDate,undated,older,firstProduct];
+context.txnStockPickerTargetInput = {closest:selector=>selector==='#bulk-outbound-tbody > tr' ? row : null};
+context.renderTxnStockPicker(true);
+assert.deepEqual(Array.from(context.txnStockPickerRows, stock=>stock.key),
+  ['first-product','older','newer','same-date','undated'],
+  'Bulk outbound sorts by product then the displayed date, with equal dates stable and undated rows last');
+context.txnStockPickerTargetInput = null;
+context.renderTxnStockPicker(true);
+const singleOrder = Array.from(context.txnStockPickerRows, stock=>stock.key);
+assert(singleOrder.indexOf('newer') < singleOrder.indexOf('older'), 'Single outbound retains its existing lot priority');
+context.stocks = existingStocks;
+
 context.txnStockPickerTargetInput = {dataset:{pickerContext:'production-input'}};
 context.refreshTxnStockPickerColumns();
 assert.match(elements.get('tsp-result-head').innerHTML, /<th>현재고<\/th><th>박스수<\/th>/);
@@ -149,4 +167,4 @@ context.renderProdInputStockSuggestions(1);
 assert.match(elements.get('prod-in-results-1').innerHTML, /"A","","",12\)/);
 assert.match(elements.get('prod-in-results-1').innerHTML, /"B","","",null\)/);
 
-console.log('PASS: stock picker box display and autofill in transactions and production input');
+console.log('PASS: bulk outbound stock order, stock picker box display and autofill');
