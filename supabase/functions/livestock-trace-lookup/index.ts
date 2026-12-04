@@ -135,11 +135,12 @@ async function fetchEkapeRows(endpoint: URL, optionNo: number, signal: AbortSign
   return { ok: code === "00" && rows.length > 0, optionNo, code, message, rows };
 }
 
-function fetchOption(serviceKey: string, traceNo: string, optionNo: number, signal: AbortSignal) {
+function fetchOption(serviceKey: string, traceNo: string, optionNo: number, signal: AbortSignal, corpNo = "") {
   const endpoint = new URL("http://data.ekape.or.kr/openapi-data/service/user/animalTrace/traceNoSearch");
   endpoint.searchParams.set("serviceKey", serviceKeyValue(serviceKey));
   endpoint.searchParams.set("traceNo", traceNo);
   endpoint.searchParams.set("optionNo", String(optionNo));
+  if (corpNo) endpoint.searchParams.set("corpNo", corpNo);
   return fetchEkapeRows(endpoint, optionNo, signal);
 }
 
@@ -197,10 +198,14 @@ function inferSpecies(rows: TraceRow[]) {
 }
 
 // data.go.kr datasets 15057101 (issued certificates) and 15058923 (bundle members).
+function providerAccessDenied(result: OptionResult) {
+  return ["20","30","31","32"].includes(result.code) || /서비스키|인증키|승인|권한/i.test(result.message);
+}
+
 function checkedDocumentRows(result: OptionResult): TraceRow[] {
   if (result.code === "00" || result.code === "03") return result.rows;
   if (result.code === "22") throw new Error("축산물품질평가원 API 일일 조회 한도에 도달했습니다.");
-  if (["20","30","31","32"].includes(result.code) || /서비스키|인증키|승인|권한/i.test(result.message)) {
+  if (providerAccessDenied(result)) {
     throw new Error("축산물품질평가원 API 서비스키와 활용 승인을 확인해주세요.");
   }
   throw new Error("축산물품질평가원에서 확인서 정보를 조회하지 못했습니다.");
@@ -211,31 +216,68 @@ function domesticAnimalNo(traceNo: string) {
   return /^410\d{12}$/.test(traceNo) ? traceNo.slice(3) : traceNo;
 }
 
-async function gradeDocuments(traceNo: string, gradeKey: string, traceKey: string, signal: AbortSignal) {
-  const cattleBundle = traceNo.startsWith("L0");
-  let numbers = [domesticAnimalNo(traceNo)];
-  if (traceNo.startsWith("L") && !cattleBundle) {
-    const rows = checkedDocumentRows(await fetchOption(traceKey, traceNo, 9, signal));
-    const members = rows.filter(row => cleanTraceNo(row.lotNo) === traceNo);
-    numbers = distinct(members, ["pigNo", "histNo"]).map(cleanTraceNo).filter(no => /^\d{12}$/.test(no));
+async function bundleMembers(traceNo: string, key: string, signal: AbortSignal) {
+  const poultry = !/^L[01]/.test(traceNo);
+  const field = poultry ? "histNo" : traceNo.startsWith("L0") ? "cattleNo" : "pigNo";
+  const option = poultry ? 3 : 9;
+  const memberNumbers = (rows: TraceRow[]) => {
+    // Option 9 pig rows in EKAPE's guide have pigNo and omit the parent lotNo.
+    const matching = rows.filter(row => (!row.lotNo || cleanTraceNo(row.lotNo) === traceNo) &&
+      (!row.infoType || row.infoType === String(option)));
+    return [...new Set(distinct(matching, [field]).map(value => domesticAnimalNo(cleanTraceNo(value)))
+      .filter(value => /^\d{12}$/.test(value)))];
+  };
+  const detail = await fetchOption(key, traceNo, option, signal);
+  const needsCompany = !detail.ok && !providerAccessDenied(detail) && /사업자|corpNo/i.test(detail.message);
+  const numbers = needsCompany ? [] : memberNumbers(checkedDocumentRows(detail));
+  if (numbers.length || poultry) return numbers;
+
+  // Some lots require the packing company's number from the bundle header (option 8).
+  const basic = checkedDocumentRows(await fetchOption(key, traceNo, 8, signal));
+  const headers = basic.filter(row => cleanTraceNo(row.lotNo) === traceNo);
+  const companies = distinct(headers, ["corpNo"]);
+  if (companies.length > 1) throw new Error("축산물품질평가원에 같은 묶음번호의 포장업체가 여러 곳입니다.");
+  if (companies.length === 1) {
+    const matched = await fetchOption(key, traceNo, 9, signal, companies[0]);
+    return memberNumbers(checkedDocumentRows(matched));
   }
+  if (needsCompany) throw new Error("축산물품질평가원에서 묶음번호의 포장업체를 확인할 수 없습니다.");
+  return [];
+}
+
+function certificateResponse(number: string, key: string, signal: AbortSignal) {
+  const bundle = number.startsWith("L0");
+  const operation = bundle ? "cattleLotIssueNo" : /^[235]/.test(number) ? "poultryIssueNo" : "issueNo";
+  const url = new URL("http://data.ekape.or.kr/openapi-data/service/user/grade/confirm/" + operation);
+  url.searchParams.set("serviceKey", serviceKeyValue(key));
+  url.searchParams.set(bundle ? "lotNo" : "animalNo", number);
+  return fetchEkapeRows(url, 0, signal);
+}
+
+async function gradeDocuments(traceNo: string, gradeKey: string, traceKey: string, signal: AbortSignal) {
   const documents = new Map<string, {number: string; date: string}>();
-  // Limit simultaneous public API calls for a bundle with many component animals.
-  for (let start = 0; start < numbers.length; start += 4) {
-    const groups = await Promise.all(numbers.slice(start, start+4).map(async (number) => {
-      const operation = cattleBundle ? "cattleLotIssueNo" : /^[235]/.test(number) ? "poultryIssueNo" : "issueNo";
-      const field = cattleBundle ? "lotNo" : "animalNo";
-      const url = new URL("http://data.ekape.or.kr/openapi-data/service/user/grade/confirm/" + operation);
-      url.searchParams.set("serviceKey", serviceKeyValue(gradeKey));
-      url.searchParams.set(field, number);
-      const rows = checkedDocumentRows(await fetchEkapeRows(url, 0, signal));
-      return rows.filter(row => domesticAnimalNo(cleanTraceNo(row[field])) === number);
-    }));
-    for (const row of groups.flat()) {
+  function collect(result: OptionResult, field: string, requestedNo: string) {
+    for (const row of checkedDocumentRows(result)) {
+      if (domesticAnimalNo(cleanTraceNo(row[field])) !== requestedNo) continue;
       const number = (row.issueNo || "").trim();
       const date = isoDate(row.issueDate);
       if (number || date) documents.set(number+"|"+date, {number, date});
     }
+  }
+
+  if (traceNo.startsWith("L0")) {
+    const direct = await certificateResponse(traceNo, gradeKey, signal);
+    if (!providerAccessDenied(direct) || !traceKey) collect(direct, "lotNo", traceNo);
+    if (documents.size || !traceKey) return [...documents.values()];
+    // The cattle-bundle operation may need separate approval. Look up the declared
+    // animals with the integrated trace API and use the standard per-animal certificates.
+  }
+  const numbers = traceNo.startsWith("L") ? await bundleMembers(traceNo, traceKey, signal) : [domesticAnimalNo(traceNo)];
+  // Limit simultaneous public API calls for a bundle with many component animals.
+  for (let start = 0; start < numbers.length; start += 4) {
+    const group = numbers.slice(start, start+4);
+    const results = await Promise.all(group.map(number => certificateResponse(number, gradeKey, signal)));
+    results.forEach((result, index) => collect(result, "animalNo", group[index]));
   }
   return [...documents.values()];
 }
