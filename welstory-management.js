@@ -29,7 +29,7 @@
     const host=page();
     if(!host || host.dataset.welstoryReady)return;
     host.dataset.welstoryReady='1';
-    host.innerHTML='<div class="card ws-card"><div class="section-header"><div class="card-title"><div class="ct-bar"></div>삼성웰스토리</div>'+
+    host.innerHTML='<div class="card ws-card"><div class="section-header"><div class="card-title"><div class="ct-bar"></div>거래처,품목 재고</div>'+
       btn('refresh','새로고침')+'</div><div class="ws-filters">'+
       label('영업담당','<select data-ws-el="rep"></select>')+
       '<div class="ws-trader-field"><span id="ws-trader-label">거래처</span><details class="ws-trader-picker" data-ws-el="trader-picker">'+

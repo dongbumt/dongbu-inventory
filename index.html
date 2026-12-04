@@ -43,6 +43,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/production-schedule.css?v=20261020workorders1">
 <link rel="stylesheet" href="styles/product-specs.css?v=20261126stock1">
 <link rel="stylesheet" href="styles/welstory-management.css?v=20261203print">
+<link rel="stylesheet" href="styles/welstory-deliveries.css?v=20261204">
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
 <link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
@@ -425,11 +426,18 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-customer-ledger',this)" id="nav-customer-ledger">📒 거래처원장</div>
       <div class="nav-tab" onclick="showPage('p-product-ledger',this)" id="nav-product-ledger">📑 상품원장</div>
       <div class="nav-tab" onclick="showPage('p-stock',this)" id="nav-stock">📊 재고현황</div>
-      <div class="nav-tab" onclick="showPage('p-welstory-management',this)" id="nav-welstory-management"><img src="assets/welstory-menu-icon.png" width="16" height="16" alt=""> 삼성웰스토리</div>
       <div class="nav-tab" onclick="window.open('pda.html?v=20261201warehouses1','_blank');" id="nav-pda">📲 PDA 입출고</div>
       <div class="nav-tab" onclick="showPage('p-invoice',this)" id="nav-invoice">🧾 거래명세서</div>
       <div class="nav-tab" onclick="showPage('p-submaterials',this);" id="nav-submaterials">📦 부자재 관리</div>
       <div class="nav-tab" onclick="showPage('p-cold-storage-request',this)" id="nav-cold-storage-request">📠 냉동창고 요청</div>
+    </div>
+  </div>
+
+  <div class="nav-group" data-nav-group="welstory">
+    <button type="button" class="nav-group-title" onclick="toggleNavGroup(this)" aria-expanded="false">삼성웰스토리</button>
+    <div class="nav-group-items">
+      <div class="nav-tab" onclick="showPage('p-welstory-management',this)" id="nav-welstory-management"><img src="assets/welstory-menu-icon.png" width="16" height="16" alt=""> 거래처,품목 재고</div>
+      <div class="nav-tab" onclick="showPage('p-welstory-deliveries',this)" id="nav-welstory-deliveries">🚚 삼성 납품내역</div>
     </div>
   </div>
 
@@ -582,6 +590,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </div>
 
 <div class="tab-panel" id="p-welstory-management"></div>
+<div class="tab-panel" id="p-welstory-deliveries"></div>
 
 <div class="tab-panel" id="p-product-specs">
   <div class="card">
@@ -5506,6 +5515,9 @@ function renderPageById(id, reason='menu'){
         break;
       case 'p-welstory-management':
         asyncTask = reason==='menu' ? DBMTWelstoryManagement.load() : DBMTWelstoryManagement.refreshLocal();
+        break;
+      case 'p-welstory-deliveries':
+        asyncTask = DBMTWelstoryDeliveries.open(reason);
         break;
       case 'p-product-specs':
         asyncTask = DBMTProductSpecs.init();
@@ -23931,7 +23943,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="product-specs.js?v=20261202welstory"></script>
 <script src="welstory-model.js?v=20261203usage1"></script>
 <script src="welstory-print.js?v=20261203print"></script>
-<script src="welstory-management.js?v=20261203print"></script>
+<script src="welstory-management.js?v=20261204"></script>
+<script src="welstory-delivery-model.js?v=20261204"></script>
+<script src="welstory-deliveries.js?v=20261204"></script>
 <script src="expense-stores.js?v=20261013store1"></script>
 <script src="shiplog-print.js?v=20261015fit2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
@@ -23950,6 +23964,6 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="erp-raw-outbound-save.js?v=20261202"></script>
 <script src="bulk-transfer.js?v=20261201"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="m02-auth.js?v=20261202welstory"></script>
+<script src="m02-auth.js?v=20261204welstory"></script>
 </body>
 </html>

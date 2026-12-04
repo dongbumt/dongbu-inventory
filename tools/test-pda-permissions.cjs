@@ -4,13 +4,15 @@ const {chromium}=require('playwright');
 const repo=path.resolve(__dirname,'..'),artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-pda-permissions-'));
 const index=fs.readFileSync(path.join(repo,'index.html'),'utf8');
 const panel=index.slice(index.indexOf('<div class="tab-panel" id="p-access-control">'),index.indexOf('<div class="tab-panel" id="p-labelproducts">'));
-const nav=['nav-schedule','nav-distribution-products','nav-transactions','nav-stock','nav-pda','nav-welstory-management','nav-access-control'].map(id=>index.match(new RegExp(`<div\\b[^>]*\\bid="${id}"[^>]*>[\\s\\S]*?</div>`))[0]).join('\n');
+const nav=['nav-schedule','nav-distribution-products','nav-transactions','nav-stock','nav-pda','nav-access-control'].map(id=>index.match(new RegExp(`<div\\b[^>]*\\bid="${id}"[^>]*>[\\s\\S]*?</div>`))[0]).join('\n');
+const welstoryNav=index.match(/<div class="nav-group" data-nav-group="welstory">[\s\S]*?\n  <\/div>/)[0];
+const groupHelpers=index.slice(index.indexOf('function setNavGroupOpen('),index.indexOf('async function showPage('));
 assert(panel&&nav.includes('PDA 입출고'));
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/fixture.html'){
     const asset=process.env.DBMT_ACCESS_TEST_BASE||`http://127.0.0.1:${server.address().port}/`;
-    res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="${asset}styles/main.css"><link rel="stylesheet" href="${asset}styles/m02-access-control.css"><header><button id="m02-user-button"></button><span id="m02-auth-mode-label"></span></header><nav><div class="nav-group">${nav}</div></nav><main class="main"><div class="tab-panel active" id="p-schedule">일정</div><div class="tab-panel" id="p-transactions">거래</div><div class="tab-panel" id="p-stock">재고</div><div class="tab-panel" id="p-distribution-products">동부축산유통</div><div class="tab-panel" id="p-welstory-management">삼성웰스토리</div>${panel}</main><script src="${asset}m02-auth.js?v=20261119distribution1"></script>`);return;
+    res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="${asset}styles/main.css"><link rel="stylesheet" href="${asset}styles/m02-access-control.css"><header><button id="m02-user-button"></button><span id="m02-auth-mode-label"></span></header><nav><div class="nav-group">${nav}</div>${welstoryNav}</nav><main class="main"><div class="tab-panel active" id="p-schedule">일정</div><div class="tab-panel" id="p-transactions">거래</div><div class="tab-panel" id="p-stock">재고</div><div class="tab-panel" id="p-distribution-products">동부축산유통</div><div class="tab-panel" id="p-welstory-management">거래처,품목 재고</div><div class="tab-panel" id="p-welstory-deliveries">삼성 납품내역</div>${panel}</main><script>${groupHelpers}</script><script src="${asset}m02-auth.js?v=20261204welstory"></script>`);return;
   }
   const file=path.resolve(repo,url.pathname.slice(1));
   if(!file.startsWith(repo+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
@@ -31,7 +33,7 @@ const server=http.createServer((req,res)=>{
       window.__session={ok:true,user:{id:'qa-admin',loginId:'qa',displayName:'테스트 관리자'},permissions:permissions('admin-role',true)};
       window.__saves=[];window.__opened=[];
       window.open=(...args)=>{window.__opened.push(args);return null;};window.toast=()=>{};window.startAuthenticatedErp=async()=>{};
-      window.showPage=(id,button)=>{document.querySelectorAll('.tab-panel').forEach(panel=>panel.classList.remove('active'));document.getElementById(id).classList.add('active');};
+      window.showPage=(id,button)=>{document.querySelectorAll('.tab-panel').forEach(panel=>panel.classList.remove('active'));document.getElementById(id).classList.add('active');activateNavGroup(button);};
       window.sbRpc=async(name,params)=>{
         if(name==='dbmt_erp_session')return structuredClone(window.__session);
         if(name==='dbmt_erp_admin_get')return structuredClone(window.__admin);
@@ -89,9 +91,16 @@ const server=http.createServer((req,res)=>{
     await switchPermissions([{menuCode:'distribution_products',canView:true}]);assert(await page.locator('#nav-distribution-products').isVisible());assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-distribution-products');
     await switchPermissions([{menuCode:'transactions',canView:true}]);assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-transactions','Returning from a PDA-only session must restore an allowed office page');
     assert(await page.locator('#nav-welstory-management').isHidden());
+    const welstoryGroup=page.locator('[data-nav-group="welstory"]');
+    assert(await welstoryGroup.isHidden());
+    assert.equal(await page.evaluate(()=>DBMTAuth.canOpenPage('p-welstory-deliveries')),false);
     await switchPermissions([{menuCode:'welstory_management',canView:true}]);
     assert(await page.locator('#nav-welstory-management').isVisible());
     assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-welstory-management');
+    assert.match(await welstoryGroup.locator('#nav-welstory-management').innerText(), /거래처,품목 재고/);
+    assert.equal(await page.evaluate(()=>DBMTAuth.canOpenPage('p-welstory-deliveries')),true);
+    await welstoryGroup.locator('#nav-welstory-deliveries').click();
+    assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-welstory-deliveries');
     assert(await page.locator('#nav-transactions').isHidden());
     assert.deepEqual(errors,[]);
     console.log('PASS: actual permission form, PDA view/create save roundtrip, unsupported/bulk/system-role controls, independent navigation, no auto-popup or unauthorized office page');

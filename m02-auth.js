@@ -36,6 +36,7 @@
     'nav-costcompare':'cost_compare',
     'nav-quotation':'quotation',
     'nav-welstory-management':'welstory_management',
+    'nav-welstory-deliveries':'welstory_management',
     'nav-invoice':'invoice',
     'nav-incheck':'inbound_inspection',
     'nav-shiplog':'shipment_log',
@@ -313,6 +314,7 @@
     if(typeof window.applyDataChangeLogPermissions === 'function') window.applyDataChangeLogPermissions();
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
     window.DBMTWelstoryManagement?.applyPermissions();
+    window.DBMTWelstoryDeliveries?.applyPermissions();
     window.DBMTWelstoryNotes?.permissionChanged();
     if(window.DBMTProductCatalog) window.DBMTProductCatalog.applyPermissions();
     if(window.DBMTExpenseStores) window.DBMTExpenseStores.applyPermissions();
