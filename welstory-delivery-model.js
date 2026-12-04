@@ -2,7 +2,7 @@
 (function(root){
   'use strict';
   const centerNames = Object.freeze(['광주센터','김해센터','오산센터','왜관센터','용인센터','평택센터']);
-  const deliveryDays = center => center === '김해센터' ? 2 : 1;
+  const gimhaeFridayLeadDays = 3;
   const collator = new Intl.Collator('ko', {numeric:true});
 
   function centerName(trader){
@@ -18,6 +18,13 @@
     return date.toISOString().slice(0,10);
   }
 
+  function customerDeliveryDate(shipDate, center){
+    const weekday = new Date(shipDate+'T00:00:00Z').getUTCDay();
+    if(weekday === 6) return ''; // A Saturday shipment has no scheduled center intake.
+    if(center === '김해센터') return addDays(shipDate, weekday === 5 ? gimhaeFridayLeadDays : 2);
+    return addDays(shipDate,1);
+  }
+
   function prepare(transactions){
     const rows = [];
     for(const t of transactions){
@@ -27,7 +34,7 @@
       const shipDate = root.DBMTLedgerModel.date(t.date);
       if(!center || !shipDate) continue;
       rows.push({
-        id:t.id, shipDate, deliveryDate:addDays(shipDate,deliveryDays(center)), center,
+        id:t.id, shipDate, deliveryDate:customerDeliveryDate(shipDate,center), center,
         product:t.product || '', lot:t.lot || '', boxCount:root.DBMTLedgerModel.boxes(t.boxCount),
         weight:Number(t.weight) || 0, amount:t.amount == null || t.amount === '' ? null : Number(t.amount)
       });
@@ -39,8 +46,8 @@
     if(!from || !to || root.DBMTLedgerModel.date(from) !== from || root.DBMTLedgerModel.date(to) !== to || from > to){
       throw new Error('조회 기간을 확인해주세요.');
     }
-    // Include shipments from the previous month when their customer date falls in this period.
-    const earliest = basis === 'delivery' ? addDays(from,-Math.max(...centerNames.map(deliveryDays))) : from;
+    // A Monday delivery can come from the preceding Friday, even across a month boundary.
+    const earliest = basis === 'delivery' ? addDays(from,-gimhaeFridayLeadDays) : from;
     const result = await root.sbRpc('dbmt_erp_get_welstory_deliveries',{p_token:token,p_from:earliest,p_to:to});
     if(result?.ok !== true || !Array.isArray(result.transactions)){
       throw new Error(result?.message || '삼성 납품내역을 불러오지 못했습니다.');

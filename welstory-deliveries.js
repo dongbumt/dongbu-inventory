@@ -17,7 +17,7 @@
     page.innerHTML = `
       <section class="card">
         <div class="card-title"><div class="ct-bar"></div>삼성 납품내역</div>
-        <p class="wd-rule">삼성 고객배송일은 공장 출고일의 다음 날로 환산하며, 김해센터는 이틀 뒤로 환산합니다. 주말과 공휴일을 포함합니다.</p>
+        <p class="wd-rule">공장 출고일을 센터 입고일로 보고 고객배송일을 계산합니다. 일반 센터는 다음 날, 김해센터는 이틀 뒤 배송하며 김해센터 금요일 입고분은 월요일 배송입니다. 토요일에는 센터 입고가 없고 일요일에는 고객배송이 없습니다.</p>
         <form class="wd-filters" data-wd="form">
           <label>조회 기준<select data-wd="basis"><option value="delivery">삼성 고객배송일</option><option value="ship">공장 출고일</option></select></label>
           <label>시작일<input type="date" data-wd="from" required></label>
@@ -98,7 +98,7 @@
     const fragment = document.createDocumentFragment();
     for(const row of rows){
       const tr = document.createElement('tr');
-      const values = [row.shipDate,row.deliveryDate,row.center,row.product,row.lot || '—',
+      const values = [row.shipDate,row.deliveryDate || '센터 입고일 확인',row.center,row.product,row.lot || '—',
         row.boxCount==null?'미기록':number.format(row.boxCount),number.format(row.weight)];
       if(state.amounts) values.push(row.amount==null?'—':number.format(row.amount));
       for(const value of values) tr.insertCell().textContent = value;

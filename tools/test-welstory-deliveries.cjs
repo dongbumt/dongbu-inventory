@@ -34,6 +34,23 @@ require('../ledger-model.js');
 require('../welstory-model.js');
 require('../welstory-delivery-model.js');
 const model = globalThis.DBMTWelstoryDeliveryModel;
+const weekdays = ['2026-12-03','2026-12-04','2026-12-05','2026-12-06','2026-12-07'];
+const standardWeek = ['2026-12-04','2026-12-05','','2026-12-07','2026-12-08'];
+const gimhaeWeek = ['2026-12-05','2026-12-07','','2026-12-08','2026-12-09'];
+const weeklyShipments = model.centerNames.flatMap(center=>weekdays.map(date=>
+  shipment(center+'-'+date,'삼성('+center+')',date)));
+const week = model.prepare(weeklyShipments);
+for(const center of model.centerNames){
+  assert.deepEqual(week.filter(row=>row.center===center).map(row=>row.deliveryDate),
+    center==='김해센터' ? gimhaeWeek : standardWeek, center+' weekly intake and delivery dates');
+}
+const oneDay = (basis,date,center='')=>model.report(week,{basis,from:date,to:date,center});
+assert.equal(oneDay('ship','2026-12-05').rows.length,6,'Keep all Saturday factory shipments in the shipment ledger');
+assert.equal(oneDay('delivery','2026-12-06').rows.length,0,'Samsung has no Sunday customer delivery');
+assert.equal(oneDay('delivery','2026-12-07').rows.length,6);
+assert.equal(oneDay('delivery','2026-12-07').weight,60,'Saturday exceptions must not enter the delivery total');
+assert.equal(oneDay('delivery','2026-12-07','김해센터').rows[0].shipDate,'2026-12-04');
+
 const original = structuredClone(transactions);
 const rows = model.prepare(transactions);
 const projected = Object.fromEntries(rows.map(r=>[r.id, [r.center, r.shipDate, r.deliveryDate]]));
@@ -88,7 +105,8 @@ async function browserCheck(){
         if(window.suspendRead) await new Promise(resolve=>{window.resumeRead=resolve;});
         return {ok:true,transactions:records.filter(row=>row.date>=args.p_from && row.date<=args.p_to)};
       };
-    },transactions);
+    },[...transactions,...weeklyShipments,
+      shipment('month-friday','삼성(김해센터)','2027-01-29')]);
     for(const file of ['ledger-model.js','welstory-model.js','welstory-delivery-model.js','welstory-deliveries.js']){
       await page.addScriptTag({path:path.join(root,file)});
     }
@@ -102,7 +120,7 @@ async function browserCheck(){
     assert.equal(await control('from').inputValue(),'2026-12-01');
     assert.equal(await control('amount-heading').isVisible(),false);
     const initial = await page.evaluate(()=>window.calls[0].args);
-    assert.equal(initial.p_from,'2026-11-29','December lookup includes November shipments to Gimhae');
+    assert.ok(initial.p_from <= '2026-11-29','December lookup includes November shipments to Gimhae');
     await control('center').selectOption('김해센터');
     await detail('LOT-month').waitFor({state:'hidden'});
     const gimhaeRow = visibleRows.locator('tr').filter({hasText:'LOT-gimhae'});
@@ -113,6 +131,8 @@ async function browserCheck(){
     await page.waitForFunction(()=>window.calls.at(-1).args.p_from==='2026-12-01');
     await control('center').selectOption('');
     await detail('LOT-osan').waitFor();
+    const saturdayShipment = visibleRows.locator('tr').filter({hasText:'LOT-김해센터-2026-12-05'});
+    assert.match(await saturdayShipment.innerText(),/센터 입고일 확인/);
     await control('basis').selectOption('delivery');
     await detail('LOT-month').waitFor();
     await page.evaluate(()=>{window.showMoney=true; return DBMTWelstoryDeliveries.open();});
@@ -124,16 +144,26 @@ async function browserCheck(){
     assert.equal(await page.evaluate(()=>window.calls.length),callsBefore);
     await control('from').fill('2026-12-01');
     await detail('LOT-month').waitFor();
+    await control('to').fill('2027-02-01');
+    await control('from').fill('2027-02-01');
+    await detail('LOT-month-friday').waitFor();
+    await page.waitForFunction(()=>{
+      const {p_from,p_to} = window.calls.at(-1).args;
+      return p_from==='2027-01-29' && p_to==='2027-02-01';
+    });
+    assert.equal(await visibleRows.locator('tr').count(),1,'Monday customer-date lookup includes the previous month’s Friday shipment to Gimhae');
+    assert.match(await visibleRows.innerText(),/2027-02-01/);
     await page.evaluate(()=>{window.suspendRead=true; window.oldRead=DBMTWelstoryDeliveries.open();});
     await page.waitForFunction(()=>typeof window.resumeRead==='function');
     await page.evaluate(async()=>{
       window.session='next'; window.allowed=false; DBMTWelstoryDeliveries.applyPermissions();
       window.resumeRead(); await window.oldRead;
     });
-    await detail('LOT-month').waitFor({state:'hidden'});
+    await detail('LOT-month-friday').waitFor({state:'hidden'});
+    assert.equal(await visibleRows.locator('tr').count(),0);
     assert.deepEqual(await page.evaluate(()=>[...new Set(window.calls.map(call=>call.name))]),['dbmt_erp_get_welstory_deliveries']);
     assert.deepEqual(errors,[]);
   }finally{await browser.close();}
 }
-browserCheck().then(()=>console.log('PASS: center lead times, month/year boundaries, posted rows and totals, read-only lookup, and date/center filters.'))
+browserCheck().then(()=>console.log('PASS: center intake and delivery weekdays, Saturday exceptions, Monday lookback across months, posted rows and totals, and date/center filters.'))
   .catch(error=>{console.error(error);process.exitCode=1;});
