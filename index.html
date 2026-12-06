@@ -8293,7 +8293,12 @@ function confirmTxnProductPicker(){
     if(targetInput.dataset?.pickerContext === 'workorder-output'){
       selectWorkOrderLabelProduct(selectedProduct.id);
       closeTxnProductPicker(false);
-      requestAnimationFrame(()=>document.getElementById('wo-origin')?.focus());
+      requestAnimationFrame(()=>{
+        const inputs=[...document.querySelectorAll('#wo-source-rows .wo-stock-search:enabled')];
+        const empty=inputs.find(input=>!input.closest('.wo-source-row')._sourceStock);
+        const next=empty || inputs[0] || document.getElementById('wo-add-source');
+        next?.focus();
+      });
       return;
     }
     if(targetInput.dataset?.pickerContext === 'production-output'){

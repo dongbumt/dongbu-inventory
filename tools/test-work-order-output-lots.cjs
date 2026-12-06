@@ -42,8 +42,11 @@ async function testBlendOrder(page){
       {...base,key:'qa-blend-fat-b',stockRowId:'qa-fat-receipt-b',product:'한우지방',lot:secondFat,origin:'국내산'},
       {...base,key:'qa-blend-fat-other',product:'한우지방',lot:'QA-FAT-OTHER',origin:'미국산'}
     );
-    selectWorkOrderLabelProduct('qa-blend');
   },{product,firstFat,secondFat,chuckLot});
+  await page.locator('#wo-product').fill(product);
+  await page.locator('#wo-product').press('Enter');
+  await page.locator('#tpp-search-all').press('Enter');
+  await page.locator('.wo-source-row[data-blend-role="chuck"] .wo-stock-search:focus').waitFor();
 
   const sourceRow=role=>page.locator(`.wo-source-row[data-blend-role="${role}"]`);
   const target=page.locator('#wo-blend-target-weight');
@@ -182,9 +185,19 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'label-lots.js'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'work-order-output-lots.js'),'utf8')});
     await page.addStyleTag({content:fs.readFileSync(path.join(repo,'styles/work-order-output-lots.css'),'utf8')});
+    await page.locator('#wo-product').press('F4');
+    await page.locator('#tpp-search-brand').selectOption('A');
+    await page.locator('#tpp-result-body tr[data-tpp-index]').dblclick();
+    await page.locator('.wo-source-row:first-child .wo-stock-search:focus').waitFor();
     await page.evaluate(()=>{
-      selectWorkOrderLabelProduct('prod-a');
-      for(const key of ['raw-1','raw-2','raw-4','raw-5']){
+      selectWorkOrderStock('raw-1',workOrderSourceRows()[0].querySelector('.wo-stock-search'));
+      addWorkOrderSourceRow();
+    });
+    await page.locator('#wo-product').press('F4');
+    await page.locator('#tpp-confirm').click();
+    await page.locator('.wo-source-row:nth-child(2) .wo-stock-search:focus').waitFor();
+    await page.evaluate(()=>{
+      for(const key of ['raw-2','raw-4','raw-5']){
         const input=workOrderSourceRows().at(-1).querySelector('.wo-stock-search');selectWorkOrderStock(key,input);if(key!=='raw-5')addWorkOrderSourceRow();
       }
     });
@@ -229,6 +242,18 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.evaluate(()=>{editWorkOrder('qa-workorder');document.getElementById('wo-list-date').value='2026-09-10';renderWorkOrders();});
     assert.match(await page.locator('#wo-list-wrap').textContent(),/LOT-111/);
     await page.locator('#p-workorders').screenshot({path:path.join(artifacts,'output-lots-office.png')});
+    await page.locator('#wo-product').press('F4');
+    await page.locator('#tpp-confirm').click();
+    await page.locator('.wo-source-row:first-child .wo-stock-search:focus').waitFor();
+    await page.evaluate(()=>{
+      const original=workOrders.find(order=>order.id==='qa-workorder');
+      const carried={...original,id:'focus-carry',_carryoverFrom:{id:original.id,lockedSourceCount:original.sourceInputs.length}};
+      workOrders.push(carried);editWorkOrder(carried.id);
+    });
+    assert.equal(await page.locator('.wo-stock-search:disabled').count(),4);
+    await page.locator('#wo-product').press('F4');
+    await page.locator('#tpp-confirm').click();
+    await page.locator('#wo-add-source:focus').waitFor();
     await testBlendOrder(page);
     assert.deepEqual(officeErrors,[]);
     await page.close();

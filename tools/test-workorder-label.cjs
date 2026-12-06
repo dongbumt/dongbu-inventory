@@ -209,7 +209,7 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.locator('#tpp-result-body tr').dblclick();assert.equal(await page.locator('#wo-label-product-id').inputValue(),'prod-b');
     assert.equal(await page.locator('#wo-itemno').inputValue(),'202502930936');assert.equal(await page.locator('#wo-temptype').inputValue(),'냉장');
     assert.equal(await page.locator('#wo-lot').inputValue(),'LOT-222');
-    await page.waitForFunction(()=>document.activeElement?.id==='wo-origin');
+    await primary.locator('.wo-stock-search:focus').waitFor();
     await primary.locator('.wo-input-box-count').fill('');
     const optionalBoxes=await page.evaluate(()=>collectWorkOrderForm());
     assert.equal(optionalBoxes.sourceInputs[0].boxCount==null,true,'An omitted box count is never interpreted as zero');
