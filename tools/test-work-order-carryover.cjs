@@ -6,15 +6,23 @@ const source=name=>{const m=html.match(new RegExp(`(?:async )?function ${name}\\
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-work-order-carry-'));
 const original={id:'work-500',date:'2026-10-19',title:'원료 500KG 작업',product:'목전지(작업)',inputWeight:500,inputBoxCount:5,lot:'RAW-LOT',sourceInputs:[{sourceStock:{key:'raw-stock',product:'목전지',lot:'RAW-LOT'},inputWeight:500,boxCount:5}]};
 let rows=[structuredClone(original)],calls=[],failure=null,hold=null,forceBlocked=false;
+const mixedOrder={...original,id:'work-mixed',title:'부채살 큐브',sourceInputs:[
+  {sourceStock:{key:'raw-a',product:'부채살',lot:'LOT-574'},inputWeight:205.83,boxCount:12},
+  {sourceStock:{key:'raw-b',product:'부채살(작업)',lot:'LOT-574'},inputWeight:0.86,boxCount:0}
+]};
+const mixedSources=[
+  {index:0,product:'부채살',lot:'LOT-574',originalKg:205.83,usedKg:93.5,maxKg:112.33,maxBoxes:0},
+  {index:1,product:'부채살(작업)',lot:'LOT-574',originalKg:0.86,usedKg:null,maxKg:0.86,maxBoxes:0,needsUnusedConfirmation:true}
+];
 const hash=x=>crypto.createHash('md5').update(JSON.stringify(x)).digest('hex');
 const snapshot=()=>({ok:true,rows,versions:Object.fromEntries(rows.map(r=>[r.id,hash(r)])),revision:hash(rows)});
-const context=()=>({ok:true,stateVersion:'state-version',state:{order:rows[0],labelKg:300,labelBoxes:3,canCarry:!forceBlocked,reason:forceBlocked?'생산일보에 원료 전량이 투입된 것으로 기록되어 있습니다. 실제 투입 내역을 먼저 확인해주세요.':'',sources:[{index:0,product:'목전지',lot:'RAW-LOT',originalKg:500,usedKg:forceBlocked?500:350,maxKg:forceBlocked?0:150,maxBoxes:forceBlocked?0:2}]}});
+const context=order=>({ok:true,stateVersion:'state-version',state:{order,labelKg:300,labelBoxes:3,canCarry:!forceBlocked,reason:forceBlocked?'생산일보에 원료 전량이 투입된 것으로 기록되어 있습니다. 실제 투입 내역을 먼저 확인해주세요.':'',sources:order.id===mixedOrder.id?mixedSources:[{index:0,product:'목전지',lot:'RAW-LOT',originalKg:500,usedKg:forceBlocked?500:350,maxKg:forceBlocked?0:150,maxBoxes:forceBlocked?0:2}]}});
 const server=http.createServer(async(req,res)=>{
   if(req.url!=='/rpc'){res.setHeader('Content-Type','text/html');res.end('<html><body></body></html>');return;}
   let body='';for await(const c of req)body+=c;const {name,args}=JSON.parse(body);
   const reply=(data,status=200)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
   if(name==='dbmt_erp_get_work_orders'){reply(snapshot());return;}
-  if(name==='dbmt_erp_get_work_order_carryover'){reply(context());return;}
+  if(name==='dbmt_erp_get_work_order_carryover'){reply(context(rows.find(r=>r.id===args.p_id)));return;}
   if(name==='dbmt_erp_cancel_work_order_carryover'){
     const child=rows.find(r=>r.id===args.p_id),parent=rows.find(r=>r.id===child._carryoverFrom.id);
     delete parent._carryoverTo;rows=rows.filter(r=>r.id!==child.id);reply(snapshot());return;
@@ -22,9 +30,10 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(name,'dbmt_erp_carry_work_order');calls.push(args);
   if(hold){const p=hold;hold=null;await p;}
   if(failure==='stale'){reply({message:'작업지시 또는 생산일보가 변경되었습니다. 이월 창을 다시 열어 확인해주세요.'},400);return;}
-  const parent=rows.find(r=>r.id===original.id);
+  const parent=rows.find(r=>r.id===args.p_id);
   if(!parent._carryoverTo){
-    const child={...structuredClone(original),id:'child-'+args.p_request_id,date:args.p_date,mfgdate:args.p_date,inputWeight:args.p_sources[0].qty,inputBoxCount:args.p_sources[0].boxCount,_carryoverFrom:{id:parent.id,date:parent.date},sourceInputs:[{...original.sourceInputs[0],inputWeight:args.p_sources[0].qty,boxCount:args.p_sources[0].boxCount}]};
+    const selected=args.p_sources.filter(s=>s.qty>0);
+    const child={...structuredClone(parent),id:'child-'+args.p_request_id,date:args.p_date,mfgdate:args.p_date,inputWeight:selected.reduce((sum,s)=>sum+s.qty,0),_carryoverFrom:{id:parent.id,date:parent.date},sourceInputs:selected.map(s=>({...parent.sourceInputs[s.index],inputWeight:s.qty,boxCount:s.boxCount}))};
     parent._carryoverTo={id:child.id,date:args.p_date,productionId:'journal-today',requestId:args.p_request_id};rows.unshift(child);
   }
   if(failure==='lost'){failure=null;reply({message:'QA 응답 유실'},502);return;}
@@ -62,6 +71,8 @@ const server=http.createServer(async(req,res)=>{
     assert.equal(await page.locator('.wc-weight').inputValue(),'','Carry quantity must be manually entered, never 500 minus 300');
     assert.match(await page.locator('#wo-carry-body').innerText(),/300 KG \/ 3박스/);
     assert.match(await page.locator('#wo-carry-body').innerText(),/150 KG/);
+    assert(await page.locator('.wc-weight').isDisabled());
+    await page.locator('.wc-include').check();
     await page.locator('.wc-weight').fill('200');await page.locator('#wo-carry-save').click();
     assert.equal(calls.length,0);assert.match(await page.locator('#wo-carry-message').innerText(),/상한/);
     await page.locator('.wc-weight').fill('150');await page.locator('.wc-boxes').fill('2');
@@ -98,9 +109,39 @@ const server=http.createServer(async(req,res)=>{
     await page.screenshot({path:path.join(dir,'carryover-blocked.png'),fullPage:true});
     await page.locator('#wo-carry-close').click();forceBlocked=false;
     await page.evaluate(()=>DBMTWorkOrderCarryover.open('work-500'));await page.waitForSelector('#wo-carry-dialog tr[data-source]');
-    assert.equal(await page.locator('#wo-carry-save').isDisabled(),false,'A fresh eligible dialog enables saving again');
+    await page.locator('.wc-include').check();assert.equal(await page.locator('#wo-carry-save').isDisabled(),false,'A fresh eligible dialog enables saving after selection');
+    await page.locator('#wo-carry-close').click();
+    rows=[structuredClone(mixedOrder)];await page.evaluate(()=>DBMTWorkOrders.refresh(true));
+    await page.evaluate(()=>DBMTWorkOrderCarryover.open('work-mixed'));
+    const partial=page.locator('tr[data-source="0"]'),missing=page.locator('tr[data-source="1"]');
+    const unused=missing.getByRole('checkbox',{name:'부채살(작업) LOT-574 미사용 확인'});
+    const missingChoice=missing.getByRole('checkbox',{name:'부채살(작업) LOT-574 이월 선택'});
+    const save=page.locator('#wo-carry-save');
+    assert(!await unused.isChecked());assert(await missingChoice.isDisabled());
+    await partial.locator('.wc-include').check();await partial.locator('.wc-weight').fill('112.33');
+    assert(await save.isDisabled(),'all absent inputs must be confirmed even if excluded');
+    await unused.check();assert(!await missingChoice.isChecked(),'confirming unused never selects a material to carry');
+    await missingChoice.check();await missing.locator('.wc-weight').fill('0.86');
+    await partial.locator('.wc-include').uncheck();assert(await partial.locator('.wc-weight').isDisabled());
+    failure='stale';await save.click();
+    await page.waitForFunction(()=>document.getElementById('wo-carry-message').textContent.includes('변경'));
+    assert.deepEqual(calls.at(-1).p_sources,[{index:1,qty:0.86,boxCount:null,unusedConfirmed:true}],'only the selected unused item carries; deselected quantities are ignored');
+    assert(await unused.isChecked()&&await missingChoice.isChecked());
+    await unused.uncheck();assert(!await missingChoice.isChecked()&&await missingChoice.isDisabled());
+    await unused.check();assert(await save.isDisabled(),'confirmation alone cannot create an empty work order');
+    await partial.locator('.wc-include').check();await partial.locator('.wc-weight').fill('112.33');
+    failure='lost';await save.click();await page.waitForFunction(()=>document.getElementById('wo-carry-message').textContent.includes('확인되지'));
+    const excludedArgs=calls.at(-1);
+    assert.deepEqual(excludedArgs.p_sources,[{index:0,qty:112.33,boxCount:null},{index:1,qty:0,unusedConfirmed:true}]);
+    await page.locator('#wo-carry-close').click();await page.evaluate(()=>DBMTWorkOrderCarryover.open('work-mixed'));
+    assert(await unused.isChecked()&&!await missingChoice.isChecked(),'retry restores unused confirmation separately from selection');
+    assert.equal(await missing.locator('.wc-weight').inputValue(),'');
+    assert(await partial.locator('.wc-weight').isDisabled());
     await page.screenshot({path:path.join(dir,'carryover-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(dir,'carryover-mobile.png'),fullPage:true});
+    await save.click();await page.waitForFunction(()=>!document.getElementById('wo-carry-dialog').open);
+    assert.deepEqual(calls.at(-1),excludedArgs,'retry must use the original request and confirmations');
+    console.log('PASS: confirm unused source separately, select either same-lot source, confirmation-only markers, no empty carry, idempotent retry');
     console.log('PASS: manual carry quantities; 150 cap independent of 300 output; box-before-KG; rejection retains values; delayed confirmation; lost-response close/reopen UUID retry; no duplicate; draft preserved; history links; locked carry sources; all-consumed explanation; desktop/mobile dialog');
     console.log('Artifacts: '+dir);
   }finally{await browser.close();server.close();}

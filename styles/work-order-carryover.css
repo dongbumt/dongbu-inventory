@@ -6,11 +6,15 @@
 #wo-carry-dialog table{width:100%;min-width:650px;table-layout:fixed;}
 #wo-carry-dialog th,#wo-carry-dialog td{padding:8px 6px;font-size:12px;white-space:normal;overflow-wrap:anywhere;}
 #wo-carry-dialog th{background:#f1f2f4;}
-#wo-carry-dialog th:first-child{width:26%;}
+#wo-carry-dialog th:first-child{width:8%;}
+#wo-carry-dialog th:nth-child(2){width:22%;}
+#wo-carry-dialog td:first-child{text-align:center;}
+#wo-carry-dialog input[type=checkbox]{width:16px;height:16px;min-width:16px;margin:0;padding:0;vertical-align:middle;}
+#wo-carry-dialog .wc-check{display:flex;align-items:center;gap:5px;width:fit-content;margin:4px 0 0;font-weight:600;cursor:pointer;}
 #wo-carry-dialog input[type=number]{width:100%;min-width:0;}
 #wo-carry-dialog .wc-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;}
 #wo-carry-message{font-size:12px;line-height:1.6;white-space:pre-wrap;margin-top:10px;}
 .wo-carry-link{font-size:11px;color:#666;line-height:1.5;display:block;}
 .wo-carry-nav{background:none;border:0;border-bottom:1px dotted #888;color:inherit;font:inherit;padding:0;cursor:pointer;}
 #wo-list-wrap .wo-actions{display:flex;gap:4px;flex-wrap:wrap;}
-@media(max-width:600px){#wo-carry-dialog{padding:14px;}#wo-carry-dialog .wc-table{max-height:45dvh;}#wo-carry-dialog table{min-width:0;}#wo-carry-dialog thead{display:none;}#wo-carry-dialog tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #ddd;}#wo-carry-dialog td:first-child,#wo-carry-dialog td:nth-child(4){grid-column:1/-1;}#wo-carry-dialog td::before{content:attr(data-label);display:block;color:#666;font-size:11px;margin-bottom:4px;}}
+@media(max-width:600px){#wo-carry-dialog{padding:14px;}#wo-carry-dialog .wc-table{max-height:45dvh;}#wo-carry-dialog table{min-width:0;}#wo-carry-dialog thead{display:none;}#wo-carry-dialog tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #ddd;}#wo-carry-dialog td:first-child{text-align:left;}#wo-carry-dialog td:nth-child(5){grid-column:1/-1;}#wo-carry-dialog td::before{content:attr(data-label);display:block;color:#666;font-size:11px;margin-bottom:4px;}}
