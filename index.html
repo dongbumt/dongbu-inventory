@@ -47,7 +47,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
 <link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
-<link rel="stylesheet" href="styles/work-order-carryover.css?v=20261206unused">
+<link rel="stylesheet" href="styles/work-order-carryover.css?v=20261206add">
 <link rel="stylesheet" href="styles/expense-stores.css?v=20261013store1">
 <link rel="stylesheet" href="styles/company-master.css?v=20260813m01">
 <link rel="stylesheet" href="styles/cold-storage-request.css?v=20260813d">
@@ -8537,13 +8537,17 @@ function excludeSelectedWorkOrderStock(rows, targetInput){
   const currentRow = targetInput.closest('.wo-source-row');
   if(!currentRow) return rows;
   const selectedKeys = new Set();
+  const selectedIds = new Set();
   document.querySelectorAll('#wo-source-rows .wo-stock-key').forEach(input=>{
     if(input.closest('.wo-source-row') === currentRow || !input.value)return;
     selectedKeys.add(input.value);
     const source=input.closest('.wo-source-row')._sourceStock;
-    (source?._workOrderStockRows||[source]).filter(Boolean).forEach(stock=>selectedKeys.add(stock.key));
+    (source?._workOrderStockRows||[source]).filter(Boolean).forEach(stock=>{
+      selectedKeys.add(stock.key);
+      if(stock.stockRowId)selectedIds.add(stock.stockRowId);
+    });
   });
-  return selectedKeys.size ? rows.filter(stock=>!selectedKeys.has(stock.key)) : rows;
+  return selectedKeys.size ? rows.filter(stock=>!selectedKeys.has(stock.key)&&!selectedIds.has(stock.stockRowId)) : rows;
 }
 
 function getTxnStockPickerOptions(){
@@ -22478,7 +22482,8 @@ function configureWorkOrderBlend(product,restore=null){
   panel.hidden=!recipe;
   document.getElementById('wo-blend-slaughterhouse-field').hidden=!recipe;
   document.getElementById('wo-grade-field').hidden=!!recipe;
-  document.getElementById('wo-add-source-wrap').hidden=!!recipe;
+  const linked=restore||workOrders.find(row=>String(row.id)===document.getElementById('wo-edit-id')?.value);
+  document.getElementById('wo-add-source-wrap').hidden=!!recipe&&!linked?._carryoverFrom;
   document.getElementById('wo-source-help').textContent=recipe?
     '기준량을 적용하거나 실제 투입량·박스수를 직접 입력하세요.':
     '재고를 선택하면 중량·박스수가 입력됩니다. 실제 투입량으로 수정해주세요.';
@@ -22490,11 +22495,10 @@ function configureWorkOrderBlend(product,restore=null){
     return;
   }
   if(wasBlend&&!restore)return;
-  const linked=restore||workOrders.find(row=>String(row.id)===document.getElementById('wo-edit-id')?.value);
   const sources=restore?.sources||workOrderSourceRows().filter(row=>row._sourceStock).map(row=>({
     sourceStock:row._sourceStock,sourceStockKey:row.querySelector('.wo-stock-key').value,
     inputWeight:row.querySelector('.wo-input-weight').value,boxCount:row.querySelector('.wo-input-box-count').value,
-    _workOrderSourceInputs:row._sourceInputs
+    _workOrderSourceInputs:row._sourceInputs,_carryLocked:row.dataset.carryLocked==='1'
   }));
   const existing=new Set(sources);
   document.getElementById('wo-source-rows').replaceChildren();
@@ -22542,13 +22546,17 @@ function addWorkOrderSourceRow(source=null){
     const boxes=parseOptionalBoxCount(source.boxCount);
     row.querySelector('.wo-input-box-count').value=Number.isNaN(boxes)?'':(boxes??'');
   }
+  if(source?._carryLocked){
+    row.dataset.carryLocked='1';
+    row.querySelectorAll('input,button').forEach(el=>{el.disabled=true;});
+  }
   updateWorkOrderInputTotal();
   return row;
 }
 
 function removeWorkOrderSourceRow(button){
   const row=button.closest('.wo-source-row');
-  if(!row)return;
+  if(!row||row.dataset.carryLocked==='1')return;
   if(row.dataset.blendRequired==='1'){
     const input=row.querySelector('.wo-stock-search');
     input.value='';onWorkOrderStockInput(input);
@@ -22614,7 +22622,7 @@ function onWorkOrderDateChange(){
 
 function openWorkOrderStockPicker(target){
   const input=(target?.matches?.('.wo-stock-search')?target:target?.closest?.('.wo-source-row')?.querySelector('.wo-stock-search')) || workOrderSourceRows()[0]?.querySelector('.wo-stock-search');
-  if(input) openTxnStockPicker(input.closest('.wo-source-row').querySelector('.wo-stock-key').value ? '' : input.value, input);
+  if(input&&!input.disabled) openTxnStockPicker(input.closest('.wo-source-row').querySelector('.wo-stock-key').value ? '' : input.value, input);
 }
 
 function openWorkOrderProductPicker(){
@@ -22631,7 +22639,7 @@ function handleWorkOrderPickerKeydown(event,kind){
 
 function onWorkOrderStockInput(input){
   const row=input?.closest('.wo-source-row');
-  if(!row)return;
+  if(!row||row.dataset.carryLocked==='1')return;
   const previous=row._sourceStock;
   const lotEl=document.getElementById('wo-lot');
   if(previous && lotEl.dataset.autoSourceLot===lotEl.value && lotEl.value===previous.lot){lotEl.value='';lotEl.dataset.autoSourceLot='';}
@@ -22705,9 +22713,11 @@ function autoSetWorkOrderExpiry(){
 
 function workOrderStockOptions(targetInput=null){
   const role=targetInput?.closest('.wo-source-row')?.dataset.blendRole;
+  const recipe=targetInput&&workOrderBlendRecipe();
   const rows=excludeSelectedWorkOrderStock(bulkOutboundStockOptions().filter(isStockProductSelectable),targetInput)
     .filter(stock=>!DBMTStockLocations.isWarehouse(stock.stockLocation))
-    .filter(stock=>!role||workOrderBlendStockMatches(role,stock));
+    .filter(stock=>role?workOrderBlendStockMatches(role,stock):
+      !recipe||recipe.ingredients.some(ingredient=>workOrderBlendStockMatches(ingredient.role,stock)));
   return window.DBMTWorkOrderStockGroups?DBMTWorkOrderStockGroups.group(rows,typeof transactions==='undefined'?[]:transactions):rows;
 }
 
@@ -22715,9 +22725,19 @@ function findWorkOrderStock(key,targetInput=null){
   return workOrderStockOptions(targetInput).find(s => s.key === key) || null;
 }
 
-function workOrderDisplaySourceInputs(sources){
-  if(!window.DBMTWorkOrderStockGroups)return sources;
-  return DBMTWorkOrderStockGroups.workOrderInputs(sources,typeof transactions==='undefined'?[]:transactions);
+function workOrderCarriedInputs(order){
+  if(!order?._carryoverFrom)return [];
+  const sources=workOrderSourceInputs(order);
+  const count=order._carryoverFrom.lockedSourceCount;
+  return Number.isInteger(count)&&count>0?sources.slice(0,count):sources;
+}
+
+function workOrderDisplaySourceInputs(sources,order=null){
+  const group=rows=>window.DBMTWorkOrderStockGroups?
+    DBMTWorkOrderStockGroups.workOrderInputs(rows,typeof transactions==='undefined'?[]:transactions):rows;
+  if(!order?._carryoverFrom)return group(sources);
+  const inherited=workOrderCarriedInputs(order);
+  return group(inherited).map(source=>({...source,_carryLocked:true})).concat(group(sources.slice(inherited.length)));
 }
 
 function workOrderStockBoxes(stock){
@@ -22759,7 +22779,7 @@ function workOrderStockLabel(s){
 
 function selectWorkOrderStock(key,targetInput){
   const row=targetInput?.closest('.wo-source-row') || workOrderSourceRows()[0];
-  if(!row)return;
+  if(!row||row.dataset.carryLocked==='1')return;
   const s = findWorkOrderStock(key,row.querySelector('.wo-stock-search'));
   if(!s) return;
   row._sourceStock=s;
@@ -22767,9 +22787,14 @@ function selectWorkOrderStock(key,targetInput){
   row.querySelector('.wo-stock-key').value=s.key;
   row.querySelector('.wo-stock-search').value=s.product || '';
   row.querySelector('.wo-source-summary').textContent=workOrderStockLabel(s);
+  if(!row.dataset.blendRole){
+    const ingredient=workOrderBlendRecipe()?.ingredients.find(item=>workOrderBlendStockMatches(item.role,s));
+    if(ingredient)markWorkOrderBlendSource(row,ingredient);
+  }
   const role=row.dataset.blendRole;
   const available=parseAppNumber(s.stock);
-  const amounts=role?window.DBMTWorkOrderBlend.targets(document.getElementById('wo-blend-target-weight')?.value):null;
+  const target=document.getElementById('wo-blend-target-weight');
+  const amounts=role&&target&&!target.disabled?window.DBMTWorkOrderBlend.targets(target.value):null;
   const amount=role?amounts?.[role]:available;
   row.querySelector('.wo-input-weight').value=amount==null?'':amount.toFixed(2);
   row.querySelector('.wo-input-box-count').value=amount===available?workOrderStockBoxes(s)??'':'';
@@ -22809,9 +22834,16 @@ function collectWorkOrderForm(){
   const selectedProduct = selectedWorkOrderLabelProduct();
   if(recipe&&!selectedProduct){alert('품목관리의 우민찌(지방15%)를 선택해주세요.');return null;}
   const usedRoles=new Set();
-  let sourceInputs=[];
-  const usedKeys=new Set();
+  const sourceInputs=workOrderCarriedInputs(linked).slice();
+  const usedKeys=new Set(sourceInputs.map(input=>input.sourceStock?.stockRowId||input.sourceStockKey));
   for(const row of workOrderSourceRows()){
+    if(row.dataset.carryLocked==='1'){
+      if(recipe){
+        if(!row.dataset.blendRole){alert('이월 원료가 선택한 제품의 배합 원료와 일치하지 않습니다.');return null;}
+        usedRoles.add(row.dataset.blendRole);
+      }
+      continue;
+    }
     const key=row.querySelector('.wo-stock-key').value;
     const search=row.querySelector('.wo-stock-search').value.trim();
     const qtyText=row.querySelector('.wo-input-weight').value;
@@ -22875,14 +22907,13 @@ function collectWorkOrderForm(){
     }
     blendFields={slaughterhouseLot,slaughterhouseName,blendTargetWeight:target?Number(target):null};
   }
-  if(linked?._carryoverFrom)sourceInputs=workOrderSourceInputs(linked);
   if(sourceInputs.length>30){alert('원본 재고 기준으로 한 작업지시에 원료육은 최대 30건까지 입력할 수 있습니다. 투입량을 나누어 입력해주세요.');return null;}
   if(linked){
     const order=new Map(workOrderSourceInputs(linked).map((source,index)=>[source.sourceStock?.stockRowId||source.sourceStockKey,index]));
     sourceInputs.sort((a,b)=>(order.get(a.sourceStock?.stockRowId||a.sourceStockKey)??Infinity)-(order.get(b.sourceStock?.stockRowId||b.sourceStockKey)??Infinity));
   }
   if(sourceInputs.length>1 && !val('wo-lot').trim()){alert('여러 원료육을 투입할 때는 생산물 이력번호를 입력해주세요.');return null;}
-  const inputWeight=Math.round(sourceInputs.reduce((sum,item)=>sum+item.inputWeight,0)*100)/100;
+  const inputWeight=Math.round(sourceInputs.reduce((sum,item)=>sum+Number(item.inputWeight),0)*100)/100;
   return {
     ...(linked?._carryoverFrom?{_carryoverFrom:linked._carryoverFrom}:{}),
     ...blendFields,
@@ -22960,7 +22991,7 @@ function editWorkOrder(id){
   set('wo-title', row.title);
   set('wo-product', row.product);
   const sourceRows=document.getElementById('wo-source-rows');
-  const sources=workOrderDisplaySourceInputs(workOrderSourceInputs(row));
+  const sources=workOrderDisplaySourceInputs(workOrderSourceInputs(row),row);
   configureWorkOrderBlend(row.product,{...row,sources});
   if(sourceRows&&!workOrderBlendRecipe(row.product)){
     sourceRows.innerHTML='';sources.forEach(source=>addWorkOrderSourceRow(source));
@@ -24032,7 +24063,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="work-orders-sync.js?v=20261020manual1"></script>
 <script src="product-catalog-sync.js?v=20261106catalog1"></script>
 <script src="work-order-output-lots.js?v=20261029lots1"></script>
-<script src="work-order-carryover.js?v=20261206unused"></script>
+<script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>
 <script src="manual-label.js?v=20261124blend2"></script>
 <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">

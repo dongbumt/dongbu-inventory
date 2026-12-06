@@ -47,10 +47,8 @@
   function message(text){dialog.querySelector('#wo-carry-message').textContent=text;}
   function nextDate(date){const d=new Date((date||localDateString())+'T12:00:00');d.setDate(d.getDate()+1);return localDateString(d);}
   function applyEditor(row){
-    const locked=!!row?._carryoverFrom;
-    document.querySelectorAll('#wo-source-rows input,#wo-source-rows button').forEach(el=>{el.disabled=locked;});
-    const add=document.getElementById('wo-add-source');if(add)add.disabled=locked;
-    const note=document.getElementById('wo-carry-note');if(note)note.textContent=locked?'이월 작업입니다. 원료·이월 중량·박스수는 이월 등록값을 유지합니다.':'';
+    const note=document.getElementById('wo-carry-note');
+    if(note)note.textContent=row?._carryoverFrom?'이월 원료는 고정됩니다. 새로 투입할 원료육은 추가·수정·삭제할 수 있습니다.':'';
   }
   function sourceRow(source,saved){
     const name=esc([source.product,source.lot].filter(Boolean).join(' '));

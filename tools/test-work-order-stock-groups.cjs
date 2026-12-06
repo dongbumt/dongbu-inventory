@@ -132,6 +132,72 @@ for(let trial=0;trial<150;trial++){
 console.log('PASS: 1137.76KG/50-box mixed remainders, full/partial/zero/unknown counts, per-source capacities, exact ledger posting and cent rounding');
 console.log('PASS: same receipt conditions -> one 101-box choice, exact sums, date/barcode/source preservation, identity boundaries, FIFO partial/full and explicit zero/unknown boxes');
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<main></main>');});
+async function checkCarryOrderEdits(page){
+  const inherited=await page.evaluate(()=>{
+    resetFixture();
+    transactions=seed.slice(0,3).map((receipt,i)=>({...receipt,product:i===1?'부채살(작업)':'부채살',lot:'801121204574',brand:'CASINO'}));
+    userTransactions=transactions;
+    stockMap=DBMTStockLedger.calculate(transactions);
+    const inputs=transactions.slice(0,2).map((receipt,i)=>{
+      const stock=bulkOutboundStockOptions().find(row=>row.stockRowId===receipt.stockRowId);
+      return {sourceStockKey:stock.key,sourceStock:{...workOrderStockSnapshot(stock),brand:'CASINO',customOriginalField:i},
+        inputWeight:i===0?112.33:0.86,boxCount:null};
+    });
+    workOrders=[{id:'qa-carried',date:'2026-12-07',product:'부채살(작업)',lot:'801121204574',sourceInputs:inputs,
+      sourceStock:inputs[0].sourceStock,sourceStockKey:inputs[0].sourceStockKey,inputWeight:113.19,inputBoxCount:null,
+      _carryoverFrom:{id:'qa-parent',date:'2026-12-06',requestId:'qa-request'}}];
+    const write=DBMTWorkOrders.write;
+    DBMTWorkOrders.write=async(row,version)=>{
+      const previous=workOrders.find(order=>order.id===row.id);
+      // Mirror the deployed RPC's upgrade on first edit of a previously carried order.
+      const saved=structuredClone(row);
+      saved._carryoverFrom.lockedSourceCount=previous._carryoverFrom.lockedSourceCount??previous.sourceInputs.length;
+      return write(saved,version);
+    };
+    editWorkOrder('qa-carried');
+    return structuredClone(inputs);
+  });
+  const rows=page.locator('#wo-source-rows .wo-source-row');
+  const add=page.locator('#wo-add-source');
+  const reopen=async()=>{await page.locator('#wo-save-btn').click();await page.waitForFunction(()=>!workOrderSaving && !document.querySelector('#wo-edit-id').value);await page.evaluate(()=>editWorkOrder('qa-carried'));};
+  const assertLock=async(index,locked)=>{
+    for(const selector of ['.wo-stock-search','.wo-source-stock button','.wo-input-weight','.wo-input-box-count','.wo-remove']){
+      assert.equal(await rows.nth(index).locator(selector).isDisabled(),locked,selector+' on row '+index);
+    }
+  };
+  assert.equal(await rows.count(),2);
+  await assertLock(0,true);await assertLock(1,true);
+  assert(await add.isEnabled());
+  await add.click();await assertLock(2,false);
+  await rows.nth(2).locator('.wo-source-stock button').click();
+  const candidates=await page.evaluate(()=>txnStockPickerRows.flatMap(row=>(row._workOrderStockRows||[row]).map(s=>s.stockRowId)));
+  assert.deepEqual(candidates,['qa-raw-source-2'],'the picker excludes exactly the carried originals');
+  await page.locator('#tsp-search-all').press('Enter');
+  await rows.nth(2).locator('.wo-input-weight').fill('7.5');
+  await rows.nth(2).locator('.wo-input-box-count').fill('1');
+  await reopen();
+  let saved=await page.evaluate(()=>workOrders[0]);
+  assert.deepEqual(saved.sourceInputs.slice(0,2),inherited,'all original carry snapshot fields survive save');
+  assert.equal(saved.inputWeight,120.69);assert.equal(saved.inputBoxCount,null);
+  assert.equal(saved.sourceInputs[2].sourceStock.stockRowId,'qa-raw-source-2');
+  assert.equal(saved.sourceInputs[2].boxCount,1);
+  assert.equal(await page.evaluate(()=>DBMTWorkOrderStockGroups.workOrderInputs(workOrders[0].sourceInputs,transactions).length),2,'fixture includes a PDA bundle crossing the carry boundary');
+  assert.equal(await rows.count(),3,'same PDA receipt group must stay separate across the carry boundary');
+  await assertLock(0,true);await assertLock(1,true);await assertLock(2,false);
+  await rows.nth(2).locator('.wo-input-weight').fill('5.75');
+  await rows.nth(2).locator('.wo-input-box-count').fill('0');
+  await reopen();
+  saved=await page.evaluate(()=>workOrders[0]);
+  assert.deepEqual(saved.sourceInputs.slice(0,2),inherited);
+  assert.equal(saved.inputWeight,118.94);assert.equal(saved.sourceInputs[2].boxCount,0);
+  await rows.nth(2).locator('.wo-remove').click();
+  await reopen();
+  saved=await page.evaluate(()=>workOrders[0]);
+  assert.deepEqual(saved.sourceInputs,inherited);
+  assert.equal(saved.inputWeight,113.19);assert.equal(saved._carryoverFrom.lockedSourceCount,2);
+  await assertLock(0,true);await assertLock(1,true);
+  console.log('PASS: legacy carry migration, exact unchanged 112.33 + 0.86 kg prefix, same-lot and PDA group exclusion, adding/editing/deleting only new material through the work-order form');
+}
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -233,6 +299,8 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
     await row(0).locator('.wo-input-weight').fill('1000');
     const editedRemainder=await page.evaluate(()=>collectWorkOrderForm());assert(editedRemainder);assert.equal(editedRemainder.inputWeight,1000);assert.equal(editedRemainder.inputBoxCount,50);
     await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'zero-box-remainders.png')});
+    await page.addScriptTag({content:fs.readFileSync(path.join(root,'work-order-carryover.js'),'utf8')});
+    await checkCarryOrderEdits(page);
     assert.deepEqual(await page.evaluate(()=>seed),receipts);assert.deepEqual(errors,[]);
     console.log('PASS: real work-order popup -> one choice, keyboard selection, one editor row, original-source-only saves, immutable edit round trip, exact partial quantities/boxes, duplicate exclusion/release, legacy partial selection, stale confirmation and 1440/390px layouts');
     console.log('Artifacts: '+artifacts);

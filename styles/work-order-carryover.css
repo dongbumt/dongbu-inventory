@@ -15,6 +15,7 @@
 #wo-carry-dialog .wc-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;}
 #wo-carry-message{font-size:12px;line-height:1.6;white-space:pre-wrap;margin-top:10px;}
 .wo-carry-link{font-size:11px;color:#666;line-height:1.5;display:block;}
+.wo-source-row[data-carry-locked="1"] .wo-source-stock label::after{content:" · 이월 고정";color:#666;}
 .wo-carry-nav{background:none;border:0;border-bottom:1px dotted #888;color:inherit;font:inherit;padding:0;cursor:pointer;}
 #wo-list-wrap .wo-actions{display:flex;gap:4px;flex-wrap:wrap;}
 @media(max-width:600px){#wo-carry-dialog{padding:14px;}#wo-carry-dialog .wc-table{max-height:45dvh;}#wo-carry-dialog table{min-width:0;}#wo-carry-dialog thead{display:none;}#wo-carry-dialog tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #ddd;}#wo-carry-dialog td:first-child{text-align:left;}#wo-carry-dialog td:nth-child(5){grid-column:1/-1;}#wo-carry-dialog td::before{content:attr(data-label);display:block;color:#666;font-size:11px;margin-bottom:4px;}}

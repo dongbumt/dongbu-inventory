@@ -96,9 +96,6 @@ const server=http.createServer(async(req,res)=>{
     assert.match(await page.locator('#wo-list-wrap').innerText(),/부분 완료/);
     await page.locator('#wo-list-wrap .wo-carry-nav').click();
     assert.equal(await page.locator('#wo-list-date').inputValue(),'2026-10-20');assert.match(await page.locator('#wo-list-wrap').innerText(),/작업에서 이월/);
-    await page.evaluate(()=>{DBMTWorkOrderCarryover.applyEditor({_carryoverFrom:{id:'source'}});});
-    assert.equal(await page.locator('#wo-add-source').isDisabled(),true);
-    await page.evaluate(()=>DBMTWorkOrderCarryover.applyEditor(null));assert.equal(await page.locator('#wo-add-source').isDisabled(),false);
     await page.getByRole('button',{name:'이월 취소',exact:true}).click();
     await page.waitForFunction(()=>workOrders.length===1&&!workOrders[0]._carryoverTo);
     assert.equal(await page.locator('#wo-title').inputValue(),'별도로 작성 중인 초안','Cancelling an unprinted carry also preserves the draft');
@@ -142,7 +139,7 @@ const server=http.createServer(async(req,res)=>{
     await save.click();await page.waitForFunction(()=>!document.getElementById('wo-carry-dialog').open);
     assert.deepEqual(calls.at(-1),excludedArgs,'retry must use the original request and confirmations');
     console.log('PASS: confirm unused source separately, select either same-lot source, confirmation-only markers, no empty carry, idempotent retry');
-    console.log('PASS: manual carry quantities; 150 cap independent of 300 output; box-before-KG; rejection retains values; delayed confirmation; lost-response close/reopen UUID retry; no duplicate; draft preserved; history links; locked carry sources; all-consumed explanation; desktop/mobile dialog');
+    console.log('PASS: manual carry quantities; 150 cap independent of 300 output; box-before-KG; rejection retains values; delayed confirmation; lost-response close/reopen UUID retry; no duplicate; draft preserved; history links; all-consumed explanation; desktop/mobile dialog');
     console.log('Artifacts: '+dir);
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});
