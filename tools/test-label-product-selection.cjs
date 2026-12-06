@@ -21,13 +21,29 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     const p1={id:'p1',name:'돈등심(돈까스 10mm)',productCode:'P001',packunit:'2KG',origin:'국내산',storage:'냉장',kind:'제품',meattype:'돼지고기',shelfdays:30,itemno:'REPORT-10',brand:'DBMT',nationalPartCode:'CUT-001',nationalPartName:'삼겹살',ingredientDetails:'돈등심(국내산) 100%'};
     const p2={...p1,id:'p2',name:'돈등심(잡채 3mm)',productCode:'P002',packunit:'5KG',storage:'냉동',shelfdays:60,itemno:'REPORT-3'};
     let products=[{...p1,id:'p0',name:order.product},p1,p2,{...p1,id:'belly-1',name:'냉장삼겹살',brand:'가상 브랜드 A'},{...p1,id:'belly-2',name:'삼겹살(작업)',brand:'가상 브랜드 B'},...Array.from({length:15},(_,i)=>({...p1,id:'extra-'+i,name:'추가 품목 '+i}))];
-    let logs=[],saves=0,done=false,fail=false;
+    order.outputProductIds=['p0','p1'];
+    const legacyOrder={...order,id:'wo-b',lot:'OTHER-LOT'};
+    delete legacyOrder.outputProductIds;
+    let logs=[],saves=0,done=false,fail=false,failMembership=false;
     const completions=()=>done?[{workOrderId:order.id,productionId:'prod-qa',deleted:false}]:[];
     const innerFixture=require('./label-inner-test-fixture.cjs')();
-    await context.route('https://**/*',async route=>{
+    const mockErp=async route=>{
       if(await innerFixture(route))return;
       const name=route.request().url().split('/').pop(),body=route.request().postDataJSON();let data={};
-      if(name==='dbmt_label_print_get_data')data={appData:{workOrders:[order,{...order,id:'wo-b',lot:'OTHER-LOT'}],labelProducts:products,labelPrintLogs:logs},completions:completions()};
+      if(name==='dbmt_label_print_get_data')data={appData:{workOrders:[order,legacyOrder],labelProducts:products,labelPrintLogs:logs},completions:completions()};
+      if(name==='dbmt_label_set_output_product'){
+        assert.equal(body.p_work_order_id,order.id);
+        assert.equal(body.p_pin,'0000');
+        if(failMembership){
+          await route.fulfill({status:409,body:JSON.stringify({message:'출력 품목 설정을 다시 확인해주세요.'})});
+          return;
+        }
+        const ids=new Set(order.outputProductIds);
+        if(body.p_enabled)ids.add(body.p_product_id);
+        else ids.delete(body.p_product_id);
+        order.outputProductIds=[...ids];
+        data={ok:true,outputProductIds:order.outputProductIds};
+      }
       if(name==='dbmt_label_print_save_logs'){
         if(fail){await route.fulfill({status:400,body:JSON.stringify({message:'품목 기준정보 변경. 새로고침해주세요.'})});return;}
         saves++;
@@ -36,7 +52,8 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
       }
       if(name==='dbmt_label_complete_production'){done=true;data={ok:true,completions:completions()};}
       await route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
-    });
+    };
+    await context.route('https://**/*',mockErp);
     await context.addInitScript(()=>{window.__prints=[];window.print=()=>{if(parent!==window){parent.__prints.push([...document.querySelectorAll('.print-label')].map(e=>e.textContent));setTimeout(()=>dispatchEvent(new Event('afterprint')),0);}};});
     page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
     const connect=async()=>{await page.locator('#app-password').fill('0000');await page.locator('#connect-btn').click();await page.waitForFunction(()=>!state.loading&&state.workOrders.length);};
@@ -44,6 +61,37 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     const choose=async(q,id,apply=true)=>{await page.locator('#product-open').click();await page.locator('#product-search').fill(q);await page.locator(`[data-product="${id}"]`).click();if(apply)await page.locator('#product-apply').click();};
     const edit=async(field,n)=>{await page.locator(`#outer-${field}-btn`).click();await page.locator('#number-input').fill(String(n));await page.locator('#number-apply').click();};
     await page.goto(`http://127.0.0.1:${server.address().port}/label-print.html`);await connect();
+    const quick=page.locator('#output-product-select');
+    const quickIds=()=>quick.locator('option').evaluateAll(options=>options.map(o=>o.value));
+    assert.deepEqual(await quickIds(),['','p1'],'Office choices arrive with the work order');
+    await choose('3mm','p2',false);
+    failMembership=true;
+    await page.locator('#product-membership').click();
+    await wait();
+    assert.deepEqual(order.outputProductIds,['p0','p1'],'Failed updates leave saved choices intact');
+    failMembership=false;
+    await page.locator('#product-membership').click();await wait();
+    assert.deepEqual(order.outputProductIds,['p0','p1','p2']);
+    await page.locator('[data-close=product-dialog]').click();
+    assert.equal(await quick.inputValue(),'','Adding a choice does not silently change the active label');
+    assert.equal(logs.length,0,'Configuring the list does not issue any labels');
+    await page.reload();await connect();
+    assert.deepEqual(await quickIds(),['','p1','p2']);
+    const otherStation=await browser.newContext();
+    try{
+      await otherStation.route('https://**/*',mockErp);
+      const second=await otherStation.newPage();
+      await second.goto(page.url());
+      await second.locator('#app-password').fill('0000');
+      await second.locator('#connect-btn').click();
+      await second.waitForFunction(()=>!state.loading&&state.workOrders.length);
+      assert.deepEqual(await second.locator('#output-product-select option').evaluateAll(opts=>opts.map(o=>o.value)),['','p1','p2'],'Choices are shared across printing stations');
+      assert.equal(await second.locator('#output-product-select').inputValue(),'','The new station starts with the default');
+    }finally{await otherStation.close();}
+    await quick.selectOption('p1');
+    assert.equal(await page.locator('#selected-name').textContent(),p1.name);
+    await quick.selectOption('');
+    assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().itemno),'ORIGINAL','Default uses the saved work-order label');
     await page.locator('#product-open').click();
     await page.locator('#product-search').fill('삼겹살');
     assert.deepEqual(await page.locator('#product-list strong').allTextContents(),['냉장삼겹살','삼겹살(작업)'],'A matching national part name must not include unrelated product names');
@@ -69,8 +117,15 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     await page.locator('#preview-btn').click();const label=page.frameLocator('#label-preview-frame').locator('.print-label');await label.waitFor();
     const text=await label.textContent();for(const part of [p1.name,p1.itemno,'2026.10.14','냉장','RAW-LOT','국내산'])assert(text.includes(part),part);await page.locator('#label-preview-close').click();
     const saveBefore=saves;await page.locator('#inner-print-btn').click();await wait();assert.equal(saves,saveBefore);assert.equal(logs.length,1);
+    assert((await page.evaluate(()=>__prints.at(-1)?.[0])).includes(p1.name),'The inner label uses the selected product');
     await edit('copies',2);await page.locator('#print-btn').click();await wait();assert.equal(logs.length,3);assert.equal(JSON.stringify(logs[0]),original);assert.equal(logs[1].workOrderSnapshot.productSelectionVersion,1);assert.equal(logs[1].workOrderSnapshot.itemno,p1.itemno);
-    await choose('3mm','p2');await edit('weight',7.35);await page.locator('#print-btn').click();await wait();assert.equal(await page.locator('#metric-output').textContent(),'22.35 kg');
+    await quick.selectOption('p2');await edit('weight',7.35);await page.locator('#print-btn').click();await wait();assert.equal(await page.locator('#metric-output').textContent(),'22.35 kg');
+    assert.equal(logs[3].workOrderSnapshot.labelProductId,p2.id);
+    await choose('10mm','p1',false);
+    await page.locator('#product-membership').click();await wait();
+    await page.locator('[data-close=product-dialog]').click();
+    assert.deepEqual(await quickIds(),['','p2'],'Removing a choice keeps the other products');
+    assert.equal(await quick.inputValue(),'p2');
     await page.locator('#product-totals-open').click();assert.equal(await page.locator('.product-total-row').count(),3);assert.match(await page.locator('#product-totals-summary').textContent(),/4장.*22.35 kg/);await page.locator('#product-totals-dialog').screenshot({path:path.join(dir,'product-totals.png')});await page.locator('[data-close=product-totals-dialog]').click();
     await page.locator('#reprint-open').click();assert.match(await page.locator('#history-body').textContent(),/돈까스 10mm/);await page.locator('[data-act=reprint]').last().click();await wait();assert.equal(logs.length,4);assert.match(await page.evaluate(()=>__prints.at(-1)[0]),/돈등심\(기본\)/);await page.locator('[data-close=history-dialog]').click();
     await page.locator('#work-order-open').click();await page.locator('[data-id=wo-b]').click();assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),order.product);await page.locator('#work-order-open').click();await page.locator('[data-id=wo-a]').click();assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),p2.name);
@@ -92,6 +147,6 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     await page.goto(`http://127.0.0.1:${server.address().port}/label-print.html?workOrderId=wo-b`);await connect();
     assert.equal(await page.evaluate(()=>state.selectedId),'wo-b','The work-order list opens the selected order in the dedicated label screen');
     assert.deepEqual(errors,[]);assert.equal(context.pages().length,1);
-    console.log('PASS: product picker pending/apply/search/pages/reset, metadata/expiry, original input and history, inner exclusion, multi-product totals, original reprint, per-work selection/reload, deleted master protection, failure, completion lock, touch layouts.');console.log('Artifacts: '+dir);
+    console.log('PASS: shared work-order output list, add/remove/failure, quick selection and one-off search, inner/outer labels, snapshots, totals, original reprint, per-order selection/reload, missing products, completion lock and touch layouts.');console.log('Artifacts: '+dir);
   }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;server.close();});

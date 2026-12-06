@@ -5,6 +5,7 @@
   const jobs=new Map(),selected=new Set();
   const productStorage='dbmt_label_output_products_v1';
   let productChoices=new Map(),pendingProduct='',productPage=0;
+  let quickOptionsCache={};
   try{const saved=JSON.parse(localStorage.getItem(productStorage)||'[]');if(Array.isArray(saved))productChoices=new Map(saved.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&typeof e[1]==='string'));}catch(e){/* Optional station preference; printing does not depend on storage. */}
   const byId=id=>document.getElementById(id);
   const button=(text,attrs='')=>`<button type="button" ${attrs}>${text}</button>`;
@@ -19,11 +20,71 @@
   function productError(){
     if(!selectedOrder())return '';
     if(window.DBMTLabelLotUI?.error(selectedOrder()))return DBMTLabelLotUI.error(selectedOrder());
-    if(chosenProduct()&&!registeredProduct(chosenProduct()))return '선택했던 생산품목이 삭제되었습니다. 생산품목 변경에서 다시 선택하세요.';
-    try{DBMTLabelProducts.compose(selectedOrder(),registeredProduct(chosenProduct())||null);return '';}catch(e){return e.message;}
+    const id=chosenProduct(),product=registeredProduct(id);
+    if(id&&!product)return '선택했던 생산품목이 삭제되었습니다. 출력품목을 다시 선택하세요.';
+    if(product?.isActive===false)return '선택했던 생산품목이 사용 중지되었습니다. 출력품목을 다시 선택하세요.';
+    try{DBMTLabelProducts.compose(selectedOrder(),product||null);return '';}catch(e){return e.message;}
   }
   function productDetail(row){
-    return [row.productCode,row.brand&&`브랜드 ${row.brand}`,row.packunit&&`포장 ${row.packunit}`,row.origin,row.storage||row.temptype].filter(Boolean).join(' · ');
+    return [row.productCode,row.brand&&`브랜드 ${row.brand}`,row.grade,row.packunit&&`포장 ${row.packunit}`,row.origin,row.storage||row.temptype,row.isActive===false&&'사용 중지'].filter(Boolean).join(' · ');
+  }
+  function designatedIds(row){
+    return new Set([row?.labelProductId,...(Array.isArray(row?.outputProductIds)?row.outputProductIds:[])].filter(Boolean).map(String));
+  }
+  function syncProductSelect(row){
+    const select=byId('output-product-select'),choice=chosenProduct(),products=state.labelProducts;
+    select.disabled=state.loading||!state.pin||!row;
+    // Scale updates also call sync(). Keep the native menu and keyboard focus intact.
+    if(quickOptionsCache.row===row&&quickOptionsCache.ids===row?.outputProductIds&&quickOptionsCache.products===products&&quickOptionsCache.choice===choice)return;
+    quickOptionsCache={row,ids:row?.outputProductIds,products,choice};
+    const options=[new Option(`기본 · ${row?.product||'작업지시를 선택하세요'}`,'')];
+    const ids=designatedIds(row);
+    ids.delete(String(row?.labelProductId||''));
+    const addOption=(id,product,prefix='')=>{
+      const label=product?[product.name,product.productCode,product.brand,product.grade,product.packunit,product.isActive===false&&'사용 중지'].filter(Boolean).join(' · '):'삭제된 품목';
+      const option=new Option(prefix+label,id);
+      option.disabled=!product||product.isActive===false;
+      options.push(option);
+    };
+    for(const id of ids){
+      const product=registeredProduct(id);
+      if(product)addOption(id,product);
+    }
+    if(choice&&!options.some(option=>option.value===choice))addOption(choice,registeredProduct(choice),'검색 선택 · ');
+    select.replaceChildren(...options);
+    select.value=choice;
+    select.hidden=options.length===1;
+    byId('selected-name').hidden=!select.hidden;
+  }
+  function useProduct(id){
+    const row=selectedOrder();
+    const product=registeredProduct(id);
+    if(state.loading||!row||(id&&(!product||product.isActive===false)))return;
+    const key=String(row.id);
+    if(id)productChoices.set(key,id);
+    else productChoices.delete(key);
+    try{localStorage.setItem(productStorage,JSON.stringify([...productChoices].slice(-2000)));}catch(e){/* Current selection stays in memory. */}
+    settings().inner.copies=settings().outer.copies=1;
+    byId('print-copies').value=1;
+    renderAll();
+    setStatus(`다음 출력품목 ${printOrder()?.product||'-'} · 매수 1장. 중량·품목보고번호·소비기한은 미리보기로 확인하세요.${completionFor(key)?' 전송 완료 상태에서는 내포장만 새로 출력할 수 있습니다.':''}`,'ok');
+  }
+  async function setProductMembership(){
+    const row=selectedOrder(),product=registeredProduct(pendingProduct);
+    if(state.loading||!row||!product||byId('product-membership').disabled)return;
+    const orderId=String(row.id),productId=String(product.id),pin=state.pin;
+    const enabled=!designatedIds(row).has(productId),notice=byId('product-message');
+    setLoading(true);
+    renderProducts();
+    notice.textContent='출력품목 목록을 저장하는 중입니다.';
+    try{
+      const result=await sbRpc('dbmt_label_set_output_product',{p_pin:pin,p_work_order_id:orderId,p_product_id:productId,p_enabled:enabled});
+      if(!result?.ok||!Array.isArray(result.outputProductIds))throw new Error(result?.message||'출력품목 목록을 저장하지 못했습니다.');
+      const saved=state.workOrders.find(order=>String(order.id)===orderId);
+      if(saved&&state.pin===pin)saved.outputProductIds=result.outputProductIds;
+      notice.textContent=`${product.name} 품목을 이 작업지시의 출력품목 목록${enabled?'에 추가했습니다.':'에서 제외했습니다.'}`;
+    }catch(error){notice.textContent=`출력품목 목록 저장 실패 · ${error.message||error}`;}
+    finally{setLoading(false);renderProducts();}
   }
   function renderProducts(){
     const row=selectedOrder();if(!row)return;
@@ -39,7 +100,13 @@
     let effective=null,error='';
     try{if(pendingProduct&&!registeredProduct(pendingProduct))throw new Error('선택한 품목을 찾을 수 없습니다.');effective=DBMTLabelProducts.compose(row,registeredProduct(pendingProduct)||null);}catch(e){error=e.message;}
     byId('product-selection-detail').textContent=effective?`${effective.product} · ${productDetail(effective)}\n품목보고번호 ${effective.itemno||'미등록'} · 제조 ${effective.mfgdate||row.date} / 소비기한 ${effective.expdate||'미등록'}\n원료·LOT·작업일·원산지·등급 및 라벨 중량 유지 / 매수는 1장으로 설정` : error;
-    byId('product-apply').disabled=!effective||state.loading;
+    const product=registeredProduct(pendingProduct),listed=designatedIds(row).has(pendingProduct);
+    byId('product-apply').disabled=!effective||state.loading||product?.isActive===false;
+    const primary=!pendingProduct||pendingProduct===String(row.labelProductId||'');
+    const needsBlend=!!product&&!!blendLabelFields({product:product.name})&&(!row.slaughterhouseLot||!row.slaughterhouseName);
+    const toggle=byId('product-membership');
+    toggle.textContent=primary?'기본 출력품목':listed?'출력목록에서 제외':needsBlend?'도축장 등록 필요':'출력목록에 추가';
+    toggle.disabled=state.loading||primary||!product||(!listed&&(needsBlend||product.isActive===false))||!!row._carryoverTo||!!completionFor(row.id);
   }
   function renderProductTotals(){
     const groups=DBMTLabelProducts.group(logsForOrder(state.selectedId));
@@ -116,6 +183,7 @@
     byId('metric-label-weight').textContent=weight('outer')?kg(weight('outer')):'—';
     byId('selected-name').textContent=selectionError?'생산품목 확인 필요':effective?.product||'작업지시를 선택하세요';
     byId('selected-meta').textContent=selectionError|| (row?`${productDetail(effective||row)} · LOT ${effective?.lot||row.lot||row.sourceStock?.lot||'-'}`:'연결 후 작업지시를 선택하세요.');
+    syncProductSelect(row);
     byId('product-open').disabled=state.loading||!row||!state.pin;
     byId('product-totals-open').disabled=state.loading||!row||!orderLogsReady();
     byId('work-order-open').disabled=state.loading||!state.pin;
@@ -211,8 +279,10 @@
     byId('selected-size').hidden=true;summary.append(byId('selected-size'));summary.querySelector('.panel-head').remove();
     const title=summary.querySelector('.selected-title');title.insertAdjacentHTML('beforeend','<small id="selected-meta"></small>');
     const head=document.createElement('div');head.className='touch-job-head';title.before(head);head.append(title);
-    const productButton=document.createElement('button');productButton.type='button';productButton.id='product-open';productButton.setAttribute('aria-label','생산품목 / 스펙 변경');
-    productButton.innerHTML='<small class="product-change-caption">다음 출력품목 · 변경 ▾</small>';title.before(productButton);productButton.append(title);byId('selected-date').hidden=true;
+    title.classList.add('touch-product-selection');
+    title.insertAdjacentHTML('afterbegin','<label for="output-product-select" class="product-change-caption">다음 출력품목</label><select id="output-product-select" hidden></select>');
+    byId('selected-meta').before(Object.assign(document.createElement('button'),{type:'button',id:'product-open',textContent:'품목 검색'}));
+    byId('selected-date').hidden=true;
     head.insertAdjacentHTML('beforeend',button('<span>현재 계근중량</span><small id="scale-state">저울 미연결</small><strong><span id="scale-value">—</span><small>kg</small></strong>','id="scale-readout" class="scale-readout"'));
     // Remove the small legacy on-screen editor, but keep its form values as the
     // single outer-weight source for the existing print/save workflow.
@@ -252,12 +322,18 @@
     document.body.insertAdjacentHTML('beforeend',`<dialog id="work-order-dialog" class="touch-dialog work-order-dialog" aria-labelledby="work-order-title"><h2 id="work-order-title">작업지시 선택</h2><p>작업을 누르면 전환됩니다. 검색하거나 닫기만 하면 현재 작업은 유지됩니다.</p><div id="work-order-content"></div><footer>${button('현재 작업 유지 · 닫기','data-close="work-order-dialog"')}</footer></dialog>
       <dialog id="cancel-transfer-dialog" class="touch-dialog" aria-labelledby="cancel-transfer-title"><h2 id="cancel-transfer-title">생산일보 전송을 취소할까요?</h2><p id="cancel-transfer-target"></p><ul><li>연결된 생산일보를 삭제하고 원료·생산품 재고 반영과 부자재 사용을 함께 취소합니다.</li><li>사무실에서 해당 생산일보에 추가·수정한 내용도 취소됩니다. 재전송 시 출력이력 기준으로 새 생산일보를 만듭니다.</li><li>기존 라벨 출력이력은 유지됩니다. 잘못 출력한 외포장 이력은 재출력 목록에서 삭제한 뒤 다시 출력하세요.</li><li>출고·재투입·이동 또는 다른 작업지시에 연결된 생산품은 먼저 연결 내역을 정리해야 합니다.</li></ul><p id="cancel-transfer-error" role="alert"></p><footer>${button('돌아가기','data-close="cancel-transfer-dialog"')}${button('생산일보 삭제 · 전송 취소','id="cancel-transfer-confirm" class="dark"')}</footer></dialog>`);
     byId('work-order-content').append(left);
-    document.body.insertAdjacentHTML('beforeend',`<dialog id="product-dialog" class="touch-dialog product-dialog" aria-labelledby="product-dialog-title"><h2 id="product-dialog-title">생산품목 / 스펙 변경</h2><p>등록된 품목을 선택한 뒤 적용하세요. 기존 출력이력은 바뀌지 않습니다.</p><div class="product-search"><input id="product-search" type="search" placeholder="품목명 검색" aria-label="생산품목명 검색">${button('지움','id="product-search-clear"')}</div>${button('작업지시 기본품목','id="product-default"')}<div id="product-list"></div><nav class="history-pager">${button('이전','id="product-prev"')}<span id="product-page"></span>${button('다음','id="product-next"')}</nav><p id="product-selection-detail"></p><footer>${button('현재 품목 유지 · 닫기','data-close="product-dialog"')}${button('다음 출력부터 적용','id="product-apply" class="dark"')}</footer></dialog>
+    document.body.insertAdjacentHTML('beforeend',`<dialog id="product-dialog" class="touch-dialog product-dialog" aria-labelledby="product-dialog-title"><h2 id="product-dialog-title">생산품목 / 스펙 변경</h2><p id="product-message" role="status"></p><div class="product-search"><input id="product-search" type="search" placeholder="품목명 검색" aria-label="생산품목명 검색">${button('지움','id="product-search-clear"')}</div>${button('작업지시 기본품목','id="product-default"')}<div id="product-list"></div><nav class="history-pager">${button('이전','id="product-prev"')}<span id="product-page"></span>${button('다음','id="product-next"')}</nav><p id="product-selection-detail"></p><footer>${button('닫기','data-close="product-dialog"')}${button('출력목록에 추가','id="product-membership"')}${button('다음 출력부터 적용','id="product-apply" class="dark"')}</footer></dialog>
       <dialog id="product-totals-dialog" class="touch-dialog history-dialog" aria-labelledby="product-totals-title"><h2 id="product-totals-title">품목별 외포장 생산현황</h2><p id="product-totals-summary"></p><div id="product-totals-list"></div><footer>${button('닫기','data-close="product-totals-dialog"')}</footer></dialog>`);
     ready=true;wire();renderAll();window.DBMTLabelFullscreen?.sync();setInterval(()=>sync(),500);
   }
   function wire(){
-    byId('product-open').onclick=()=>{pendingProduct=chosenProduct();productPage=0;byId('product-search').value='';renderProducts();openDialog('product-dialog');};
+    byId('output-product-select').onchange=e=>useProduct(e.target.value);
+    byId('product-open').onclick=()=>{
+      pendingProduct=chosenProduct();productPage=0;byId('product-search').value='';
+      byId('product-message').textContent='이 작업에서 자주 쓸 품목은 출력목록에 추가하세요. 검색한 품목은 바로 적용할 수도 있습니다.';
+      renderProducts();openDialog('product-dialog');
+    };
+    byId('product-membership').onclick=setProductMembership;
     byId('product-search').oninput=()=>{productPage=0;renderProducts();};
     byId('product-search-clear').onclick=()=>{byId('product-search').value='';productPage=0;renderProducts();};
     byId('product-prev').onclick=()=>{productPage--;renderProducts();};byId('product-next').onclick=()=>{productPage++;renderProducts();};
@@ -266,11 +342,7 @@
     byId('product-dialog').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeDialog('product-dialog');}});
     byId('product-apply').onclick=()=>{
       if(state.loading||!selectedOrder()||(pendingProduct&&!registeredProduct(pendingProduct)))return;
-      const key=String(selectedOrder().id);pendingProduct?productChoices.set(key,pendingProduct):productChoices.delete(key);
-      try{localStorage.setItem(productStorage,JSON.stringify([...productChoices].slice(-2000)));}catch(e){/* Current selection stays in memory. */}
-      settings().inner.copies=settings().outer.copies=1;byId('print-copies').value=1;
-      closeDialog('product-dialog');renderAll();
-      setStatus(`다음 출력품목: ${printOrder()?.product||'-'} · 기존 이력 유지 · 매수 1장. 중량·품목보고번호·소비기한은 미리보기로 확인하세요.${completionFor(key)?' 전송 완료 상태에서는 내포장만 새로 출력할 수 있습니다.':''}`,'ok');
+      closeDialog('product-dialog');useProduct(pendingProduct);
     };
     byId('product-totals-open').onclick=()=>{renderProductTotals();openDialog('product-totals-dialog');};
     byId('work-order-open').onclick=()=>{renderOrders();openDialog('work-order-dialog');};

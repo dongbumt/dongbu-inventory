@@ -33,7 +33,8 @@ const server=http.createServer((req,res)=>{
     });
     page.on('pageerror',e=>errors.push(e.message));
     const seed=(target=page)=>target.evaluate(()=>{
-      state.pin='qa';state.workOrders=[{id:'qa',title:'찌개공방·미전지',product:'미전지(작업)',origin:'미국산',date:'2026-09-16',lot:'L12609164894004',inputWeight:100,weight:12}];state.selectedId='qa';renderAll();
+      state.pin='qa';state.logsPin=state.pin;
+      state.workOrders=[{id:'qa',title:'찌개공방·미전지',product:'미전지(작업)',origin:'미국산',date:'2026-09-16',lot:'L12609164894004',inputWeight:100,weight:12}];state.selectedId='qa';renderAll();
       document.getElementById('scale-value').textContent='0.22';
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/label-print.html`);await seed();

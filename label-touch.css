@@ -16,10 +16,11 @@ body.touch-label{--bg:#eff0f2;--line:#bec4ca;--text:#282d32;--muted:#535b63;--bl
 .touch-label #current-work-meta{font-size:15px;overflow-wrap:anywhere}
 .touch-label #current-work-state{border-top:1px solid var(--line);padding-top:10px}
 .touch-label #work-order-open{min-height:72px;font-size:22px;background:#e8ebed}
-.touch-label #product-open{width:100%;text-align:left;padding:6px 8px;border:1px solid var(--line);background:#f6f7f8}
-.touch-label .product-change-caption{display:block;font-size:14px;margin-bottom:3px;color:var(--muted)}
-.touch-label #product-open #selected-name{font-size:25px;margin-bottom:3px}
-.touch-label #product-open #selected-meta{font-size:13px;margin:0}
+.touch-label .selected-title.touch-product-selection{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center}
+.touch-label .product-change-caption,.touch-label .touch-product-selection #selected-meta{grid-column:1/-1;color:var(--muted);font-size:14px;margin:0}
+.touch-label #product-open{grid-column:2;grid-row:2;font-size:16px;min-height:42px;padding:4px 10px}
+.touch-label #output-product-select{grid-column:1;grid-row:2;width:100%;min-width:0;min-height:42px;font-size:19px;font-weight:600;text-overflow:ellipsis}
+.touch-label .touch-product-selection #selected-name{grid-column:1;grid-row:2;margin:0;font-size:25px}
 .touch-label .product-dialog{width:min(94vw,920px)}
 .touch-label .product-dialog[open]{height:min(920px,94dvh);display:grid;grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto auto;gap:8px;overflow:hidden}
 .touch-label .product-dialog h2,.touch-label .product-dialog p,.touch-label .product-dialog footer,.touch-label .product-dialog nav{margin:0}
@@ -164,7 +165,9 @@ body.touch-label{--bg:#eff0f2;--line:#bec4ca;--text:#282d32;--muted:#535b63;--bl
   .touch-label .panel-body{padding:8px}
   .touch-label .scale-readout{min-height:80px;padding:6px 10px}
   .touch-label .scale-readout>strong{font-size:42px}
-  .touch-label #product-open #selected-name{font-size:23px}
+  .touch-label .touch-product-selection #selected-name{font-size:23px}
+  .touch-label .selected-title.touch-product-selection{row-gap:1px}
+  .touch-label #product-open,.touch-label #output-product-select{min-height:36px}
   .touch-label .summary-grid{margin-top:4px;padding-top:4px;gap:8px}
   .touch-label .metric strong{font-size:22px}
   .touch-label .touch-pack-area{gap:8px}

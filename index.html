@@ -16,7 +16,7 @@
 <script src="label-weight.js?v=20260910workorder1"></script>
 <script src="label-product-selection.js?v=20261023ingredients1"></script>
 <script src="label-lots.js?v=20261029lots1"></script>
-<link rel="stylesheet" href="styles/work-order-output-lots.css?v=20261029lots1">
+<link rel="stylesheet" href="styles/work-order-output-lots.css?v=20261207products1">
 <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1"></script>
 <script src="label-layout.js?v=20261124blend2"></script>
 <script src="label-print-document.js?v=20261118hidden1"></script>
@@ -448,7 +448,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261125historyactions1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261207products1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -4015,12 +4015,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <input id="wo-title" placeholder="예) 돈등심 라벨작업" oninput="refreshWorkOrderPreview()">
         </div>
         <div class="form-group" style="grid-column:1/-1;">
-          <label for="wo-product">생산물 제품명</label>
+          <label for="wo-product">기본 생산품목</label>
           <div class="txn-managed-product-field production-picker-field">
             <input id="wo-product" data-picker-context="workorder-output" placeholder="생산물 제품명 검색" autocomplete="off" oninput="onWorkOrderProductInput()" onkeydown="handleWorkOrderPickerKeydown(event,'product')">
             <button type="button" class="btn btn-secondary" onclick="openWorkOrderProductPicker()">검색</button>
+            <button type="button" class="btn btn-secondary" id="wo-add-output-product" data-picker-context="workorder-extra-output" onclick="openTxnProductPicker('',this)">+ 출력품목 추가</button>
           </div>
           <input type="hidden" id="wo-label-product-id">
+          <div id="wo-extra-products" aria-label="추가 출력품목"></div>
         </div>
         <div class="form-group" style="grid-column:1/-1;">
           <label>투입 원료육</label>
@@ -8046,6 +8048,10 @@ let txnProductPickerBodyOverflow = '';
 let txnProductPickerTargetInput = null;
 
 function txnProductPickerProducts(){
+  if(txnProductPickerTargetInput?.dataset?.pickerContext==='workorder-extra-output'){
+    const chosen=new Set(workOrderOutputProductIds());
+    return labelProducts.filter(product=>!chosen.has(String(product.id)));
+  }
   return txnProductPickerTargetInput?.dataset?.pickerContext==='manual-label' && window.DBMTManualLabel?.catalogProducts
     ? DBMTManualLabel.catalogProducts() : (labelProducts||[]);
 }
@@ -8137,12 +8143,13 @@ function openTxnProductPicker(initialQuery, targetInput=null){
   const selectedProduct = selectedProductId
     ? txnProductPickerProducts().find(product => String(product.id || '') === String(selectedProductId))
     : null;
-  txnProductPickerKind = ['production-output','workorder-output','manual-label','product-spec'].includes(pickerContext)
+  txnProductPickerKind = ['production-output','workorder-output','workorder-extra-output','manual-label','product-spec'].includes(pickerContext)
     ? (selectedProduct ? txnProductKindValue(selectedProduct) : '제품')
     : '원료육';
   const title = document.getElementById('txn-product-picker-title');
   if(title) title.textContent = pickerContext === 'manual-label' ? '라벨 출력 제품 선택' : (pickerContext === 'workorder-output' ? '작업지시 생산물 제품 선택' : (pickerContext === 'production-output' ? '생산 품목 선택' : (targetInput ? '입고일괄 품목 선택' : '입고 품목 선택')));
   if(title&&pickerContext==='product-spec')title.textContent='제품스펙 원재료 선택 (제품 · 원료육)';
+  if(title&&pickerContext==='workorder-extra-output')title.textContent='작업지시 추가 출력품목 선택';
   if(title&&pickerContext==='manual-label'&&window.DBMTManualLabel?.isDistributionCatalog?.())title.textContent='동부축산유통 라벨 제품 선택';
   syncTxnProductKindButtons();
   const allSearch = document.getElementById('tpp-search-all');
@@ -8262,6 +8269,15 @@ function confirmTxnProductPicker(){
   if(!selectedProduct || selectedProduct.isActive === false){ renderTxnProductPicker(true); return; }
   if(txnProductPickerTargetInput){
     const targetInput = txnProductPickerTargetInput;
+    if(targetInput.dataset?.pickerContext === 'workorder-extra-output'){
+      if(workOrderBlendRecipe(selectedProduct.name)&&!workOrderBlendRecipe()){
+        alert('우민찌(지방15%) 라벨에는 한우지방 도축장이 필요합니다. 기본 생산품목에서 우민찌(지방15%)를 선택해주세요.');
+        return;
+      }
+      setWorkOrderExtraProducts([...workOrderExtraProductIds(),selectedProduct.id]);
+      closeTxnProductPicker();
+      return;
+    }
     if(targetInput.dataset?.pickerContext==='product-spec'){
       if(DBMTProductSpecs.selectMaterial(selectedProduct.id)){
         closeTxnProductPicker(false);requestAnimationFrame(()=>document.getElementById('spec-origin')?.focus());
@@ -22590,6 +22606,7 @@ function resetWorkOrderForm(force=false){
   if(workOrderSaving&&!force)return;
   window.workOrderEditVersion=null;workOrderPendingSave=null;
   window.DBMTWorkOrderCarryover?.applyEditor(null);
+  setWorkOrderExtraProducts([]);
   ['wo-edit-id','wo-label-product-id','wo-title',
    'wo-product','wo-origin','wo-grade','wo-weight','wo-itemno','wo-lot','wo-ingredients'].forEach(id => {
     const el = document.getElementById(id);
@@ -22661,7 +22678,31 @@ function selectedWorkOrderLabelProduct(){
   if(id) return (labelProducts || []).find(p => String(p.id || '') === String(id)) || null;
   const product = String(document.getElementById('wo-product')?.value || '').trim();
   if(!product) return null;
-  return (labelProducts || []).find(p => samePriceText(p.name || '', product)) || null;
+  const editingId=document.getElementById('wo-edit-id')?.value;
+  const original=editingId && workOrders.find(row=>String(row.id)===editingId);
+  if(original && !original.labelProductId && original.product===product)return null;
+  const matches=(labelProducts || []).filter(p=>samePriceText(p.name || '',product));
+  return matches.length===1?matches[0]:null;
+}
+
+function workOrderExtraProductIds(){
+  return [...document.querySelectorAll('#wo-extra-products input')].map(input=>input.value);
+}
+
+function workOrderOutputProductIds(){
+  const primary=document.getElementById('wo-label-product-id')?.value || selectedWorkOrderLabelProduct()?.id;
+  return [...new Set([primary,...workOrderExtraProductIds()].filter(Boolean).map(String))];
+}
+
+function setWorkOrderExtraProducts(ids){
+  const wrap=document.getElementById('wo-extra-products');
+  if(!wrap)return;
+  const primary=document.getElementById('wo-label-product-id')?.value || selectedWorkOrderLabelProduct()?.id;
+  wrap.innerHTML=[...new Set((Array.isArray(ids)?ids:[]).filter(Boolean).map(String))].filter(id=>id!==String(primary||'')).map(id=>{
+    const product=labelProducts.find(row=>String(row.id)===id);
+    const name=product?[product.name,product.brand,product.grade,product.packunit,product.productCode,product.isActive===false?'사용 중지':''].filter(Boolean).join(' · '):'등록 해제된 품목 ('+id+')';
+    return `<span class="wo-extra-product"><input type="hidden" value="${htmlEscape(id)}"><span>${htmlEscape(name)}</span><button type="button" aria-label="${htmlEscape(name)} 제외" title="출력품목에서 제외" onclick="this.closest('.wo-extra-product').remove()">×</button></span>`;
+  }).join('');
 }
 
 function selectWorkOrderLabelProduct(productId){
@@ -22680,6 +22721,7 @@ function applyWorkOrderLabelProduct(product){
     if(el) el.value = value || '';
   };
   set('wo-product', p.name);
+  setWorkOrderExtraProducts(workOrderExtraProductIds());
   const recipe=workOrderBlendRecipe(p.name);
   set('wo-origin', p.origin||(recipe?'미국산/국내산':''));
   set('wo-grade', p.grade);
@@ -22832,6 +22874,11 @@ function collectWorkOrderForm(){
   if(!product){ alert('생산물 제품명을 입력해주세요.'); return null; }
   const recipe=workOrderBlendRecipe(product);
   const selectedProduct = selectedWorkOrderLabelProduct();
+  const productInfo=selectedProduct || (linked?.product===product && String(linked.labelProductId||'')===val('wo-label-product-id') ? linked : {});
+  if(!recipe && workOrderExtraProductIds().some(id=>workOrderBlendRecipe(labelProducts.find(p=>String(p.id)===id)?.name||''))){
+    alert('우민찌(지방15%)를 출력하려면 기본 생산품목으로 선택하고 한우지방 도축장을 확인해주세요.');
+    return null;
+  }
   if(recipe&&!selectedProduct){alert('품목관리의 우민찌(지방15%)를 선택해주세요.');return null;}
   const usedRoles=new Set();
   const sourceInputs=workOrderCarriedInputs(linked).slice();
@@ -22926,12 +22973,13 @@ function collectWorkOrderForm(){
     inputWeight,
     inputBoxCount:totalRecordedBoxes(sourceInputs),
     labelProductId: val('wo-label-product-id') || selectedProduct?.id || '',
-    productCode: selectedProduct?.productCode || '',
-    brand: selectedProduct?.brand || '',
-    factoryNo: selectedProduct?.factoryNo || '',
-    nationalPartCode: selectedProduct?.nationalPartCode || '',
-    nationalPartName: nationalPartNameForCode(selectedProduct?.nationalPartCode),
-    taxType: normalizeLabelProductTaxType(selectedProduct?.taxType),
+    outputProductIds: workOrderOutputProductIds(),
+    productCode: productInfo.productCode || '',
+    brand: productInfo.brand || '',
+    factoryNo: productInfo.factoryNo || '',
+    nationalPartCode: productInfo.nationalPartCode || '',
+    nationalPartName: nationalPartNameForCode(productInfo.nationalPartCode),
+    taxType: normalizeLabelProductTaxType(productInfo.taxType),
     labelSize: val('wo-label-size') || '7x10',
     product,
     origin: val('wo-origin').trim(),
@@ -22997,8 +23045,8 @@ function editWorkOrder(id){
     sourceRows.innerHTML='';sources.forEach(source=>addWorkOrderSourceRow(source));
     if(!workOrderSourceRows().length)addWorkOrderSourceRow();
   }
-  const labelProductId = row.labelProductId || ((labelProducts || []).find(p => samePriceText(p.name || '', row.product || ''))?.id || '');
-  set('wo-label-product-id', labelProductId);
+  set('wo-label-product-id', row.labelProductId);
+  setWorkOrderExtraProducts(row.outputProductIds);
   set('wo-label-size', row.labelSize || '7x10');
   set('wo-origin', row.origin);
   set('wo-grade', row.grade);
@@ -23169,7 +23217,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261125historyactions1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261207products1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 

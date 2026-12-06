@@ -189,6 +189,15 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
       }
     });
     assert.equal(await page.locator('.wo-source-row').count(),4);
+    await page.locator('#wo-add-output-product').click();
+    assert.equal(await page.locator('#tpp-result-body tr[data-tpp-index]').count(),1,'Default ID is excluded, while the same name with a different brand is selectable');
+    await page.locator('#tpp-confirm').click();
+    assert.match(await page.locator('#wo-extra-products').textContent(),/10KG/);
+    await page.locator('#wo-add-output-product').click();
+    assert.equal(await page.locator('#tpp-result-body tr[data-tpp-index]').count(),0,'Already designated products cannot be added twice');
+    await page.locator('[data-tpp-kind="원료육"]').click();
+    await page.locator('#tpp-confirm').click();
+    assert.deepEqual(await page.evaluate(()=>workOrderOutputProductIds()),['prod-a','prod-b','raw']);
     assert.equal(await page.locator('[data-wo-output-index]').count(),1,'Additional raw LOTs are not silently added for printing');
     await page.locator('#wo-output-lot-add').click();await page.locator('#wo-output-lot-add').click();
     assert(await page.locator('#wo-output-lot-add').isDisabled());
@@ -197,7 +206,20 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     assert.deepEqual(row.outputLots,['LOT-111','LOT-222','LOT-444']);assert.equal(row.defaultOutputLot,'LOT-222');
     assert.equal(row.lot,'LOT-222');assert.equal(row.sourceInputs.length,4);assert.equal(row.inputWeight,296.33);
     assert.equal(await page.evaluate(()=>collectWorkOrderFormForPreview().lot),'LOT-111','Preview always uses the first raw LOT, independently of default');
-    await page.evaluate(()=>saveWorkOrder());await page.evaluate(()=>editWorkOrder('qa-workorder'));
+    await page.evaluate(()=>saveWorkOrder());
+    assert.equal(await page.locator('#wo-extra-products input').count(),0,'New drafts start with no additional products');
+    await page.evaluate(()=>editWorkOrder('qa-workorder'));
+    assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().outputProductIds),['prod-a','prod-b','raw']);
+    await page.locator('#wo-extra-products button').last().click();
+    assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().outputProductIds),['prod-a','prod-b']);
+    await page.evaluate(()=>selectWorkOrderLabelProduct('prod-b'));
+    assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().outputProductIds),['prod-b'],'Promoting an additional product to default removes the duplicate');
+    await page.evaluate(()=>{workOrders.push({...workOrders[0],id:'manual-default',labelProductId:'',brand:'기존 기록',outputProductIds:['prod-a','prod-b']});editWorkOrder('manual-default');});
+    const manualDefault=await page.evaluate(()=>collectWorkOrderForm());
+    assert.equal(manualDefault.labelProductId,'');
+    assert.equal(manualDefault.brand,'기존 기록');
+    assert.deepEqual(manualDefault.outputProductIds,['prod-a','prod-b'],'Editing a manual default keeps both same-name catalog variants');
+    await page.evaluate(()=>editWorkOrder('qa-workorder'));
     assert.equal(await page.locator('[data-wo-output-index]').count(),3);assert(await page.locator('[data-wo-output-default="1"]').isChecked());
     await page.evaluate(()=>{workOrderSourceRows()[0].querySelector('.wo-input-weight').value='60';updateWorkOrderInputTotal();});
     assert.match(await page.locator('.wo-output-lot-row').first().textContent(),/60/);

@@ -3,7 +3,11 @@
 #p-workorders .card-title{margin-bottom:9px}
 #wo-editor .work-order-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 #wo-editor .form-group:has(>#wo-title){grid-column:span 2}
-#wo-editor .form-group:has(#wo-product){grid-column:span 2!important}
+#wo-editor .form-group:has(#wo-product){grid-column:1/-1!important}
+#wo-extra-products:not(:empty){display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.wo-extra-product{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 4px 2px 7px;border:1px solid #d7dde5;border-radius:5px;background:#f5f6f8;font-size:11px}
+.wo-extra-product span{overflow-wrap:anywhere}
+.wo-extra-product button{padding:1px 5px;background:transparent;border:0;cursor:pointer;font-size:15px}
 #wo-editor .form-group:has(>#wo-itemno){grid-column:1/-1}
 #wo-editor .form-group{margin:0;gap:2px}
 #wo-editor label{margin-bottom:2px;font-size:11px}
