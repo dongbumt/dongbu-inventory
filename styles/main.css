@@ -193,9 +193,10 @@
   #stock-table .stock-location-badge{display:inline-block;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;font-size:9px;color:#4f5965;border:1px solid #d7dce2;border-radius:4px;padding:1px 4px;background:#f6f7f8;}
   #stock-table .stock-col-note{width:100px;max-width:120px;white-space:normal;overflow-wrap:anywhere;}
   #stock-table td.stock-col-note{color:#444;}
-  #stock-table .stock-col-manage{width:62px;min-width:62px;max-width:62px;padding-left:3px;padding-right:3px;text-align:center;white-space:normal;position:sticky;right:0;z-index:1;background:#fff;}
+  #stock-table .stock-col-manage{width:1%;padding-left:4px;padding-right:4px;text-align:center;white-space:nowrap;position:sticky;right:0;z-index:1;background:#fff;}
   #stock-table th.stock-col-manage{z-index:11;background:var(--gray-lt);}
-  #stock-table td.stock-col-manage .btn{display:block;width:56px;min-width:0;margin:2px auto;padding:3px 4px;font-size:10px;line-height:1.2;white-space:nowrap;}
+  #stock-table .stock-row-actions{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;}
+  #stock-table .stock-row-actions .btn{flex:none;justify-content:center;min-width:36px;min-height:24px;padding:3px 6px;font-size:11px;line-height:1.2;}
   #stock-table .stock-adjust-btn{min-width:32px;padding:3px 5px;border-radius:5px;background:#3440a0;color:#fff;font-size:10px;}
   #stock-table .stock-receipt-toggle{display:block;margin:4px 0 0;padding:1px 5px;border:1px solid #d7dce2;border-radius:4px;background:#f6f7f8;color:#555;font-size:10px;cursor:pointer;}
   #stock-table .stock-receipt-details[hidden]{display:none;}
@@ -205,8 +206,10 @@
   #stock-table .stock-receipt-table{width:100%;min-width:680px;background:#fff;border:1px solid #d7dce2;}
   #stock-table .stock-receipt-table th,#stock-table .stock-receipt-table td{padding:6px 8px;text-align:right;}
   #stock-table .stock-receipt-table th{position:static;background:#eee;}
-  #stock-table .stock-receipt-actions{width:130px;white-space:nowrap;}
-  #stock-table .stock-receipt-actions .btn{padding:3px 5px;font-size:10px;}
+  #stock-table .stock-receipt-actions{width:1%;white-space:nowrap;}
+  #stock-table .stock-receipt-actions .btn{min-height:24px;padding:3px 6px;font-size:11px;}
+  #stock-adjust-modes:not([hidden]){display:flex;gap:6px;margin:12px 0;}
+  #stock-adjust-modal section>.form-group{margin-bottom:10px;}
 
   #p-submaterials .form-group{min-width:0;}
   #p-submaterials table{font-size:11px;}

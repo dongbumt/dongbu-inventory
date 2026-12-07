@@ -85,8 +85,8 @@ const names=['localDateString','normProdDate','priceKey','priceProductKey','same
   'stockLedgerDateKey','parseOptionalBoxCount','boxCountDisplay','getStockMap','invalidateStockMap','htmlEscape','jsArg',
   'stockCanAdjustCurrent','stockTableColspan','setStockExportEnabled','getStockQueryFilters','stockQueryDescription','renderStock',
   'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','stockPersonalCan','applyStockPermissionState',
-  'closeStockAdjust','closeStockBoxBaseline','openStockAdjust','calcStockAdjustDiff','saveStockAdjust',
-  'openStockBoxBaseline','saveStockBoxBaseline','getStockExportSnapshot','exportStockCSV','stockSort'];
+  'closeStockAdjust','openStockAdjust','showStockAdjustMode','calcStockAdjustDiff','saveStockAdjust',
+  'saveStockBoxBaseline','getStockExportSnapshot','exportStockCSV','stockSort'];
 const functions=names.map(name=>{const found=html.match(new RegExp('(?:async )?function '+name+'\\([^]*?\\n\\}'));assert(found,name);return found[0]}).join('\n');
 const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
 (async()=>{
@@ -96,7 +96,7 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await page.route('**/*',route=>route.abort());
     await page.setContent('<!doctype html><main></main>');
     await page.evaluate(markup=>{const template=document.createElement('template');template.innerHTML=markup;
-      for(const id of ['p-stock','stock-adjust-modal','stock-box-baseline-modal'])document.querySelector('main').append(template.content.querySelector('#'+id));
+      for(const id of ['p-stock','stock-adjust-modal'])document.querySelector('main').append(template.content.querySelector('#'+id));
       document.getElementById('p-stock').classList.add('active');
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
@@ -104,11 +104,11 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await page.addScriptTag({content:`
       let userTransactions=${JSON.stringify(receipts)},transactions=[...userTransactions],EXCEL_TRANSACTIONS=[],EXCEL_STOCK=[],labelProducts=[];
       let _stockMapCache=null,stockQuerySnapshot=null,stockSearchActivated=false,stockSearchDirty=true,stockRenderTimer=null,stockSortKey='product',stockSortDir='asc';
-      let canEdit=true,canView=true,writes=[],messages=[],csvResult=null;
-      const STOCK_LOCATION_DEFAULT='가공장',DBMTAuth={isPersonal:()=>true,can:(section,action)=>action==='view'?canView:canEdit,getSessionToken:()=> 'fictional-session'};
+      let canEdit=true,canView=true,canSetBoxes=true,writes=[],messages=[],csvResult=null;
+      const STOCK_LOCATION_DEFAULT='가공장',DBMTAuth={isPersonal:()=>true,can:(section,action)=>section==='transactions'?canSetBoxes:action==='view'?canView:canEdit,getSessionToken:()=> 'fictional-session'};
       const toast=value=>messages.push(value),refreshStockLocationFilter=()=>{},activePageId=()=> 'p-stock';
       const normalizeLabelProductTaxType=value=>value,markLocalCoreChanged=()=>invalidateStockMap(),safeLocalStorageSet=()=>{};
-      const makeAppId=prefix=>prefix+'-fictional',downloadCSV=(rows,name)=>{csvResult={rows,name}},renderTransactions=()=>{};
+      const makeAppId=prefix=>prefix+'-fictional-'+writes.length,downloadCSV=(rows,name)=>{csvResult={rows,name}},renderTransactions=()=>{};
       const saveTransactionRows=async record=>{writes.push(structuredClone(record));invalidateStockMap()};
       const sbRpc=async(name,args)=>{if(name!=='dbmt_erp_save_stock_adjust')throw Error(name);writes.push(structuredClone(args.p_record));return {ok:true,transaction:args.p_record}};
       ${functions}
@@ -124,23 +124,40 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await page.getByRole('button',{name:'입고묶음 상세',exact:true}).click();
     assert.equal(await page.locator('.stock-receipt-table tbody tr').count(),10);
     assert.doesNotMatch(await page.locator('.stock-receipt-table').innerText(),/생산일|2026-07-23/);
-    assert.equal(await page.getByRole('button',{name:'상세/정리',exact:true}).getAttribute('aria-expanded'),'true');
+    const groupAction=page.locator('#stock-body .stock-col-manage [data-stock-group]');
+    assert.equal(await groupAction.getAttribute('aria-expanded'),'true');
     await page.screenshot({path:path.join(artifacts,'desktop-expanded.png'),fullPage:true});
     const first=page.locator('.stock-receipt-table tbody tr').first();
-    await first.getByRole('button',{name:'정리',exact:true}).click();
+    const manageReceipt=first.getByRole('button',{name:'재고정리',exact:true});
+    assert.deepEqual(await first.locator('button').allTextContents(),['재고정리']);
+    await manageReceipt.click();
     assert.equal(await page.locator('#stock-adj-row-id').inputValue(),receipts[0].stockRowId);
     assert.equal(await page.locator('#stock-adj-proddate').inputValue(),receipts[0].proddate);
     assert.equal(await page.locator('#stock-adj-proddate-view').inputValue(),receiptDate);
-    await page.locator('#stock-adj-actual').fill('300');await page.getByRole('button',{name:'정리 저장',exact:true}).click();
+    assert(await page.locator('#stock-weight-panel').isVisible());
+    assert(await page.locator('#stock-box-panel').isHidden());
+    await page.locator('#stock-mode-box').click();
+    await page.locator('#stock-box-actual').fill('4');
+    await page.locator('#stock-mode-weight').click();
+    await page.locator('#stock-adj-actual').fill('300');await page.locator('#stock-adjust-save').click();
     await page.waitForFunction(()=>writes.length===1&&stockQuerySnapshot.rows[0].stock===2275.60);
     const write=await page.evaluate(()=>writes[0]);assert.equal(write.stockRowId,receipts[0].stockRowId);assert.equal(write.weight,-38.33);
     assert.equal(write.proddate,receipts[0].proddate);
-    await page.getByRole('button',{name:'상세/정리',exact:true}).click();
-    await first.getByRole('button',{name:'박스기준',exact:true}).click();
-    const boxIdentity=JSON.parse(await page.locator('#stock-box-identity').inputValue());assert.equal(boxIdentity.stockRowId,receipts[0].stockRowId);
-    await page.locator('#stock-box-actual').fill('12');await page.getByRole('button',{name:'기준 저장',exact:true}).click();
-    await page.waitForFunction(()=>writes.length===2);assert.equal((await page.evaluate(()=>writes[1])).stockRowId,receipts[0].stockRowId);
+    assert.equal(write.type,'재고조정');assert.equal(write.boxCountAfter,undefined,'Weight save must ignore an unsubmitted box count');
+    await groupAction.click();
+    await manageReceipt.click();
+    await page.locator('#stock-adj-actual').fill('1');
+    await page.locator('#stock-mode-box').click();
+    assert(await page.locator('#stock-weight-panel').isHidden());
+    assert(await page.locator('#stock-box-panel').isVisible());
+    assert.equal(await page.locator('#stock-box-actual').inputValue(),'','Do not carry prior box drafts into a reopened dialog');
+    await page.locator('#stock-box-actual').fill('12');await page.locator('#stock-box-save').click();
+    await page.waitForFunction(()=>writes.length===2);
+    const boxWrite=await page.evaluate(()=>writes[1]);
+    assert.equal(boxWrite.type,'박스기준');assert.equal(boxWrite.weight,0);assert.equal(boxWrite.boxCountAfter,12);
+    assert.equal(boxWrite.stockRowId,receipts[0].stockRowId);assert.equal(boxWrite.proddate,receipts[0].proddate);
     assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stockBoxes),99);
+    assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stock),2275.60,'Box baseline must ignore an unsubmitted weight');
     await page.evaluate(()=>exportStockCSV());
     const csv=await page.evaluate(()=>csvResult);assert.equal(csv.rows.length,2);assert.equal(csv.rows[1][13],'2275.60');assert.equal(csv.rows[1][14],'99');
     assert.equal(csv.rows[0][7],'입고(생산)일');assert.equal(csv.rows[1][7],receiptDate);
@@ -154,7 +171,7 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     assert.equal(await page.getByRole('button',{name:'입고묶음 상세',exact:true}).count(),1);
     await page.evaluate(added=>{
       userTransactions.push(...added);invalidateStockMap();canEdit=true;renderStock();
-    },[made,laterRaw]);
+    },[made,{...laterRaw,boxCount:null}]);
     const dateCells=page.locator('#stock-body>tr:not(.stock-receipt-details)>td:nth-child(6)');
     await dateHeading.click();
     assert.deepEqual(await dateCells.allTextContents(),[receiptDate,made.date,laterRaw.date]);
@@ -162,8 +179,34 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     assert.deepEqual(await dateCells.allTextContents(),[laterRaw.date,made.date,receiptDate]);
     await page.evaluate(()=>exportStockCSV());
     assert.deepEqual((await page.evaluate(()=>csvResult)).rows.slice(1).map(row=>row[7]),[laterRaw.date,made.date,receiptDate]);
-    await summaries.filter({hasText:made.product}).getByRole('button',{name:'정리',exact:true}).click();
+    const ordinaryActions=summaries.filter({hasText:made.product}).locator('.stock-col-manage button');
+    assert.deepEqual(await ordinaryActions.allTextContents(),['조회','재고정리']);
+    for(const width of [1466,1280,390]){
+      await page.setViewportSize({width,height:900});
+      const [lookup,manage]=await ordinaryActions.evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().toJSON()));
+      assert(lookup.width>0 && manage.width>0 && Math.abs((lookup.top+lookup.bottom)-(manage.top+manage.bottom))<=2 && lookup.right<=manage.left,
+        'Management controls must stay side by side at '+width+'px');
+    }
+    await page.setViewportSize({width:1280,height:900});
+    await page.evaluate(()=>{canSetBoxes=false;renderStock()});
+    await ordinaryActions.last().click();
     assert.equal(await page.locator('#stock-adj-proddate-view').inputValue(),made.date);
+    assert(await page.locator('#stock-weight-panel').isVisible());
+    assert(await page.locator('#stock-mode-box').isHidden()||await page.locator('#stock-mode-box').isDisabled());
+    await page.evaluate(()=>showStockAdjustMode('box'));
+    assert(await page.locator('#stock-box-panel').isHidden(),'Box mode requires transaction creation permission');
+    await page.evaluate(()=>saveStockBoxBaseline());
+    assert.equal(await page.evaluate(()=>writes.length),2,'Direct save must also honor box permissions');
+    await page.evaluate(()=>{closeStockAdjust();canSetBoxes=true});
+    await summaries.filter({hasText:laterRaw.product}).getByRole('button',{name:'재고정리',exact:true}).click();
+    await page.locator('#stock-mode-box').click();
+    assert.equal(await page.locator('#stock-box-current').inputValue(),'미기록');
+    await page.locator('#stock-box-actual').fill('0');
+    await page.locator('#stock-box-save').click();
+    await page.waitForFunction(()=>writes.length===3);
+    const baseline=await page.evaluate(()=>writes[2]);
+    assert.equal(baseline.stockRowId,laterRaw.stockRowId);assert.equal(baseline.boxCountAfter,0);
+    assert.match(await summaries.filter({hasText:laterRaw.product}).innerText(),/0 박스/);
     assert.deepEqual(errors,[]);
     console.log('PASS: desktop one row/details, exact-source adjustment and box baseline, date search, historical/permission locks, grouped CSV');
   }finally{await browser.close()}

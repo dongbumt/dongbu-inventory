@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'ind
 const names=['inventoryRefreshBlocked','refreshTransactionList','refreshInventoryStock','refreshProductionList','refreshInventoryData','saveTransactionRows','markLocalCoreChanged','assertPersonalServerResult'];
 names.push('stockLedgerDateKey','normProdDate');
 names.push('stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails');
-names.push('localDateString','htmlEscape','jsArg','parseAppNumber','parseOptionalBoxCount','boxCountDisplay','normalizeStockLocation','getTxnStockLocation','transactionDisplayRows','renderTransactions','exportTransactionsCSV','printFilteredTransactions','getStockMap','getKnownStockLocations','stockLocationOptionsHtml','refreshStockLocationFilter','stockCanAdjustCurrent','stockPersonalCan','applyStockPermissionState','closeStockAdjust','closeStockBoxBaseline','setStockExportEnabled','getStockQueryFilters','stockQueryDescription','renderStock');
+names.push('localDateString','htmlEscape','jsArg','parseAppNumber','parseOptionalBoxCount','boxCountDisplay','normalizeStockLocation','getTxnStockLocation','transactionDisplayRows','renderTransactions','exportTransactionsCSV','printFilteredTransactions','getStockMap','getKnownStockLocations','stockLocationOptionsHtml','refreshStockLocationFilter','stockCanAdjustCurrent','stockPersonalCan','applyStockPermissionState','closeStockAdjust','setStockExportEnabled','getStockQueryFilters','stockQueryDescription','renderStock');
 names.push('renderProduction','setProductionListIdle','getFilteredProductionEntries','productionMatchesSearch','productionDisplayInputs','productionStockNoteHtml','productionStockNote','productionLegacySamsung','getProdJobType','getProdEntryNote','totalRecordedBoxes','validateProductionDateRange');
 const searchSource=html.slice(html.indexOf('let transactionListQueryActive = false;'),html.indexOf('function renderTransactions(){'));
 assert.match(searchSource,/function runTransactionSearch\(/);
@@ -29,7 +29,7 @@ const server=http.createServer((req,res)=>{
     await page.evaluate(markup=>{
       const template=document.createElement('template');template.innerHTML=markup;
       for(const id of ['p-transactions','p-stock','p-production'])document.querySelector('main').append(template.content.querySelector('#'+id));
-      for(const id of ['stock-adjust-modal','stock-box-baseline-modal'])document.body.append(template.content.querySelector('#'+id));
+      document.body.append(template.content.querySelector('#stock-adjust-modal'));
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'stock-ledger.js'),'utf8')});

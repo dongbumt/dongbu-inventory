@@ -35,7 +35,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261202quotation1">
+<link rel="stylesheet" href="styles/main.css?v=20261207stockactions">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
@@ -1536,61 +1536,62 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </dialog>
 
 <div id="stock-adjust-modal" class="edit-modal-bg hidden">
-  <div class="edit-modal" style="max-width:620px;">
-    <h3>재고정리</h3>
-    <div class="alert alert-info">실제 재고를 입력하면 현재 전산 재고와의 차이만큼 재고조정 내역이 추가됩니다.</div>
-    <input type="hidden" id="stock-adj-product">
-    <input type="hidden" id="stock-adj-lot">
-    <input type="hidden" id="stock-adj-proddate">
-    <input type="hidden" id="stock-adj-packunit">
-    <input type="hidden" id="stock-adj-location">
-    <input type="hidden" id="stock-adj-row-id"><input type="hidden" id="stock-adj-stock-note">
-    <input type="hidden" id="stock-adj-origin">
-    <input type="hidden" id="stock-adj-price">
-    <div class="form-row">
-      <div class="form-group"><label>정리일</label><input type="date" id="stock-adj-date"></div>
-      <div class="form-group"><label>지점</label><input id="stock-adj-location-view" readonly style="background:#f8f9fa;"></div>
-      <div class="form-group"><label>품목명</label><input id="stock-adj-product-view" readonly style="background:#f8f9fa;"></div>
-      <div class="form-group"><label>포장단위</label><input id="stock-adj-packunit-view" readonly style="background:#f8f9fa;"></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label>원산지</label><input id="stock-adj-origin-view" readonly style="background:#f8f9fa;"></div>
-      <div class="form-group"><label>이력번호</label><input id="stock-adj-lot-view" readonly style="background:#f8f9fa;"></div>
-      <div class="form-group"><label>입고(생산)일</label><input id="stock-adj-proddate-view" readonly style="background:#f8f9fa;"></div>
-      <div class="form-group"><label>단가</label><input id="stock-adj-price-view" readonly style="background:#f8f9fa;text-align:right;"></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label>현재 전산재고(KG)</label><input id="stock-adj-current" readonly style="background:#f8f9fa;text-align:right;"></div>
-      <div class="form-group"><label>실제 재고(KG)</label><input type="number" step="0.01" id="stock-adj-actual" style="text-align:right;" oninput="calcStockAdjustDiff()"></div>
-      <div class="form-group"><label>조정 수량(KG)</label><input id="stock-adj-diff" readonly style="background:#fffbe6;text-align:right;font-weight:700;"></div>
-    </div>
-    <div class="form-group"><label>메모</label><input id="stock-adj-note" placeholder="예) 실사 재고 반영"></div>
-    <div class="btn-row" style="justify-content:flex-end;">
-      <button class="btn btn-secondary" onclick="closeStockAdjust()">취소</button>
-      <button class="btn btn-primary" onclick="saveStockAdjust()">정리 저장</button>
-    </div>
-  </div>
-</div>
-
-<div id="stock-box-baseline-modal" class="edit-modal-bg hidden">
-  <div class="edit-modal" style="max-width:520px;">
-    <h3>박스수 기준 설정</h3>
-    <div class="alert alert-info">현재 재고의 실제 박스수를 시작 수량으로 기록합니다. 기존 거래와 중량 재고는 변경되지 않습니다.</div>
-    <input type="hidden" id="stock-box-identity">
-    <div class="form-row">
-      <div class="form-group"><label>기준일</label><input type="date" id="stock-box-date" readonly style="background:#f8f9fa;"></div>
-      <div class="form-group"><label>품목</label><input id="stock-box-product" readonly style="background:#f8f9fa;"></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label>현재 중량(KG)</label><input id="stock-box-weight" readonly style="background:#f8f9fa;text-align:right;"></div>
-      <div class="form-group"><label>기록된 박스수</label><input id="stock-box-current" readonly style="background:#f8f9fa;text-align:right;"></div>
-      <div class="form-group"><label>실제 박스수</label><input type="number" id="stock-box-actual" min="0" step="1" inputmode="numeric" placeholder="0 이상의 정수" style="text-align:right;"></div>
-    </div>
-    <div class="form-group"><label>메모(선택)</label><input id="stock-box-note" placeholder="예) 최초 박스수 실사"></div>
-    <div class="btn-row" style="justify-content:flex-end;">
-      <button class="btn btn-secondary" onclick="closeStockBoxBaseline()">취소</button>
-      <button class="btn btn-primary" onclick="saveStockBoxBaseline()">기준 저장</button>
-    </div>
+  <div class="edit-modal" role="dialog" aria-modal="true" aria-labelledby="stock-adjust-title" style="max-width:620px;">
+    <h3 id="stock-adjust-title">재고정리</h3>
+    <fieldset id="stock-adj-controls" style="border:0;padding:0;margin:0;min-width:0;">
+      <input type="hidden" id="stock-adj-stock-key">
+      <input type="hidden" id="stock-adj-product">
+      <input type="hidden" id="stock-adj-lot">
+      <input type="hidden" id="stock-adj-proddate">
+      <input type="hidden" id="stock-adj-packunit">
+      <input type="hidden" id="stock-adj-location">
+      <input type="hidden" id="stock-adj-row-id"><input type="hidden" id="stock-adj-stock-note">
+      <input type="hidden" id="stock-adj-origin">
+      <input type="hidden" id="stock-adj-price">
+      <div class="form-row">
+        <div class="form-group"><label for="stock-adj-location-view">지점</label><input id="stock-adj-location-view" readonly style="background:#f8f9fa;"></div>
+        <div class="form-group"><label for="stock-adj-product-view">품목명</label><input id="stock-adj-product-view" readonly style="background:#f8f9fa;"></div>
+        <div class="form-group"><label for="stock-adj-packunit-view">포장단위</label><input id="stock-adj-packunit-view" readonly style="background:#f8f9fa;"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label for="stock-adj-origin-view">원산지</label><input id="stock-adj-origin-view" readonly style="background:#f8f9fa;"></div>
+        <div class="form-group"><label for="stock-adj-lot-view">이력번호</label><input id="stock-adj-lot-view" readonly style="background:#f8f9fa;"></div>
+        <div class="form-group"><label for="stock-adj-proddate-view">입고(생산)일</label><input id="stock-adj-proddate-view" readonly style="background:#f8f9fa;"></div>
+        <div class="form-group"><label for="stock-adj-price-view">단가</label><input id="stock-adj-price-view" readonly style="background:#f8f9fa;text-align:right;"></div>
+      </div>
+      <div id="stock-adjust-modes" role="group" aria-label="정리 항목">
+        <button type="button" id="stock-mode-weight" class="btn btn-primary" aria-pressed="true" aria-controls="stock-weight-panel" onclick="showStockAdjustMode('weight')">중량 조정</button>
+        <button type="button" id="stock-mode-box" class="btn btn-secondary" aria-pressed="false" aria-controls="stock-box-panel" onclick="showStockAdjustMode('box')">박스기준</button>
+      </div>
+      <section id="stock-weight-panel" aria-labelledby="stock-mode-weight">
+        <p class="alert alert-info">실제 중량을 입력하면 전산 재고와의 차이만큼 재고조정 내역이 추가됩니다.</p>
+        <div class="form-row">
+          <div class="form-group"><label for="stock-adj-date">정리일</label><input type="date" id="stock-adj-date"></div>
+          <div class="form-group"><label for="stock-adj-current">현재 전산재고(KG)</label><input id="stock-adj-current" readonly style="background:#f8f9fa;text-align:right;"></div>
+          <div class="form-group"><label for="stock-adj-actual">실제 재고(KG)</label><input type="number" step="0.01" id="stock-adj-actual" style="text-align:right;" oninput="calcStockAdjustDiff()"></div>
+          <div class="form-group"><label for="stock-adj-diff">조정 수량(KG)</label><input id="stock-adj-diff" readonly style="background:#fffbe6;text-align:right;font-weight:700;"></div>
+        </div>
+        <div class="form-group"><label for="stock-adj-note">메모</label><input id="stock-adj-note" placeholder="예) 실사 재고 반영"></div>
+        <div class="btn-row" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" onclick="closeStockAdjust()">취소</button>
+          <button type="button" id="stock-adjust-save" class="btn btn-primary" onclick="saveStockAdjust()">정리 저장</button>
+        </div>
+      </section>
+      <section id="stock-box-panel" aria-labelledby="stock-mode-box" hidden>
+        <p class="alert alert-info">실사한 박스수를 오늘의 기준 수량으로 기록합니다.</p>
+        <div class="form-row">
+          <div class="form-group"><label for="stock-box-date">기준일</label><input type="date" id="stock-box-date" readonly style="background:#f8f9fa;"></div>
+          <div class="form-group"><label for="stock-box-weight">현재 중량(KG)</label><input id="stock-box-weight" readonly style="background:#f8f9fa;text-align:right;"></div>
+          <div class="form-group"><label for="stock-box-current">기록된 박스수</label><input id="stock-box-current" readonly style="background:#f8f9fa;text-align:right;"></div>
+          <div class="form-group"><label for="stock-box-actual">실제 박스수</label><input type="number" id="stock-box-actual" min="0" step="1" inputmode="numeric" placeholder="0 이상의 정수" style="text-align:right;"></div>
+        </div>
+        <div class="form-group"><label for="stock-box-note">메모(선택)</label><input id="stock-box-note" placeholder="예) 최초 박스수 실사"></div>
+        <div class="btn-row" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" onclick="closeStockAdjust()">취소</button>
+          <button type="button" id="stock-box-save" class="btn btn-primary" onclick="saveStockBoxBaseline()">기준 저장</button>
+        </div>
+      </section>
+    </fieldset>
   </div>
 </div>
 
@@ -9180,9 +9181,8 @@ function markLocalCoreChanged(){
 function inventoryRefreshBlocked(){
   if(transactionWritePending||productionWritePending||labelProductionRefreshPromise)return '저장 또는 자료 조회 중입니다. 완료 후 새로고침해주세요.';
   if(_editTxnId||_editProdId)return '수정 중인 내용이 있습니다. 저장하거나 초기화한 뒤 새로고침해주세요.';
-  if(['stock-adjust-modal','stock-box-baseline-modal'].some(id=>{
-    const el=document.getElementById(id);return el&&!el.classList.contains('hidden');
-  }))return '재고 정리 창을 닫은 뒤 새로고침해주세요.';
+  const stockDialog=document.getElementById('stock-adjust-modal');
+  if(stockDialog&&!stockDialog.classList.contains('hidden'))return '재고 정리 창을 닫은 뒤 새로고침해주세요.';
   return '';
 }
 
@@ -13382,7 +13382,6 @@ function renderStock(){
   const canAdjustStock = stockCanAdjustCurrent();
   const canViewDocuments = stockPersonalCan('view');
   const showManagement = canViewDocuments || canAdjustStock;
-  const canSetBoxBaseline = canAdjustStock && typeof DBMTAuth === 'object' && DBMTAuth.can('transactions','create');
   const filters = getStockQueryFilters();
   if(document.getElementById('stock-as-of-date')?.validity?.badInput) throw new Error('올바른 재고 기준일을 선택해주세요.');
 
@@ -13453,7 +13452,7 @@ function renderStock(){
     const rowBg=isMinus?'background:#fff5f5;':'';
     const detailButton=grouped?`<button type="button" class="stock-receipt-toggle" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">입고묶음 상세</button>`:'';
     const lookupButton=canViewDocuments?`<button type="button" class="btn btn-secondary btn-sm stock-documents-btn" aria-haspopup="dialog" aria-controls="stock-documents-modal" title="이력번호 증빙 조회" onclick="openStockDocuments(${index})">조회</button>`:'';
-    const adjustButtons=!canAdjustStock?'':grouped?`<button type="button" class="btn btn-sm stock-adjust-btn" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">상세/정리</button>`:stockManagementButtons(s,canSetBoxBaseline);
+    const adjustButton=!canAdjustStock?'':grouped?`<button type="button" class="btn btn-sm stock-adjust-btn" data-stock-group="${index}" aria-expanded="false" aria-controls="stock-receipt-${index}" onclick="toggleStockReceiptDetails(${index})">상세/정리</button>`:stockManagementButtons(s);
     return `<tr style="${rowBg}">
       <td class="stock-col-location"><span class="stock-location-badge">${htmlEscape(DBMTStockLocations.label(s.stockLocation || STOCK_LOCATION_DEFAULT))}</span></td>
       <td>${htmlEscape(s.product||'')}${s.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(s.packunit)}</span>`:''}${detailButton}</td>
@@ -13471,24 +13470,23 @@ function renderStock(){
       <td style="text-align:right;font-weight:700;">${stockAmount?stockAmount.toLocaleString():'-'}</td>
       <td><span class="${cls}">${label}</span></td>
       <td class="stock-col-note">${htmlEscape(s.stockNote||'')}</td>
-      ${showManagement ? `<td class="stock-col-manage">${lookupButton}${adjustButtons}</td>` : ''}
-    </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,canSetBoxBaseline,showManagement):''}`;
+      ${showManagement ? `<td class="stock-col-manage"><span class="stock-row-actions">${lookupButton}${adjustButton}</span></td>` : ''}
+    </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,showManagement):''}`;
   }).join('');
 }
 
-function stockManagementButtons(s,canSetBoxBaseline){
-  const boxIdentity=JSON.stringify({product:s.product,lot:s.lot,origin:s.origin,price:s.price,proddate:s.proddate,packunit:s.packunit,stockLocation:s.stockLocation,stockRowId:s.stockRowId,stockNote:s.stockNote,stock:s.stock,stockBoxes:s.stockBoxes});
-  return `<button type="button" class="btn btn-sm stock-adjust-btn" onclick="openStockAdjust(${jsArg(s.product)},${jsArg(s.lot)},${jsArg(s.origin)},${Number(s.price)||0},${Number(s.stock)||0},${jsArg(s.proddate||'')},${jsArg(s.packunit||'')},${jsArg(s.stockLocation||STOCK_LOCATION_DEFAULT)},${jsArg(s.stockRowId||'')},${jsArg(s.stockNote||'')},${jsArg(DBMTStockReceiptView.displayDate(s))})">정리</button>${canSetBoxBaseline?` <button type="button" class="btn btn-sm btn-secondary" onclick="openStockBoxBaseline(${jsArg(boxIdentity)})">박스기준</button>`:''}`;
+function stockManagementButtons(s){
+  return `<button type="button" class="btn btn-sm stock-adjust-btn" aria-haspopup="dialog" aria-controls="stock-adjust-modal" onclick="openStockAdjust(${jsArg(s.product)},${jsArg(s.lot)},${jsArg(s.origin)},${Number(s.price)||0},${Number(s.stock)||0},${jsArg(s.proddate||'')},${jsArg(s.packunit||'')},${jsArg(s.stockLocation||STOCK_LOCATION_DEFAULT)},${jsArg(s.stockRowId||'')},${jsArg(s.stockNote||'')},${jsArg(DBMTStockReceiptView.displayDate(s))},${Number.isFinite(s.stockBoxes)?s.stockBoxes:'null'})">재고정리</button>`;
 }
 
-function renderStockReceiptDetails(s,index,canAdjust,canSetBoxes,showManagement){
+function renderStockReceiptDetails(s,index,canAdjust,showManagement){
   return `<tr id="stock-receipt-${index}" class="stock-receipt-details" hidden><td colspan="${showManagement?17:16}">
     <div class="stock-receipt-caption">PDA 입고일 ${htmlEscape(s.inboundDate||'-')} · 원본 재고 ${s._inventoryStockRows.length}건${canAdjust?' · 아래 원본 재고별로 정리할 수 있습니다.':''}</div>
     <div class="stock-receipt-scroll"><table class="stock-receipt-table"><thead><tr><th>No.</th><th>총입고(KG)</th><th>총사용(KG)</th><th>총출고(KG)</th><th>조정(KG)</th><th>재고(KG)</th><th>박스수</th>${canAdjust?'<th>관리</th>':''}</tr></thead>
     <tbody>${s._inventoryStockRows.map((source,i)=>`<tr${DBMTStockReceiptView.hasNegative(source)?' class="stock-ng"':''}>
       <td>${i+1}</td>
       ${['total_in','total_use','total_out','total_adjust','stock'].map(field=>`<td>${Number(source[field]||0).toFixed(2)}</td>`).join('')}
-      <td>${DBMTStockReceiptView.boxText(source.stockBoxes,'미기록')}</td>${canAdjust?`<td class="stock-receipt-actions">${stockManagementButtons(source,canSetBoxes)}</td>`:''}</tr>`).join('')}</tbody></table></div>
+      <td>${DBMTStockReceiptView.boxText(source.stockBoxes,'미기록')}</td>${canAdjust?`<td class="stock-receipt-actions">${stockManagementButtons(source)}</td>`:''}</tr>`).join('')}</tbody></table></div>
   </td></tr>`;
 }
 
@@ -13509,7 +13507,10 @@ function applyStockPermissionState(){
   if(head) head.style.display = stockPersonalCan('view') || canAdjust ? '' : 'none';
   const dialog = document.getElementById('stock-documents-modal');
   if(dialog?.open && !dialog.lookupIsCurrent?.()) dialog.close();
-  if(!canAdjust){ closeStockAdjust(); closeStockBoxBaseline(); }
+  if(!canAdjust) closeStockAdjust();
+  else if(document.getElementById('stock-adjust-modal')?.classList.contains('hidden') === false){
+    showStockAdjustMode(document.getElementById('stock-box-panel').hidden ? 'weight' : 'box');
+  }
 }
 
 async function openStockDocuments(index){
@@ -13571,11 +13572,13 @@ async function openStockDocuments(index){
   table.hidden = false;
 }
 
-function openStockAdjust(product, lot, origin, price, stock, proddate='', packunit='', stockLocation='', stockRowId='', stockNote='', displayDate=''){
+function openStockAdjust(product, lot, origin, price, stock, proddate='', packunit='', stockLocation='', stockRowId='', stockNote='', displayDate='', stockBoxes=null){
   if(!stockPersonalCan('update')){ toast('재고 정리 권한이 없습니다.'); return; }
   if(!stockCanAdjustCurrent()){ toast('기준일 재고는 조회 전용입니다. ‘현재’로 조회한 뒤 재고를 정리해주세요.'); return; }
   const set = (id, value) => { const el=document.getElementById(id); if(el) el.value=value; };
   const loc = normalizeStockLocation(stockLocation);
+  const today = localDateString();
+  set('stock-adj-stock-key', stockMapKey(product,lot,price,origin,packunit,proddate,loc,stockRowId));
   set('stock-adj-product', product || '');
   set('stock-adj-lot', lot || '');
   set('stock-adj-proddate', proddate || '');
@@ -13585,7 +13588,7 @@ function openStockAdjust(product, lot, origin, price, stock, proddate='', packun
   set('stock-adj-stock-note', stockNote);
   set('stock-adj-origin', origin || '');
   set('stock-adj-price', Number(price)||0);
-  set('stock-adj-date', localDateString());
+  set('stock-adj-date', today);
   set('stock-adj-location-view', DBMTStockLocations.label(loc));
   set('stock-adj-product-view', product || '');
   set('stock-adj-packunit-view', packunit || '-');
@@ -13596,8 +13599,28 @@ function openStockAdjust(product, lot, origin, price, stock, proddate='', packun
   set('stock-adj-current', (Number(stock)||0).toFixed(2));
   set('stock-adj-actual', (Number(stock)||0).toFixed(2));
   set('stock-adj-note', '');
+  set('stock-box-date', today);
+  set('stock-box-weight', (Number(stock)||0).toFixed(2));
+  set('stock-box-current', DBMTStockReceiptView.boxText(stockBoxes,'미기록'));
+  set('stock-box-actual', '');
+  set('stock-box-note', '');
   calcStockAdjustDiff();
+  showStockAdjustMode('weight');
   document.getElementById('stock-adjust-modal')?.classList.remove('hidden');
+}
+
+function showStockAdjustMode(mode){
+  const canSetBoxes = stockCanAdjustCurrent() && DBMTAuth.can('transactions','create');
+  const box = canSetBoxes && mode === 'box';
+  document.getElementById('stock-adjust-modes').hidden = !canSetBoxes;
+  document.getElementById('stock-weight-panel').hidden = box;
+  document.getElementById('stock-box-panel').hidden = !box;
+  for(const [id, active] of [['stock-mode-weight', !box], ['stock-mode-box', box]]){
+    const button = document.getElementById(id);
+    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('btn-primary', active);
+    button.classList.toggle('btn-secondary', !active);
+  }
 }
 
 function closeStockAdjust(){
@@ -13615,6 +13638,8 @@ function calcStockAdjustDiff(){
 async function saveStockAdjust(){
   if(!stockPersonalCan('update')){ closeStockAdjust(); toast('재고 정리 권한이 없습니다.'); return; }
   if(!stockCanAdjustCurrent()){ closeStockAdjust(); toast('기준일 재고는 조회 전용입니다. ‘현재’로 조회해주세요.'); return; }
+  const controls = document.getElementById('stock-adj-controls');
+  if(controls.disabled || document.getElementById('stock-weight-panel').hidden) return;
   const date = document.getElementById('stock-adj-date')?.value || localDateString();
   const product = document.getElementById('stock-adj-product')?.value || '';
   const lot = document.getElementById('stock-adj-lot')?.value || '';
@@ -13655,8 +13680,7 @@ async function saveStockAdjust(){
     stockBefore: current,
     stockActual: actual
   };
-  const saveButton = document.querySelector('#stock-adjust-modal .btn-primary');
-  if(saveButton) saveButton.disabled = true;
+  controls.disabled = true;
   try{
     const result = await sbRpc('dbmt_erp_save_stock_adjust', {
       p_token:DBMTAuth.getSessionToken(), p_record:adjustTxn
@@ -13677,39 +13701,18 @@ async function saveStockAdjust(){
   }catch(err){
     toast(String(err?.message || err || '재고 정리에 실패했습니다.'));
   }finally{
-    if(saveButton) saveButton.disabled = false;
+    controls.disabled = false;
   }
-}
-
-function openStockBoxBaseline(serialized){
-  if(!stockPersonalCan('update') || !DBMTAuth.can('transactions','create')){ toast('박스수 기준을 저장할 권한이 없습니다.'); return; }
-  if(!stockCanAdjustCurrent()){ toast('현재 재고를 조회한 뒤 박스수 기준을 설정해주세요.'); return; }
-  let identity;
-  try{ identity=JSON.parse(serialized); }catch(_){ toast('재고 항목을 다시 선택해주세요.'); return; }
-  const set=(id,value)=>{ const el=document.getElementById(id); if(el) el.value=value; };
-  set('stock-box-identity',serialized);
-  set('stock-box-date',localDateString());
-  set('stock-box-product',[identity.product,identity.packunit,identity.lot,DBMTStockLocations.label(identity.stockLocation)].filter(Boolean).join(' / '));
-  set('stock-box-weight',Number(identity.stock||0).toFixed(2));
-  set('stock-box-current',DBMTStockReceiptView.boxText(identity.stockBoxes,'미기록'));
-  set('stock-box-actual','');
-  set('stock-box-note','');
-  document.getElementById('stock-box-baseline-modal')?.classList.remove('hidden');
-}
-
-function closeStockBoxBaseline(){
-  document.getElementById('stock-box-baseline-modal')?.classList.add('hidden');
 }
 
 async function saveStockBoxBaseline(){
   if(!stockPersonalCan('update') || !DBMTAuth.can('transactions','create')){ toast('박스수 기준을 저장할 권한이 없습니다.'); return; }
   if(!stockCanAdjustCurrent()){ toast('현재 재고를 조회한 뒤 박스수 기준을 설정해주세요.'); return; }
+  const controls = document.getElementById('stock-adj-controls');
+  if(controls.disabled || document.getElementById('stock-box-panel').hidden) return;
   const actual=parseOptionalBoxCount(document.getElementById('stock-box-actual')?.value);
   if(actual === null || Number.isNaN(actual)){ alert('실제 박스수는 0 이상의 정수로 입력해주세요.'); return; }
-  let identity;
-  try{ identity=JSON.parse(document.getElementById('stock-box-identity')?.value || ''); }
-  catch(_){ alert('재고 항목을 다시 선택해주세요.'); return; }
-  const key=stockMapKey(identity.product,identity.lot,identity.price,identity.origin,identity.packunit,identity.proddate,identity.stockLocation,identity.stockRowId);
+  const key=document.getElementById('stock-adj-stock-key').value;
   const current=getStockMap()[key];
   if(!current){ alert('선택한 재고가 변경됐습니다. 다시 조회해주세요.'); return; }
   const memo=(document.getElementById('stock-box-note')?.value || '').trim();
@@ -13721,14 +13724,13 @@ async function saveStockBoxBaseline(){
     trader:'재고실사',weight:0,price:parseAppNumber(current.price),amount:0,
     boxCountAfter:actual,note:`박스수 기준 ${actual}박스${memo ? ' / '+memo : ''}`,_isUser:true,_isBoxBaseline:true
   };
-  const button=document.querySelector('#stock-box-baseline-modal .btn-primary');
-  if(button) button.disabled=true;
+  controls.disabled=true;
   userTransactions.push(record);
   transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
   _stockMapCache=null;
   try{
     await saveTransactionRows(record);
-    closeStockBoxBaseline();
+    closeStockAdjust();
     renderStock();
     renderTransactions();
     toast('박스수 기준이 저장되었습니다.');
@@ -13738,7 +13740,7 @@ async function saveStockBoxBaseline(){
     _stockMapCache=null;
     toast(String(err?.message || err || '박스수 기준 저장에 실패했습니다.'));
   }finally{
-    if(button) button.disabled=false;
+    controls.disabled=false;
   }
 }
 

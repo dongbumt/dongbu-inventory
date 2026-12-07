@@ -18,7 +18,7 @@ const functions = ['stock-locations.js','stock-ledger.js','work-order-stock-grou
   'stockCanAdjustCurrent','stockTableColspan','setStockExportEnabled','getStockQueryFilters','stockQueryDescription',
   'showStockQueryState','markStockSearchPending','runStockSearch','resetStockAsOfDate','renderStock',
   'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','openStockDocuments',
-  'stockPersonalCan','applyStockPermissionState','closeStockAdjust','closeStockBoxBaseline','openStockAdjust','saveStockAdjust',
+  'stockPersonalCan','applyStockPermissionState','closeStockAdjust','openStockAdjust','showStockAdjustMode','saveStockAdjust',
   'getStockExportSnapshot','printStockReport','printStockCountSheet','exportStockCSV','stockSort'
 ].map(name => {
   const match = html.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`));
@@ -68,6 +68,8 @@ function harness(){
     'stock-print-btn','stock-count-print-btn','stock-csv-btn','stock-query-note','stock-stats','stock-body','stock-manage-head','stock-adjust-modal']){
     elements[id] = {value:'', innerHTML:'', textContent:'', disabled:false, style:{}, classList:{add(){},remove(){}}};
   }
+  const modalClasses=new Set(['hidden']);
+  elements['stock-adjust-modal'].classList={add:value=>modalClasses.add(value),remove:value=>modalClasses.delete(value),contains:value=>modalClasses.has(value)};
   elements['stock-filter-status'].value = '재고';
   const context = {document:{getElementById:id=>elements[id]}, elements, setTimeout, clearTimeout, performance, console};
   context.window = context;

@@ -309,7 +309,7 @@ function testPublicStockPresentation() {
 async function testTransactionFlows(page, artifacts) {
   await page.evaluate(markup => {
     const template = document.createElement('template'); template.innerHTML = markup;
-    for (const id of ['p-transactions', 'stock-adjust-modal', 'stock-box-baseline-modal']) document.querySelector('main').append(template.content.querySelector('#' + id));
+    for (const id of ['p-transactions', 'stock-adjust-modal']) document.querySelector('main').append(template.content.querySelector('#' + id));
     document.getElementById('p-production').classList.remove('active');
     document.getElementById('p-transactions').classList.add('active');
     document.getElementById('t-origin-managed').style.display = 'none';
@@ -325,7 +325,7 @@ async function testTransactionFlows(page, artifacts) {
     'selectBulkOutboundStock', 'refreshBulkOutboundPrice', 'updateBulkOutboundAmount',
     'bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
     'openStockAdjust', 'closeStockAdjust', 'calcStockAdjustDiff', 'saveStockAdjust',
-    'openStockBoxBaseline', 'closeStockBoxBaseline', 'saveStockBoxBaseline'
+    'showStockAdjustMode', 'saveStockBoxBaseline'
   ];
   await page.addScriptTag({content: `
     var _editTxnId=null, bulkOutboundStockOptionsCacheMap=null, bulkOutboundStockOptionsCacheRows=null;
@@ -445,7 +445,9 @@ async function testTransactionFlows(page, artifacts) {
   assert.equal(adjusted.rows.find(item => item.stockRowId === 'action-B' && item.stockLocation === '가공장').stock, 50);
   await page.evaluate(() => {
     const stock=Object.values(getStockMap()).find(item=>item.stockRowId==='action-A');
-    openStockBoxBaseline(JSON.stringify(stock));
+    openStockAdjust(stock.product, stock.lot, stock.origin, stock.price, stock.stock, stock.proddate,
+      stock.packunit, stock.stockLocation, stock.stockRowId, stock.stockNote, stock.proddate, stock.stockBoxes);
+    showStockAdjustMode('box');
     document.getElementById('stock-box-actual').value='4';
   });
   await page.evaluate(() => saveStockBoxBaseline());
