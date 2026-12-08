@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="../">
+  <title>외포장 라벨 디자인 시안 · 동부엠티 ERP</title>
+  <script src="vendor/jsbarcode/JsBarcode.code128.min.js"></script>
+  <script src="label-layout.js"></script>
+  <style>
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f4f5f6; color:#20262c; font-family:"Malgun Gothic","맑은 고딕",Arial,sans-serif; }
+    .sitebar { background:#202b33; color:white; padding:12px max(22px,calc((100% - 1380px)/2)); font-size:14px; font-weight:700; }
+    main { max-width:1432px; padding:28px 26px 32px; margin:auto; }
+    .intro { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:16px; margin-bottom:20px; }
+    h1,h2,p { margin:0; }
+    h1 { font-size:clamp(23px,2.1vw,32px); letter-spacing:-.055em; }
+    .intro p,.card-head p { margin-top:6px; font-size:14px; color:#515963; line-height:1.5; }
+    .sample-select { font-size:13px; font-weight:700; }
+    select,button { font:inherit; background:white; color:inherit; border:1px solid #aeb5ba; border-radius:6px; padding:8px 12px; }
+    select { margin-left:6px; }
+    button { cursor:pointer; }
+    button:hover { background:#edf0f1; }
+    :focus-visible { outline:2px solid #345d83; outline-offset:2px; }
+    .cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+    article { background:#fff; border:1px solid #cbd0d3; border-radius:9px; min-width:0; }
+    .card-head { padding:16px 18px; border-bottom:1px solid #d7dbde; }
+    h2 { display:flex; align-items:baseline; gap:9px; font-size:20px; letter-spacing:-.045em; }
+    .option { font-size:13px; color:#545e65; }
+    .card-head p { font-size:13px; }
+    .stage { display:grid; place-items:center; background:#e9ebec; padding:18px 0; border-bottom:1px solid #d7dbde; }
+    .card-actions { padding:10px 15px; text-align:right; font-size:13px; }
+    .paper { zoom:1.08; width:70mm; height:100mm; padding:0.65mm 2mm; background:white; box-shadow:0 1px 4px #0003; }
+    .art { width:100%; height:100%; border:.45mm solid #111; padding:.5mm .7mm .65mm; display:flex; flex-direction:column; color:#000; }
+    .art .dl-split-body { display:block; }
+    .art .dl-product-row { height:5.8mm; }
+    .art .dl-grade-row { height:4.6mm; }
+    .art .dl-grade-cell { min-height:0; padding:.1mm .5mm; }
+    .art .dl-origin-value { line-height:1; }
+    .art .dl-date-row { height:4.1mm; }
+    .art .dl-weight-row { height:7.3mm; }
+    .art .dl-ingredients-row { min-height:4.2mm; }
+    .art .dl-storage-row { height:5.5mm; }
+    .art .dl-footer { padding-top:.4mm; gap:.35mm; }
+    .art .dl-manufacturer { min-height:13mm; }
+    .art .dl-mark { height:10.8mm; }
+    .art .dl-haccp { width:10.8mm; }
+    .art .dl-notice-heading { display:block; }
+    .art .spec { display:flex; align-items:center; gap:1.6mm; padding:.55mm .6mm; border-bottom:.3mm solid #000; }
+    .art .spec-key { flex:none; font-size:6.2pt; font-weight:900; }
+    .art .spec-value { font-size:8.4pt; line-height:1.15; font-weight:900; word-break:keep-all; overflow-wrap:anywhere; }
+    .art .dl-notices { min-height:min-content; justify-content:space-around; font-size:6.4pt; line-height:1.12; gap:.12mm; }
+    .art .dl-notice-short { flex-direction:row; align-items:baseline; flex-wrap:wrap; gap:.12mm 1.3mm; }
+    .art .dl-notice-short > div { white-space:nowrap; }
+    .art .dl-temperature { font-size:10pt; border-width:.35mm; padding:.1mm .9mm; }
+    /* The side panel spans only the name and grade. Date and trace use the full width. */
+    .side .identity { display:grid; grid-template-columns:minmax(0,1.18fr) minmax(0,1fr); }
+    .side .identity .dl-product-row { height:auto; min-height:6.4mm; }
+    .side .identity .dl-grade-row { height:auto; min-height:4.5mm; }
+    .side .identity .dl-origin-value { font-size:7.5pt !important; }
+    .side .identity-main { display:flex; flex-direction:column; }
+    .side .identity-main .dl-grade-row { flex:1; }
+    .side .spec { display:grid; align-content:center; align-items:start; gap:.5mm; border-left:.36mm solid #000; padding:.65mm 1mm; }
+    .side .spec-value { font-size:8pt; }
+    /* A two-level product heading leaves one uninterrupted line for most specs. */
+    .under .dl-product-row { border-bottom:0; }
+    .under .spec { min-height:4.8mm; padding-top:0; padding-bottom:.65mm; }
+    .under .spec-key { border:0.22mm solid #000; padding:.36mm .55mm; }
+    /* Weight and cutting instructions can be read together when packing. */
+    .weight .dl-weight-row { height:auto; min-height:8.5mm; grid-template-columns:40% minmax(0,1fr); }
+    .weight .spec { border:none; flex-direction:column; align-items:flex-start; justify-content:center; gap:.45mm; padding:.6mm 1mm; }
+    .weight .spec-value { font-size:8pt; }
+    .weight .dl-product-row { padding:0; min-height:6.5mm; height:auto; }
+    .weight .dl-product-row > .dl-key { padding-left:.5mm; }
+    .weight .dl-report-cell { margin-left:auto; align-self:stretch; gap:.3mm; border-left:.3mm solid #000; padding:.35mm .65mm; }
+    @media (min-width:1120px) { .paper { zoom:1.22; } }
+    @media (min-width:1300px) { .paper { zoom:1.42; } }
+    @media (max-width:990px) { .cards { grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); } }
+    @media (max-width:600px) { main { padding:20px 12px; } .intro { align-items:flex-start; flex-direction:column; } }
+    @media (max-width:340px) { .paper { zoom:1; } }
+    @page { size:70mm 100mm; margin:0; }
+    @media print {
+      html,body,main,.cards,article,.stage { display:block; background:white; border:0; border-radius:0; margin:0; padding:0; width:70mm; }
+      .sitebar,.intro,.card-head,.card-actions { display:none; }
+      article { break-inside:avoid; break-after:page; }
+      article:last-child,body[data-print] article { break-after:auto; }
+      body[data-print] article:not(.print-target) { display:none; }
+      .paper { zoom:1; box-shadow:none; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+    }
+  </style>
+</head>
+<body>
+  <header class="sitebar">동부엠티 ERP · 라벨출력</header>
+  <main>
+    <header class="intro">
+      <div><h1>외포장 라벨 디자인 시안</h1><p>70 × 100 mm · 같은 제품으로 ‘용도및스펙’의 위치를 비교하세요. 표시된 값은 예시입니다.</p></div>
+      <label class="sample-select">스펙 예시
+        <select id="sample"><option value="불고기용">짧은 문구</option><option value="제육볶음용 · 3&nbsp;mm 슬라이스" selected>기본 문구</option><option value="제육볶음용 · 3&nbsp;mm 슬라이스 · 1&nbsp;kg씩 진공포장">긴 문구</option></select>
+      </label>
+    </header>
+    <section class="cards" aria-label="디자인 비교"></section>
+  </main>
+  <script>
+    const example = {
+      product:'후지(작업)', origin:'국내산', grade:'', weight:'1.00', mfgdate:'2026.12.09', expdate:'2027.12.08',
+      itemno:'2025029309313', ingredients:'돼지고기 100%', productBarcode:'DEMO26120901', lot:'L261209000001',
+      temptype:'냉동', licenseno:'제2025-0293093호', prodtype:'포장육(비가열제품)', packaging:'내포장(PE), 외포장(종이)',
+      crossNotice:'본 제품은 소고기를 사용한 제품과 같은 제조시설에서 제조하고 있습니다',
+      manufacturer:'주식회사 동부엠티', phone:'032-766-1812', address:'인천광역시 검단구 소담2로 36 2동 201호 (금곡동)'
+    };
+    const options = [
+      {kind:'side', title:'제품명 오른쪽', note:'기존 세로 바코드 자리에 독립된 칸을 둡니다.'},
+      {kind:'under', title:'제품명 바로 아래', note:'품명과 가공 규격을 위에서부터 이어 읽습니다.'},
+      {kind:'weight', title:'중량 오른쪽', note:'포장할 때 한 팩의 무게와 절단 규격을 함께 확인합니다.'}
+    ];
+    const sample = document.querySelector('#sample');
+    function buildOption(option,index) {
+      const card = document.createElement('article');
+      card.className = option.kind;
+      card.innerHTML = `<header class="card-head"><h2><span class="option">${index+1}안</span>${option.title}</h2><p>${option.note}</p></header>
+        <div class="stage"><div class="paper"><div class="art">${DBMTLabelLayout.buildBody(example)}</div></div></div>
+        <div class="card-actions"><button type="button">${index+1}안 시험 인쇄</button></div>`;
+      card.querySelector('.dl-side-strip').remove();
+      card.querySelector('.dl-storage-row').append(card.querySelector('.dl-temperature'));
+      const spec = document.createElement('div');
+      spec.className = 'spec';
+      spec.innerHTML = '<span class="spec-key">용도및스펙</span><strong class="spec-value"></strong>';
+      spec.querySelector('strong').textContent = sample.value;
+      const product = card.querySelector('.dl-product-row');
+      if(option.kind === 'side') {
+        const identity = document.createElement('div');
+        identity.className = 'identity';
+        const main = document.createElement('div');
+        main.className = 'identity-main';
+        product.before(identity);
+        main.append(product, card.querySelector('.dl-grade-row'));
+        identity.append(main,spec);
+      } else if(option.kind === 'under') {
+        product.after(spec);
+      } else {
+        const weight = card.querySelector('.dl-weight-row');
+        product.append(weight.querySelector('.dl-report-cell'));
+        weight.append(spec);
+      }
+      card.querySelector('button').addEventListener('click',()=>{
+        document.querySelector('.print-target')?.classList.remove('print-target');
+        card.classList.add('print-target');
+        document.body.dataset.print = option.kind;
+        window.print();
+      });
+      return card;
+    }
+    document.querySelector('.cards').append(...options.map(buildOption));
+    sample.addEventListener('change',()=>{
+      document.querySelectorAll('.spec-value').forEach(value=>value.textContent = sample.value);
+    });
+    window.addEventListener('afterprint',()=>{
+      document.querySelector('.print-target')?.classList.remove('print-target');
+      delete document.body.dataset.print;
+    });
+  </script>
+</body>
+</html>
