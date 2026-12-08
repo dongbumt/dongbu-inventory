@@ -152,7 +152,7 @@
     const distribution=manufacturerKind()==='dongbu_distribution';
     return {...data,...(blend?{slaughterhouseName:value('slaughterhouse')}:{}),
       itemno:distribution&&isMasterItemNo(data.itemno)?'':data.itemno,showHaccp:!distribution,
-      product:row.name,mfgdate:fmtLblDate(data.mfgdate),expdate:fmtLblDate(data.expdate),
+      product:row.name,useSpec:row.useSpec||'',mfgdate:fmtLblDate(data.mfgdate),expdate:fmtLblDate(data.expdate),
       weight:DBMTLabelWeight.valid(data.weight)?Number(data.weight).toFixed(2):'',lotText:data.lot,
       productBarcode:state.barcode,crossFacilityNotice:labelCrossFacilityNoticeFromText(row.name,data.ingredients)};
   }

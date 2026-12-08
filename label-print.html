@@ -518,7 +518,7 @@
 
   <script src="label-weight.js?v=20260910workorder1"></script>
   <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1"></script>
-  <script src="label-layout.js?v=20261124blend2"></script>
+  <script src="label-layout.js?v=20261209usespec1"></script>
   <script src="label-print-document.js?v=20261118hidden1"></script>
   <script src="work-order-blend.js?v=20261124blend2"></script>
   <script src="company-master.js?v=20260813m01"></script>
@@ -1240,7 +1240,7 @@
       }
       const printRow = {...row, weight, weightOmitted, labelSize:size};
       const batchId = `LPB-${compactDateTime()}-${hashText(`${row.id}-${Date.now()}`).slice(0, 5)}`;
-      const records = Array.from({length: count}, (_, index) => makePrintLog(printRow, batchId, index + 1));
+      const records = Array.from({length: count}, (_, index) => makePrintLog(printRow, batchId, index + 1, kind));
       // Inner labels have their own ledger. Only outer logs enter production.
       if(kind==='inner'){
         setLoading(true);
@@ -1301,7 +1301,7 @@
         row = await refreshBlendPrintOrder(row);
         if(!row) return;
       }
-      const sample = makePrintLog({...row, weight, weightOmitted, labelSize:size}, 'PREVIEW', 1);
+      const sample = makePrintLog({...row, weight, weightOmitted, labelSize:size}, 'PREVIEW', 1, kind);
       sample.code = 'PREVIEW-0001';
       sample.untrackedLabel = kind==='inner';
       if(window.DBMTLabelTouch?.ready){ window.DBMTLabelTouch.preview(sample); return; }
@@ -1422,7 +1422,7 @@
       }
     }
 
-    function makePrintLog(row, batchId, copyNo){
+    function makePrintLog(row, batchId, copyNo, kind='outer'){
       const now = new Date().toISOString();
       const code = makeLabelCode(row, copyNo);
       return {
@@ -1440,7 +1440,7 @@
         inputWeight: toNumber(row.inputWeight),
         sizeKey: row.labelSize || '7x10',
         reprintCount: 0,
-        workOrderSnapshot: snapshotOrder(row)
+        workOrderSnapshot: snapshotOrder(row,kind)
       };
     }
 
@@ -1452,7 +1452,8 @@
       };
     }
 
-    function snapshotOrder(row){
+    function snapshotOrder(row,kind='outer'){
+      const product = row.labelProductId ? state.labelProducts.find(p=>String(p.id)===String(row.labelProductId)) : null;
       return {
         ...(row.productSelectionVersion===1?{productSelectionVersion:1}:{}),
         ...(row.outputLotSelectionVersion===1?{outputLotSelectionVersion:1,outputLots:row.outputLots,defaultOutputLot:row.defaultOutputLot}:{}),
@@ -1468,7 +1469,8 @@
         nationalPartCode: row.nationalPartCode || '',
         nationalPartName: row.nationalPartName || '',
         taxType: row.taxType || '면세',
-        packunit: row.productSelectionVersion===1?(row.packunit||''):(state.labelProducts.find(p=>String(p.id)===String(row.labelProductId))?.packunit || row.packunit || ''),
+        packunit: row.productSelectionVersion===1?(row.packunit||''):(product?.packunit || row.packunit || ''),
+        ...(kind==='outer'?{useSpec:(product ? product.useSpec : row.useSpec) || ''}:{}),
         origin: row.origin || '',
         grade: row.grade || '',
         mfgdate: row.mfgdate || row.date || '',
@@ -1527,6 +1529,7 @@
         innerLabel: !!log.untrackedLabel,
         productBarcode: log.untrackedLabel ? '' : DBMTLabelLayout.encodePrintCode(log.code),
         product: row.product || log.product || '',
+        ...(log.untrackedLabel?{}:{useSpec:row.useSpec || ''}),
         origin: row.origin || '',
         grade: row.grade || '',
         ...(typeof row.slaughterhouseName === 'string'?{slaughterhouseName:row.slaughterhouseName}:{}),
@@ -1603,7 +1606,7 @@
 
   </script>
   <script src="label-scale.js?v=20261112recovery1"></script>
-  <script src="label-product-selection.js?v=20261023ingredients1"></script>
+  <script src="label-product-selection.js?v=20261209usespec1"></script>
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>

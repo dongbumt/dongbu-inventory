@@ -15,11 +15,11 @@
 <script src="work-order-blend.js?v=20261124blend2"></script>
 <script src="stock-receipt-view.js?v=20261123receiptdate1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
-<script src="label-product-selection.js?v=20261023ingredients1"></script>
+<script src="label-product-selection.js?v=20261209usespec1"></script>
 <script src="label-lots.js?v=20261029lots1"></script>
 <link rel="stylesheet" href="styles/work-order-output-lots.css?v=20261207products1">
 <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1"></script>
-<script src="label-layout.js?v=20261124blend2"></script>
+<script src="label-layout.js?v=20261209usespec1"></script>
 <script src="label-print-document.js?v=20261118hidden1"></script>
 <script>
 // The main ERP is server-only. Remove browser data caches before application
@@ -449,7 +449,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261207products1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261209usespec1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -3968,6 +3968,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <div class="form-group" style="grid-column:span 2;">
             <label>성별및등급</label>
             <input id="lp-grade" placeholder="예) 암,비거세/1등급" style="font-size:13px;">
+          </div>
+          <div class="form-group" style="grid-column:1/-1;">
+            <label for="lp-use-spec">용도및스펙 (외포장 라벨·선택)</label>
+            <input id="lp-use-spec" aria-describedby="lp-use-spec-hint" placeholder="예) 제육볶음용 · 3 mm 슬라이스" style="font-size:13px;">
+            <small id="lp-use-spec-hint" style="color:#666;">외포장 라벨의 제품명 바로 아래에 표시합니다. 최대 40자.</small>
           </div>
           <div class="form-group" style="grid-column:1/-1;">
             <label for="lp-ingredient-details">원재료 및 함량 (추가 표시·선택)</label>
@@ -23083,6 +23088,7 @@ function collectWorkOrderForm(){
     labelProductId: val('wo-label-product-id') || selectedProduct?.id || '',
     outputProductIds: workOrderOutputProductIds(),
     productCode: productInfo.productCode || '',
+    useSpec: productInfo.useSpec || '',
     brand: productInfo.brand || '',
     factoryNo: productInfo.factoryNo || '',
     nationalPartCode: productInfo.nationalPartCode || '',
@@ -23241,8 +23247,10 @@ function renderWorkOrders(){
 
 function workOrderLabelData(row){
   if(!row) return null;
+  const product = row.labelProductId && labelProducts.find(p=>String(p.id)===String(row.labelProductId));
   return {
     product: row.product || '',
+    useSpec: (product ? product.useSpec : row.useSpec) || '',
     origin: row.origin || '',
     grade: row.grade || '',
     ...(workOrderBlendRecipe(row.product)?{slaughterhouseName:row.slaughterhouseName||''}:{}),
@@ -23279,8 +23287,13 @@ function collectWorkOrderFormForPreview(){
   const val = id => document.getElementById(id)?.value || '';
   const product = val('wo-product').trim();
   if(!product) return null;
+  const labelProductId = val('wo-label-product-id') || selectedWorkOrderLabelProduct()?.id || '';
+  const editId = val('wo-edit-id');
+  const original = editId && workOrders.find(row=>String(row.id)===editId);
   return {
     product,
+    labelProductId,
+    useSpec: original?.product===product && String(original.labelProductId||'')===labelProductId ? original.useSpec || '' : '',
     origin: val('wo-origin').trim(),
     grade: val('wo-grade').trim(),
     slaughterhouseName: val('wo-blend-slaughterhouse').trim(),
@@ -23325,7 +23338,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261207products1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261209usespec1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 
@@ -23790,6 +23803,12 @@ async function saveLabelProduct(){
   const gv = id => (document.getElementById(id)?.value || '').trim();
   const name = gv('lp-name');
   if(!name){ alert('제품명을 입력해 주세요.'); return; }
+  const useSpec = gv('lp-use-spec');
+  if(Array.from(useSpec).length > 40){
+    alert('용도및스펙은 최대 40자까지 입력해주세요.');
+    document.getElementById('lp-use-spec').focus();
+    return;
+  }
   const meatType = document.getElementById('lp-meattype')?.value || '돼지고기';
   const origin = normalizeOriginName(gv('lp-origin'));
   const nationalPartCode = gv('lp-national-part-code').toUpperCase();
@@ -23826,6 +23845,7 @@ async function saveLabelProduct(){
     packunit:    gv('lp-packunit'),
     itemno:      gv('lp-itemno'),
     grade:       gv('lp-grade'),
+    useSpec,
     ingredientDetails: gv('lp-ingredient-details'),
   };
   delete prod.stockUnit;
@@ -23934,6 +23954,7 @@ function fillLabelProductForm(p, editing){
   set('lp-shelfdays', p.shelfdays || getDefaultShelfDays(p.kind || '원료육', p.storage || '냉동'));
   set('lp-itemno', p.itemno || '');
   set('lp-grade', p.grade || '');
+  set('lp-use-spec', p.useSpec || '');
   set('lp-ingredient-details', p.ingredientDetails || '');
   const title = document.getElementById('lp-form-title');
   if(title) title.innerHTML = '<span class="ct-bar" style="background:#e67e22;"></span>' + (editing ? '✏️ 품목 수정' : '📦 품목 등록');
@@ -23995,7 +24016,7 @@ async function deleteLabelProduct(idx){
 }
 
 function resetLabelProductForm(){
-  ['lp-edit-id','lp-product-code','lp-name','lp-brand','lp-factory-no','lp-national-part-code','lp-packunit','lp-shelfdays','lp-itemno','lp-grade','lp-ingredient-details'].forEach(id=>{
+  ['lp-edit-id','lp-product-code','lp-name','lp-brand','lp-factory-no','lp-national-part-code','lp-packunit','lp-shelfdays','lp-itemno','lp-grade','lp-use-spec','lp-ingredient-details'].forEach(id=>{
     const el = document.getElementById(id); if(el) el.value='';
   });
   const origin = document.getElementById('lp-origin'); if(origin) origin.value='국내산';
@@ -24221,7 +24242,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="work-order-output-lots.js?v=20261029lots1"></script>
 <script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>
-<script src="manual-label.js?v=20261124blend2"></script>
+<script src="manual-label.js?v=20261209usespec1"></script>
 <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
 <script src="label-weight-split.js?v=20261201locations"></script>
 <script src="document-request-detail.js?v=20261026delivery1"></script>

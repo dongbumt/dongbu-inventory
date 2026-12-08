@@ -24,9 +24,10 @@ const server=http.createServer((req,res)=>{
     await page.goto(base+'/label-print.html');
     const fixture={id:'qa-barcode-order',product:'돈사태(작업)',origin:'국내산',grade:'1',mfgdate:'2026-08-21',expdate:'2027-08-20',weight:12,itemno:'2025029309311',lot:'L12608194894027',ingredients:'돼지고기 100%',temptype:'냉동'};
     for(const [name,size,patch] of [
-      ['maximum-details','7x10',{ingredients:'소고기 100% ('+'추가원재료'.repeat(8)+')'}],
+      ['maximum-details','7x10',{product:'우민찌(지방15%)',ingredients:'소고기 100% ('+'추가원재료'.repeat(8)+')',useSpec:'가나다라마'.repeat(8),origin:'미국산/국내산',slaughterhouseLot:'002123456789',slaughterhouseName:'테스트축산농협 강원지역 축산물공판장'}],
+      ['word-wrapped-spec','7x10',{useSpec:'가나다라마바사아자 차카타파하가나다라 마바사아자차카타파',product:'우민찌(지방15%)',origin:'미국산/국내산',slaughterhouseLot:'002123456789',slaughterhouseName:'테스트축산농협 강원지역 축산물공판장'}],
       ['frozen','7x10',{}],['chilled','7x10',{product:'냉장돈등심(치즈용)',temptype:'냉장',weight:5}],
-      ['wide','10x10',{}],['long-lot','10x10',{lot:'TEST-20260729-12345678901234567890'}],
+      ['wide','10x10',{useSpec:'제육볶음용 · 3 mm 슬라이스 · 1 kg씩 진공포장'}],['long-lot','10x10',{lot:'TEST-20260729-12345678901234567890'}],
       ['long-product','7x10',{product:'냉장돈등심(치즈돈까스용 10mm 슬라이스 특수규격)',weight:1000.12}],
       ['weight-omitted','7x10',{weightOmitted:true,weight:0}],['legacy-lot','7x10',{lot:'수기 LOT-123'}],
       ['legacy-mixed-origin','7x10',{product:'우민찌(지방15%)',origin:'미국산/국내산',ingredients:'소고기 100% (전각(미국산) 85%, 우지방(국내산) 15%)'}],
@@ -59,6 +60,12 @@ const server=http.createServer((req,res)=>{
       assert.equal(printedNumber,doc.barcode.slice(0,-6)+' '+doc.barcode.slice(-6),'Separate the final six display digits with exactly one space');
       assert.equal(printedNumber.replace(' ',''),doc.barcode,'Display spacing must never change the encoded identity');
       assert.equal(await print.locator('.dl-trace-code .dl-code-number').textContent(),doc.lot,'Traceability number stays unchanged');
+      const spec=print.locator('.dl-product-row + .dl-use-spec');
+      assert.equal(await spec.count(),patch.useSpec?1:0,'Only reserve the row directly below the product for a stored specification');
+      if(patch.useSpec){
+        assert.equal(await spec.locator('.dl-key').textContent(),'용도및스펙');
+        assert.equal(await spec.locator('.dl-spec-value').textContent(),patch.useSpec);
+      }
       assert.equal(await print.locator('.dl-grade-cell .dl-key').first().textContent(),patch.slaughterhouseName?'도축장:':'성별및등급:');
       assert.equal(await print.locator('.dl-grade-value').textContent(),patch.slaughterhouseName||fixture.grade);
       const dateLine=await print.locator('.dl-date-row').evaluate(row=>{
@@ -96,8 +103,7 @@ const server=http.createServer((req,res)=>{
         return {overflow,addressLineCount:addressLines.length,addressRight:addressLines[0].right,right:bounds.right,
           companyLines,marks,noticesBottom:rect(label.querySelector('.dl-notices')).bottom,manufacturerTop:rect(label.querySelector('.dl-manufacturer')).top,
           noticeTextBottom:Math.max(...[...label.querySelectorAll('.dl-notices div')].flatMap(el=>textBounds(el).map(r=>r.bottom))),
-          badge:rect(label.querySelector('.dl-temperature')),heading:rect(label.querySelector('.dl-notice-heading')),
-          sideText:label.querySelector('.dl-side-code').textContent,weightOmitted:label.querySelector('.dl-weight-value').textContent,
+          weightOmitted:label.querySelector('.dl-weight-value').textContent,
           barcodes:[...label.querySelectorAll('[data-barcode-kind]')].map(image=>({kind:image.dataset.barcodeKind,value:image.dataset.barcodeValue,src:image.src,...rect(image)}))};
       });
       assert.deepEqual(result.overflow,[],`${name}: clipped content`);
@@ -106,10 +112,10 @@ const server=http.createServer((req,res)=>{
       for(let i=1;i<result.companyLines.length;i++)assert(result.companyLines[i-1].bottom<=result.companyLines[i].top,'Manufacturer, company, phone, address order');
       assert(result.noticesBottom<=result.manufacturerTop,'Notice/manufacturer gap');
       assert(result.noticeTextBottom<=result.manufacturerTop+0.5,`${name}: notice text overlaps manufacturer by ${result.noticeTextBottom-result.manufacturerTop}px`);
-      assert(Math.abs(result.badge.top-result.heading.top)<0.1,'Temperature badge must follow the original footer position');
-      assert.equal(result.sideText,'','Vertical barcode must not contain human-readable text');
+      assert.equal(await print.locator('.dl-storage-row .dl-temperature').count(),1);
+      assert.equal(await print.locator('.dl-side-strip,.dl-side-code').count(),0,'Remove the duplicate vertical barcode and reserved column');
       const products=result.barcodes.filter(b=>b.kind==='product');
-      assert.equal(products.length,2);assert(products.every(b=>b.value===doc.barcode));assert.equal(products[0].src,products[1].src);
+      assert.equal(products.length,1);assert.equal(products[0].value,doc.barcode);
       assert.equal(result.barcodes.filter(b=>b.kind==='trace').length,name==='legacy-lot'?0:1);
       if(patch.weightOmitted)assert.equal(result.weightOmitted,'');
       const pdf=path.join(artifacts,name+'.pdf');
@@ -136,7 +142,7 @@ print(json.dumps(results))`,
       await print.close();console.log(`PASS: ${name} ${size}, barcode values/layout/address${process.env.DBMT_TEST_BARCODE_DECODE==='1'?' and 203dpi decoding':''}`);
     }
     for(const [name,size,patch] of [
-      ['inner-frozen','7x10',{}],['inner-wide','10x10',{}],
+      ['inner-frozen','7x10',{useSpec:'내포장에 표시되지 않는 시험 규격'}],['inner-wide','10x10',{}],
       ['inner-chilled','7x10',{temptype:'냉장'}],['inner-weight-omitted','7x10',{weightOmitted:true,weight:0}],
       ['inner-mixed-origin','7x10',{product:'우민찌(지방15%)',origin:'미국산/국내산',ingredients:'소고기 100% (전각(미국산) 85%, 우지방(국내산) 15%)',
         slaughterhouseLot:'002123456789',slaughterhouseName:'테스트축산농협 강원지역 축산물공판장'}],
@@ -150,6 +156,7 @@ print(json.dumps(results))`,
       const print=await context.newPage();await print.setContent(doc);
       assert(await print.evaluate(()=>DBMTLabelPrintReady));await print.emulateMedia({media:'print'});
       assert.equal(await print.locator('.dbmt-inner-label').count(),1);
+      assert.doesNotMatch(await print.locator('.print-label').textContent(),/용도및스펙|시험 규격/);
       assert.equal(await print.locator('[data-barcode-kind],.dl-top-code,.dl-side-strip,.dbmt-label-body').count(),0,'Inner must have no barcode artwork or reserved outer regions');
       assert.doesNotMatch(await print.locator('.print-label').textContent(),/미발급/);
       assert.match(await print.locator('.il-trace').textContent(),/L12608194894027/,'Keep the LOT as text');
@@ -191,7 +198,7 @@ print(json.dumps(results))`,
     }
     const safety=await page.evaluate(()=>{
       const data=labelDataFromLog({labelWeight:12,workOrderSnapshot:{product:'<img src=x onerror=alert(1)>',lot:'LOT-1'}});
-      const missing=buildLabelBody(data);
+      const missing=buildLabelBody({...data,useSpec:'<img src=x onerror=alert(2)>'});
       let invalid=false;try{DBMTLabelLayout.buildBody({...data,productBarcode:'한글번호'});}catch(error){invalid=true;}
       const originals=[0,1,35,36,36**6-1].map(n=>'DB2610131000-'+n.toString(36).toUpperCase());
       const roundtrips=originals.map(code=>DBMTLabelLayout.decodePrintCode(DBMTLabelLayout.encodePrintCode(code)));
@@ -200,7 +207,7 @@ print(json.dumps(results))`,
     });
     assert(safety.noProductBarcodes,'Never invent an issued code for an old/manual label');
     assert(safety.innerBarcodeFree,'Restore the original inner label, without any barcode or unissued band');
-    assert(safety.missing.includes('&lt;img'));assert(safety.invalid);
+    assert(safety.missing.includes('&lt;img src=x onerror=alert(2)&gt;'));assert(safety.invalid);
     assert.deepEqual(safety.roundtrips,safety.originals);
     assert.deepEqual(errors,[]);
     console.log('PASS: no invented identity, invalid-code guard, escaped text, no page errors');

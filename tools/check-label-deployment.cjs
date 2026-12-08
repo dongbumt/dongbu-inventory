@@ -21,18 +21,20 @@ async function read(file){
     console.log(`PASS: deployed ${file} matches ${ref}`);
   }
   const main=await read('index.html');
-  assert.match(main,/<script src="label-layout\.js\?v=20261013inner1"><\/script>/);
+  assert.match(main,/<script src="label-layout\.js\?v=20261209usespec1"><\/script>/);
   assert.match(main,/return DBMTLabelLayout\.buildBody\(/);
-  assert.match(main,/label-print\.html\?v=20261013inner1/);
+  assert.match(main,/label-print\.html\?v=20261209usespec1/);
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
     const context=await browser.newContext({viewport:{width:1280,height:1024}});
     const saves=[],errors=[];
+    const innerFixture=require('./label-inner-test-fixture.cjs')();
     await context.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url());
+      if(request.method()==='POST' && await innerFixture(route))return;
       if(request.method()==='POST'&&url.pathname==='/rest/v1/rpc/dbmt_label_print_save_logs'){
-        saves.push(request.postDataJSON());
-        return route.fulfill({contentType:'application/json',body:'{"ok":true}'});
+        const args=request.postDataJSON();saves.push(args);
+        return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,logs:args.p_logs,completions:[]})});
       }
       if(request.method()==='GET'&&url.origin===base.origin&&url.pathname.startsWith(base.pathname))return route.continue();
       return route.abort();
@@ -46,10 +48,10 @@ async function read(file){
       };
     });
     const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
-    await page.goto(new URL('label-print.html?v=20261013inner1',base).href);
+    await page.goto(new URL('label-print.html?v=20261209usespec1',base).href);
     await page.evaluate(()=>{
-      state.pin='qa-no-real-login';
-      state.workOrders=[{id:'qa-release-order',date:'2026-10-13',product:'돈사태(작업)',inputWeight:100,weight:12,origin:'국내산',lot:'L12608194894027',mfgdate:'2026-08-21',expdate:'2027-08-20',temptype:'냉동',itemno:'2025029309311'}];
+      state.pin='qa-no-real-login';state.logsPin=state.pin;
+      state.workOrders=[{id:'qa-release-order',date:'2026-10-13',product:'돈사태(작업)',useSpec:'수육용 · 3 cm 절단',inputWeight:100,weight:12,origin:'국내산',lot:'L12608194894027',mfgdate:'2026-08-21',expdate:'2027-08-20',temptype:'냉동',itemno:'2025029309311'}];
       state.selectedId='qa-release-order';state.allDates=true;renderAll();
     });
     await setOuter(page,12,1);
@@ -71,10 +73,11 @@ async function read(file){
       assert(Math.abs(bounds.width-66*96/25.4)<0.1,'Content width must remain with right 2 mm clearance');
       assert.equal(await print.locator('.dl-top-code .dl-code-caption').count(),0);
       const codes=await print.locator('[data-barcode-kind="product"]').evaluateAll(images=>images.map(img=>img.dataset.barcodeValue));
-      assert.equal(codes.length,2);assert.equal(codes[0],codes[1]);assert.match(codes[0],/^98\d{20}$/);
+      assert.equal(codes.length,1);assert.match(codes[0],/^98\d{20}$/);
       if(i===0)firstCode=codes[0];else assert.equal(codes[0],firstCode,'Reprint must retain the issued identity');
       assert.equal(await print.locator('[data-barcode-kind="trace"]').count(),1);
-      assert.equal(await print.locator('.dl-side-code').textContent(),'');
+      assert.equal(await print.locator('.dl-side-code,.dl-side-strip').count(),0);
+      assert.equal(await print.locator('.dl-product-row + .dl-use-spec .dl-spec-value').textContent(),'수육용 · 3 cm 절단');
       assert.equal(await print.locator('.dl-temperature').textContent(),'냉동');
       assert.equal(await print.locator('.dl-company-role').textContent(),'제조판매원');
       assert.match(await print.locator('.dl-company-address').textContent(),/소담2로/);
@@ -87,7 +90,7 @@ async function read(file){
     const innerPreview=page.frameLocator('#label-preview-frame');
     await innerPreview.locator('.dbmt-inner-label').waitFor();
     assert.equal(await innerPreview.locator('[data-barcode-kind],.dl-top-code,.dl-side-strip').count(),0);
-    assert.doesNotMatch(await innerPreview.locator('.print-label').textContent(),/미발급/);
+    assert.doesNotMatch(await innerPreview.locator('.print-label').textContent(),/미발급|용도및스펙|수육용/);
     assert.match(await innerPreview.locator('.il-trace').textContent(),/L12608194894027/);
     await page.locator('#label-preview-close').click();
     await page.locator('#inner-print-btn').click();
@@ -99,7 +102,7 @@ async function read(file){
     await inner.emulateMedia({media:'print'});
     assert.equal(await inner.locator('.dbmt-inner-label').count(),1);
     assert.equal(await inner.locator('[data-barcode-kind],.dl-top-code,.dl-side-strip').count(),0);
-    assert.doesNotMatch(await inner.locator('.print-label').textContent(),/미발급/);
+    assert.doesNotMatch(await inner.locator('.print-label').textContent(),/미발급|용도및스펙|수육용/);
     assert.match(await inner.locator('.il-trace').textContent(),/L12608194894027/);
     const firstRow=await inner.locator('.dbmt-inner-label > :first-child').textContent();
     assert.match(firstRow,/제품명:.*돈사태/s);
@@ -107,7 +110,7 @@ async function read(file){
     await inner.pdf({path:path.join(artifacts,'inner.pdf'),preferCSSPageSize:true,printBackground:true});
     await inner.close();
     assert.deepEqual(errors,[]);
-    console.log('PASS: deployed outer-print button and reprint emit the new layout; two product barcodes, one trace barcode, unchanged reprint identity');
+    console.log('PASS: deployed outer print and reprint show the spec below the name, one product code and one trace code');
     console.log('PASS: deployed inner print and preview use the original barcode-free form, textual LOT and no log/accounting writes');
     console.log('PASS: no real login, backend writes or physical printing');
     console.log('Artifacts: '+artifacts);

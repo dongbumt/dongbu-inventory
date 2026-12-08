@@ -120,7 +120,7 @@
       card.innerHTML = `<header class="card-head"><h2><span class="option">${index+1}안</span>${option.title}</h2><p>${option.note}</p></header>
         <div class="stage"><div class="paper"><div class="art">${DBMTLabelLayout.buildBody(example)}</div></div></div>
         <div class="card-actions"><button type="button">${index+1}안 시험 인쇄</button></div>`;
-      card.querySelector('.dl-side-strip').remove();
+      card.querySelector('.dl-side-strip')?.remove();
       card.querySelector('.dl-storage-row').append(card.querySelector('.dl-temperature'));
       const spec = document.createElement('div');
       spec.className = 'spec';

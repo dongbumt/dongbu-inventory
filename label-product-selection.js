@@ -21,7 +21,7 @@
     const result={...order,productSelectionVersion:1,product:product.name||'',labelProductId:String(product.id||''),
       taxType:product.taxType==='과세'?'과세':'면세',mfgdate,expdate:date.toISOString().slice(0,10),
       ingredients:ingredients(product,order.ingredients||''),temptype:storage};
-    for(const key of ['productCode','brand','factoryNo','nationalPartCode','nationalPartName','packunit','itemno'])result[key]=product[key]||'';
+    for(const key of ['productCode','brand','factoryNo','nationalPartCode','nationalPartName','packunit','itemno','useSpec'])result[key]=product[key]||'';
     return result;
   }
   function group(logs){

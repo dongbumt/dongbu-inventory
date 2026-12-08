@@ -33,7 +33,7 @@ async function testBlendOrder(page){
   await page.evaluate(({product,firstFat,secondFat,chuckLot})=>{
     resetWorkOrderForm();
     labelProducts.push({id:'qa-blend',name:product,kind:'제품',origin:'미국산/국내산',
-      meattype:'소고기',storage:'냉동',itemno:'QA-REPORT',ingredientDetails:'전각(미국산) 85%, 우지방(국내산) 15%'});
+      meattype:'소고기',storage:'냉동',itemno:'QA-REPORT',ingredientDetails:'전각(미국산) 85%, 우지방(국내산) 15%',useSpec:'패티용 · 분쇄'});
     const base={stock:100,stockBoxes:0,price:5000,stockLocation:'가공장',source:'입고'};
     stocks.push(
       {...base,key:'qa-blend-chuck',product:'전각',lot:chuckLot,origin:'미국산'},
@@ -102,6 +102,7 @@ async function testBlendOrder(page){
     const saved=await page.evaluate(name=>workOrders.find(order=>order.product===name),product);
     assert.deepEqual(saved.sourceInputs.map(input=>[input.sourceStock.lot,input.inputWeight]),[[chuckLot,84.25],[secondFat,15.5]]);
     assert.equal(saved.inputWeight,99.75);
+    assert.equal(saved.useSpec,'패티용 · 분쇄');
     assert.equal(saved.blendTargetWeight,100);
     assert.equal(saved.slaughterhouseLot,secondFat);
     assert.equal(saved.slaughterhouseName,slaughterhouseName);
@@ -112,6 +113,7 @@ async function testBlendOrder(page){
     assert.equal(await slaughterhouse.inputValue(),slaughterhouseName);
     assert.equal(requests.length,2,'Editing restores saved slaughterhouse without an unnecessary lookup');
     assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),slaughterhouseName);
+    assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).useSpec),'패티용 · 분쇄');
     await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'blend-work-order.png')});
     console.log('PASS: blend stock filters, 85/15 targets and editable actual weights, scoped fat trace lookup, stale response protection, save and reopen.');
   }finally{releaseFirst();}

@@ -12,7 +12,7 @@ const server=http.createServer((req,res)=>{
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
     const context=await browser.newContext({viewport:{width:1366,height:900},timezoneId:'Asia/Seoul'}),errors=[],requests=[],commits=[],saved=new Map(),packages=new Map();
-    const snap={product:'돈사태(작업)',origin:'국내산',grade:'S',lot:'L12611104894001',mfgdate:'2026-11-10',expdate:'2027-11-09',packunit:'20KG',temptype:'냉동',ingredients:'돼지고기 100%',itemno:'2025029309311'};
+    const snap={product:'돈사태(작업)',useSpec:'수육용 · 3 cm 절단',origin:'국내산',grade:'S',lot:'L12611104894001',mfgdate:'2026-11-10',expdate:'2027-11-09',packunit:'20KG',temptype:'냉동',ingredients:'돼지고기 100%',itemno:'2025029309311'};
     const encode=code=>{const [prefix,hash]=code.slice(2).split('-');return '98'+prefix+parseInt(hash,36).toString().padStart(10,'0');};
     for(const [i,code] of ['DB2611101200-ABC123','DB2611111200-ABC123'].entries())packages.set(code,{code,printCode:encode(code),labelId:'qa-parent-'+i,product:snap.product,weight:20,lot:snap.lot,mfgdate:snap.mfgdate,expdate:snap.expdate,revision:0,location:'가공장',state:'in_stock',log:{id:'qa-parent-'+i,code,labelWeight:20,workOrderSnapshot:snap,sizeKey:'7x10'}});
     let lost=false,stale=false,counter=0;
@@ -64,7 +64,7 @@ const server=http.createServer((req,res)=>{
     await page.locator('#lws-save').click();await page.locator('#lws-saved').waitFor({state:'visible'});assert.equal(commits.length,2);assert.equal(commits[1].p_request_id,pending.p_request_id);
     await page.locator('#lws-print').click();await page.waitForFunction(()=>__weightPrints.length===1);await page.waitForFunction(()=>!document.getElementById('lws-close').disabled);
     const prints=await page.evaluate(()=>__weightPrints);assert.equal(prints[0].length,2);
-    for(const label of prints[0]){assert(label.text.includes(snap.lot));assert(label.text.includes('2026'));assert.equal(label.codes.filter(c=>c.kind==='product').length,2);assert.equal(label.codes.filter(c=>c.kind==='trace').length,1);}
+    for(const label of prints[0]){assert(label.text.includes(snap.lot));assert(label.text.includes(snap.useSpec));assert(label.text.includes('2026'));assert.equal(label.codes.filter(c=>c.kind==='product').length,1);assert.equal(label.codes.filter(c=>c.kind==='trace').length,1);}
     assert.equal(commits.length,2,'Printing cannot duplicate the split or production quantity');
     const second=saved.get(pending.p_request_id).result.labels[1];await search(encode(second.code));assert.equal(await page.locator('#lws-rows [data-select]').count(),1);assert(await page.locator('#lws-editor').isHidden());await choose();await fill([3,2,10]);
     await page.locator('#lws-save').click();await page.locator('#lws-saved').waitFor({state:'visible'});assert.equal(commits.length,3);assert.equal(await page.locator('#lws-saved-list li').count(),3);

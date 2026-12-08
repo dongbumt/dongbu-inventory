@@ -18,9 +18,10 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
   try{
     const context=await browser.newContext({viewport:{width:1280,height:1024}}),page=await context.newPage(),errors=[];
     const order={id:'wo-a',title:'원료 돈등심 작업',date:'2026-09-15',product:'돈등심(기본)',labelProductId:'p0',weight:5,inputWeight:100,origin:'국내산',grade:'1등급',lot:'RAW-LOT',mfgdate:'2026-09-15',expdate:'2027-09-14',itemno:'ORIGINAL',ingredients:'돼지고기 100%',temptype:'냉동',sourceStock:{key:'raw',product:'돈등심',origin:'국내산',lot:'RAW-LOT',stock:100,price:5000}};
-    const p1={id:'p1',name:'돈등심(돈까스 10mm)',productCode:'P001',packunit:'2KG',origin:'국내산',storage:'냉장',kind:'제품',meattype:'돼지고기',shelfdays:30,itemno:'REPORT-10',brand:'DBMT',nationalPartCode:'CUT-001',nationalPartName:'삼겹살',ingredientDetails:'돈등심(국내산) 100%'};
-    const p2={...p1,id:'p2',name:'돈등심(잡채 3mm)',productCode:'P002',packunit:'5KG',storage:'냉동',shelfdays:60,itemno:'REPORT-3'};
-    let products=[{...p1,id:'p0',name:order.product},p1,p2,{...p1,id:'belly-1',name:'냉장삼겹살',brand:'가상 브랜드 A'},{...p1,id:'belly-2',name:'삼겹살(작업)',brand:'가상 브랜드 B'},...Array.from({length:15},(_,i)=>({...p1,id:'extra-'+i,name:'추가 품목 '+i}))];
+    const p1={id:'p1',name:'돈등심(돈까스 10mm)',productCode:'P001',packunit:'2KG',origin:'국내산',storage:'냉장',kind:'제품',meattype:'돼지고기',shelfdays:30,itemno:'REPORT-10',brand:'DBMT',nationalPartCode:'CUT-001',nationalPartName:'삼겹살',ingredientDetails:'돈등심(국내산) 100%',useSpec:'튀김용 · 슬라이스'};
+    const p2={...p1,id:'p2',name:'돈등심(잡채 3mm)',productCode:'P002',packunit:'5KG',storage:'냉동',shelfdays:60,itemno:'REPORT-3',useSpec:''};
+    const baseSpec='기본 · 규격 A';
+    let products=[{...p1,id:'p0',name:order.product,useSpec:baseSpec},p1,p2,{...p1,id:'belly-1',name:'냉장삼겹살',brand:'가상 브랜드 A'},{...p1,id:'belly-2',name:'삼겹살(작업)',brand:'가상 브랜드 B'},...Array.from({length:15},(_,i)=>({...p1,id:'extra-'+i,name:'추가 품목 '+i}))];
     order.outputProductIds=['p0','p1'];
     const legacyOrder={...order,id:'wo-b',lot:'OTHER-LOT'};
     delete legacyOrder.outputProductIds;
@@ -105,6 +106,8 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     await page.locator('#product-search-clear').click();assert.match(await page.locator('#product-page').textContent(),/20품목/);
     await page.locator('[data-close=product-dialog]').click();
     await page.locator('#print-btn').click();await wait();assert.equal(logs.length,1);assert.equal(await page.evaluate(()=>__prints.length),1,await page.locator('#status').textContent());const original=JSON.stringify(logs[0]);
+    assert.equal(logs[0].workOrderSnapshot.useSpec,baseSpec,'An order created before the field existed uses its current registered product');
+    assert((await page.evaluate(()=>__prints.at(-1)[0])).includes(baseSpec));
     await edit('copies',4);await choose('10mm','p1',false);
     assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),'돈등심(기본)','Pending selection is not applied');
     assert.match(await page.locator('#product-selection-detail').textContent(),/2026-10-14/);
@@ -115,19 +118,28 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     assert.equal(await page.locator('#selected-name').textContent(),p1.name);assert.deepEqual(await page.evaluate(()=>state.workOrders[0]),order);
     assert.match(await page.locator('#selected-meta').textContent(),/브랜드 DBMT/);
     await page.locator('#preview-btn').click();const label=page.frameLocator('#label-preview-frame').locator('.print-label');await label.waitFor();
-    const text=await label.textContent();for(const part of [p1.name,p1.itemno,'2026.10.14','냉장','RAW-LOT','국내산'])assert(text.includes(part),part);await page.locator('#label-preview-close').click();
+    const text=await label.textContent();for(const part of [p1.name,p1.itemno,p1.useSpec,'2026.10.14','냉장','RAW-LOT','국내산'])assert(text.includes(part),part);await page.locator('#label-preview-close').click();
     const saveBefore=saves;await page.locator('#inner-print-btn').click();await wait();assert.equal(saves,saveBefore);assert.equal(logs.length,1);
     assert((await page.evaluate(()=>__prints.at(-1)?.[0])).includes(p1.name),'The inner label uses the selected product');
+    assert(!(await page.evaluate(()=>__prints.at(-1)[0])).includes(p1.useSpec),'Inner label does not display the specification');
     await edit('copies',2);await page.locator('#print-btn').click();await wait();assert.equal(logs.length,3);assert.equal(JSON.stringify(logs[0]),original);assert.equal(logs[1].workOrderSnapshot.productSelectionVersion,1);assert.equal(logs[1].workOrderSnapshot.itemno,p1.itemno);
     await quick.selectOption('p2');await edit('weight',7.35);await page.locator('#print-btn').click();await wait();assert.equal(await page.locator('#metric-output').textContent(),'22.35 kg');
     assert.equal(logs[3].workOrderSnapshot.labelProductId,p2.id);
+    assert.equal(logs[1].workOrderSnapshot.useSpec,p1.useSpec);
+    assert.equal(logs[3].workOrderSnapshot.useSpec,'','Cleared specification must not carry over from the previous output product');
     await choose('10mm','p1',false);
     await page.locator('#product-membership').click();await wait();
     await page.locator('[data-close=product-dialog]').click();
     assert.deepEqual(await quickIds(),['','p2'],'Removing a choice keeps the other products');
     assert.equal(await quick.inputValue(),'p2');
     await page.locator('#product-totals-open').click();assert.equal(await page.locator('.product-total-row').count(),3);assert.match(await page.locator('#product-totals-summary').textContent(),/4장.*22.35 kg/);await page.locator('#product-totals-dialog').screenshot({path:path.join(dir,'product-totals.png')});await page.locator('[data-close=product-totals-dialog]').click();
+    products[0].useSpec='변경한 기본 규격';await page.locator('#reload-btn').click();await wait();
     await page.locator('#reprint-open').click();assert.match(await page.locator('#history-body').textContent(),/돈까스 10mm/);await page.locator('[data-act=reprint]').last().click();await wait();assert.equal(logs.length,4);assert.match(await page.evaluate(()=>__prints.at(-1)[0]),/돈등심\(기본\)/);await page.locator('[data-close=history-dialog]').click();
+    assert((await page.evaluate(()=>__prints.at(-1)[0])).includes(baseSpec),'Reprint uses the original specification');
+    assert.equal(await page.evaluate(log=>{
+      delete log.workOrderSnapshot.useSpec;
+      return labelDataFromLog(log).useSpec;
+    },logs[0]),'','An older print without the field does not acquire the live catalog specification');
     await page.locator('#work-order-open').click();await page.locator('[data-id=wo-b]').click();assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),order.product);await page.locator('#work-order-open').click();await page.locator('[data-id=wo-a]').click();assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),p2.name);
     await page.reload();await connect();assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),p2.name,'Product choice survives refresh, unlike weight settings');
     fail=true;const printed=await page.evaluate(()=>__prints.length);await page.locator('#print-btn').click();await wait();assert.equal(logs.length,4);assert.equal(await page.evaluate(()=>__prints.length),printed);fail=false;

@@ -136,7 +136,7 @@ const server = http.createServer((req,res)=>{
     await erpPage.addScriptTag({content:'const htmlEscape=v=>String(v??" ").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"}[c]));\n'+index.slice(bodyStart,bodyEnd)});
     await erpPage.addScriptTag({content:index.slice(start,end)});
     await erpPage.evaluate(()=>{
-      window.__erpPrintHTML='';window.open=()=>({});DBMTLabelPrint.write=(win,value)=>{window.__erpPrintHTML=value;};
+      window.__erpPrintHTML='';DBMTLabelPrint.printHidden=async options=>{window.__erpPrintHTML=DBMTLabelPrint.createDocument(options);};
       printLabelData({product:'ERP 확인',manufacturer:'주식회사 동부엠티',weight:'20.00',temptype:'냉동',crossFacilityNotice:'본 제품은 소고기를 사용한 제품과 같은 제조시설에서 제조하고 있습니다'},'10x10',2);
     });
     const erpDoc=await erpPage.evaluate(()=>window.__erpPrintHTML);

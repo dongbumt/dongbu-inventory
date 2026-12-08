@@ -20,7 +20,7 @@ for(const [infer,notice,read] of [['inferLabelMeatType','labelCrossFacilityNotic
 const block=(a,b)=>index.slice(index.indexOf(a),index.indexOf(b,index.indexOf(a)));
 for(const match of index.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Script(match[1]);
 const products=[{id:'p-a',name:'가상 삼겹살(작업)',brand:'가상 A',kind:'제품',origin:'스페인',storage:'냉동',shelfdays:365,grade:'1',itemno:'REPORT-A',meattype:'돼지고기',productCode:'QA001'},
- {id:'p-b',name:'가상 삼겹살(작업)',brand:'가상 B',kind:'제품',origin:'칠레',storage:'냉장',shelfdays:30,itemno:'REPORT-B',meattype:'돼지고기',productCode:'QA002',ingredientDetails:'삼겹살 95%, 지방 5%'},
+ {id:'p-b',name:'가상 삼겹살(작업)',brand:'가상 B',kind:'제품',origin:'칠레',storage:'냉장',shelfdays:30,itemno:'REPORT-B',meattype:'돼지고기',productCode:'QA002',ingredientDetails:'삼겹살 95%, 지방 5%',useSpec:'구이용 · 7 mm'},
  {id:'p-lamb',name:'양어깨살',brand:'THOMAS(토마스)',kind:'제품',origin:'호주산',storage:'냉동',shelfdays:730,meattype:'양고기',productCode:'QA003'},
  {id:'p-blend',name:'우민찌(지방15%)',kind:'제품',origin:'미국산/국내산',storage:'냉동',grade:'가상 기존 등급',itemno:'QA-BLEND-REPORT',meattype:'소고기',ingredientDetails:'전각(미국산)85%, 우지방(국내산)15%'},
  {id:'raw',name:'가상 원료육',kind:'원료육',origin:'국내산',storage:'냉동'},
@@ -64,7 +64,7 @@ const server=http.createServer((req,res)=>{
     const LBL_DEFAULTS={licenseno:'가상 허가번호',prodtype:'포장육(비가열제품)',packaging:'내포장(PE), 외포장(종이)',manufacturer:'주식회사 동부엠티',phone:'032-766-1812',address:'인천광역시 검단구 소담2로 36, 2동 201호 (금곡동)'};
     var allowed=true,loggedIn=true,session='session-a',alerts=[];window.alert=msg=>alerts.push(msg);const toast=window.alert;
     window.DBMTAuth={isPersonal:()=>loggedIn,can:()=>allowed,getSessionToken:()=>session};
-    var distributionProducts=[{...labelProducts[1],id:'dist-b',itemno:'QA-DIST-REPORT',origin:'미국산',grade:'수정 등급',shelfdays:37},{...labelProducts[2],id:'dist-lamb'}];
+    var distributionProducts=[{...labelProducts[1],id:'dist-b',itemno:'QA-DIST-REPORT',origin:'미국산',grade:'수정 등급',shelfdays:37,useSpec:''},{...labelProducts[2],id:'dist-lamb'}];
     window.sbRpc=async(name)=>{if(name!=='dbmt_erp_get_distribution_products')throw Error('Unexpected RPC: '+name);return {ok:true,products:structuredClone(distributionProducts)}};
     const traceLookups=[];
     window.sbFunctionRequest=(name,payload)=>new Promise(resolve=>traceLookups.push({name,payload,resolve}));
@@ -74,6 +74,7 @@ const server=http.createServer((req,res)=>{
     ${['htmlEscape','localDateString','inferLabelMeatType','labelCrossFacilityNoticeFromText','fmtLblDate','getDefaultShelfDays','buildLabelBody','printLabelData','updateLabelPreview','printLabel'].map(source).join('\n')}
     ${block("document.addEventListener('dbmt-company-master-changed'",'function workOrderId(')}
     ${block('let txnProductPickerKind =','function handleManagedProductInputKeydown(')}
+    ${source('revealTxnPickerRow')}
   `});
   await page.addScriptTag({url:base+'/company-master.js'});
   await page.addScriptTag({url:base+'/distribution-products.js'});
@@ -93,6 +94,7 @@ const server=http.createServer((req,res)=>{
   const preview=page.frameLocator('#lbl-preview-frame');await preview.locator('.dbmt-label-body').waitFor();
   await page.locator('#lbl-preview-frame').evaluate(frame=>frame.contentWindow.DBMTLabelPrintReady);
   const code=await preview.locator('[data-barcode-kind=product]').first().getAttribute('data-barcode-value');assert.match(code,/^ML[A-Z0-9]+$/);
+  assert.match(await preview.locator('.dbmt-label-body').innerText(),/구이용 · 7 mm/);
   assert.equal(await page.locator('#lbl-manufacturer-choice').inputValue(),'default');
   assert.equal(await preview.locator('.dl-company-name').textContent(),'주식회사 동부엠티');
   const maker=page.locator('#lbl-manufacturer-choice');
@@ -115,6 +117,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.locator('#lbl-itemno').inputValue(),'QA-DIST-REPORT');assert(await page.locator('#lbl-itemno').evaluate(input=>input.readOnly));
   assert.equal(await preview.locator('img[alt="HACCP"]').count(),0);
   assert.equal(await preview.locator('.dl-report-value').textContent(),'QA-DIST-REPORT');
+  assert.doesNotMatch(await preview.locator('.dbmt-label-body').innerText(),/용도및스펙|구이용 · 7 mm/);
   assert.equal(await preview.locator('[data-barcode-kind=product]').first().getAttribute('data-barcode-value'),code);
   await page.evaluate(()=>{DBMTManualLabel.init();document.dispatchEvent(new CustomEvent('dbmt-company-master-changed'));});
   assert.equal(await maker.inputValue(),'dongbu_distribution','Reopening and master refresh preserve manufacturer selection');
@@ -149,7 +152,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.evaluate(()=>__printRequests.length),0);
   await page.evaluate(async()=>{distributionProducts[0].itemno='QA-DIST-REPORT';await DBMTDistributionProducts.refresh();DBMTManualLabel.updatePreview()});
   await page.locator('.manual-label-advanced').evaluate(details=>details.open=false);
-  assert.equal(await preview.locator('[data-barcode-kind=product]').count(),2);assert.equal(await preview.locator('[data-barcode-kind=trace]').count(),1);
+  assert.equal(await preview.locator('[data-barcode-kind=product]').count(),1);assert.equal(await preview.locator('[data-barcode-kind=trace]').count(),1);
   for(const text of ['가상 삼겹살(작업)','미국산','수정 등급','12.34','2026.11.25','돼지고기'])assert((await preview.locator('.dbmt-label-body').innerText()).includes(text),text);
   await page.screenshot({path:path.join(artifacts,'office-desktop.png'),fullPage:true});
   const expected=await preview.locator('.dbmt-label-body').evaluate(node=>node.outerHTML);
