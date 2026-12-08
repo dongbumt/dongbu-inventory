@@ -49,6 +49,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
         return {ok:true,products,product};
       };
       ${['htmlEscape','labelProductSearchText','labelProductSortValue','labelProductSortMark','labelProductSortHeader','renderLabelProducts','sameLabelProduct','applyLabelProductServerResult','saveLabelProduct','editLabelProduct','copyLabelProduct','fillLabelProductForm','resetLabelProductForm','refreshTxnManagedProductControls','getManagedProductNames','getStockOptions','labelProductPackUnitText','findLabelProductForProduction','renderProdOutProductSuggestions','selectProdOutProduct','onBulkProductSearch','bulkProductWrap','bulkInboundProductInputValue','updateBulkInboundProductMeta'].map(source).join('\n')}
+      ${source('revealTxnPickerRow')}
       ${block('let txnProductPickerKind =','function handleManagedProductInputKeydown(')}
       ${source('isStockProductSelectable')}
       let txnStockPickerTargetInput=null;

@@ -8311,7 +8311,7 @@ function renderTxnProductPicker(resetSelection=false){
     <td>${txnProductStorageBadge(product.storage)}</td>
     <td>${htmlEscape(product.packunit || '-')}</td>
   </tr>`).join('');
-  syncTxnProductPickerSelection(false);
+  syncTxnProductPickerSelection(resetSelection);
 }
 
 function syncTxnProductPickerSelection(scrollIntoView=true){
@@ -8327,7 +8327,7 @@ function syncTxnProductPickerSelection(scrollIntoView=true){
   if(summary) summary.textContent = selectedProduct ? `${selectedProduct.name || '-'} · ${txnProductSelectionText(selectedProduct) || '등록 품목'}` : '선택된 품목 없음';
   if(confirmButton) confirmButton.disabled = !selectedProduct;
   if(scrollIntoView && txnProductPickerIndex >= 0){
-    document.querySelector(`#tpp-result-body tr[data-tpp-index="${txnProductPickerIndex}"]`)?.scrollIntoView({block:'nearest'});
+    revealTxnPickerRow(rows[txnProductPickerIndex]);
   }
 }
 
@@ -8568,6 +8568,22 @@ let txnStockPickerReturnFocus = null;
 let txnStockPickerBodyOverflow = '';
 let txnStockPickerTargetInput = null;
 let txnStockPickerOpenVersion = 0;
+
+function revealTxnPickerRow(row){
+  if(!row) return;
+  const table = row.closest('table');
+  const list = table.parentElement;
+  const listTop = list.getBoundingClientRect().top + list.clientTop;
+  // Sticky column headings cover the top of the list even when the row is in its scrollport.
+  const visibleTop = listTop + table.tHead.getBoundingClientRect().height;
+  const visibleBottom = listTop + list.clientHeight;
+  const bounds = row.getBoundingClientRect();
+  if(bounds.top < visibleTop || bounds.height > visibleBottom - visibleTop){
+    list.scrollTop += Math.floor(bounds.top - visibleTop);
+  }else if(bounds.bottom > visibleBottom){
+    list.scrollTop += Math.ceil(bounds.bottom - visibleBottom);
+  }
+}
 
 // Only filter new choices. Never remove inactive masters from history/stock calculation.
 function isStockProductSelectable(stock){
@@ -8878,11 +8894,12 @@ function renderTxnStockPicker(resetSelection=false){
     ${cells}
   </tr>`;
   }).join('');
-  syncTxnStockPickerSelection(false);
+  syncTxnStockPickerSelection(resetSelection);
 }
 
 function syncTxnStockPickerSelection(scrollIntoView=true){
-  document.querySelectorAll('#tsp-result-body tr[data-tsp-index]').forEach(row=>{
+  const rows = document.querySelectorAll('#tsp-result-body tr[data-tsp-index]');
+  rows.forEach(row=>{
     const selected = Number(row.dataset.tspIndex) === txnStockPickerIndex;
     row.classList.toggle('selected', selected);
     row.setAttribute('aria-selected', selected ? 'true' : 'false');
@@ -8895,7 +8912,7 @@ function syncTxnStockPickerSelection(scrollIntoView=true){
     : '선택된 재고 없음';
   if(confirmButton) confirmButton.disabled = !stock;
   if(scrollIntoView && txnStockPickerIndex >= 0){
-    document.querySelector(`#tsp-result-body tr[data-tsp-index="${txnStockPickerIndex}"]`)?.scrollIntoView({block:'nearest'});
+    revealTxnPickerRow(rows[txnStockPickerIndex]);
   }
 }
 

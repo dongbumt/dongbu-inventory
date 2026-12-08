@@ -58,7 +58,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'..','stock-locations.js'),'
 for(const name of [
   'parseOptionalBoxCount','boxCountDisplay','availableStockForEdit','availableBoxesForEdit',
   'getTxnStockSearchOptions','stockPickerDisplayDate','stockPickerBoxLabel','refreshTxnStockPickerColumns',
-  'renderTxnStockPicker','syncTxnStockPickerSelection','selectTxnStock','selectBulkOutboundStock',
+  'revealTxnPickerRow','renderTxnStockPicker','syncTxnStockPickerSelection','selectTxnStock','selectBulkOutboundStock',
   'selectProdInputStock','confirmTxnStockPicker','renderProdInputStockSuggestions'
 ]) vm.runInContext(source(name),context);
 

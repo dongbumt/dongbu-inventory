@@ -30,7 +30,7 @@ const pdaReceipts=[
 ];
 const helpers=['parseAppNumber','normProdDate','priceKey','priceProductKey','samePriceText','samePriceProductText','normalizeOriginName','originKey','sameOriginText','normalizeStockLocation','stockLocationKey','getTxnStockLocation','stockPriceKey','stockDateKey','stockMapKey','sameStockIdentity','getStockMap','htmlEscape','jsArg','parseOptionalBoxCount','boxCountDisplay',
   'bulkOutboundIdentityKey','bulkOutboundKeyFromValues','bulkOutboundStockOptions','bulkOutboundShipmentStockOptions',
-  'bulkOutboundSourceKey','bulkOutboundRawAvailability','bulkOutboundAvailableGroup','bulkOutboundSearchKey','bulkOutboundSearchText','bulkOutboundStockLabel','getEditingTransaction','stockOptionFromTransaction','sameBulkOutboundStockOption','outboundStockOptionsForEdit','availableStockForEdit','availableBoxesForEdit','getTxnStockSearchOptions','selectTxnStock','workOrderStockOptions'];
+  'bulkOutboundSourceKey','bulkOutboundRawAvailability','bulkOutboundAvailableGroup','bulkOutboundSearchKey','bulkOutboundSearchText','bulkOutboundStockLabel','getEditingTransaction','stockOptionFromTransaction','sameBulkOutboundStockOption','outboundStockOptionsForEdit','availableStockForEdit','availableBoxesForEdit','getTxnStockSearchOptions','selectTxnStock','workOrderStockOptions','workOrderBlendRecipe'];
 const pickerStart=html.indexOf('let txnStockPickerRows ='),pickerEnd=html.indexOf('function selectTxnStock(',pickerStart);
 const setup=`
 ${fs.readFileSync(path.join(root,'stock-locations.js'),'utf8')}
@@ -136,6 +136,46 @@ async function checkBulkOutboundChoices(page){
   assert.ok(has(await shown(),'raw2'));
   await page.evaluate(()=>closeTxnStockPicker(false));
   console.log('PASS: actual bulk outbound popup hides chosen stock, current-row editing, exact receipt/location and legacy keys, kg/boxes autofill, delete/replace/clear/all-clear release, stale confirmation and independent single entry');
+}
+
+async function checkKeyboardStockVisibility(page){
+  const receipts=Array.from({length:24},(_,i)=>{
+    const n=String(i+1).padStart(2,'0');
+    return {...tx[0],id:'scroll-'+n,stockRowId:'scroll-'+n,lot:'KEY-'+n,date:'2026-10-'+n};
+  });
+  await page.evaluate(rows=>{
+    userTransactions=rows;transactions=[...rows];_stockMapCache=null;clearBulkOutbound();
+  },receipts);
+  const input=page.locator('#bulk-outbound-tbody .bulk-out-stock-input').first();
+  const search=page.locator('#tsp-search-all');
+  async function assertVisible(lot){
+    const selected=page.locator('#tsp-result-body tr[aria-selected="true"]');
+    assert.equal(await selected.locator('.txn-stock-picker-lot').textContent(),lot);
+    const bounds=await selected.evaluate(row=>{
+      const table=row.closest('table'),wrap=table.parentElement;
+      const header=table.tHead.querySelector('th').getBoundingClientRect();
+      const rect=row.getBoundingClientRect();
+      return {top:rect.top,bottom:rect.bottom,headerBottom:header.bottom,
+        viewportBottom:wrap.getBoundingClientRect().top+wrap.clientTop+wrap.clientHeight};
+    });
+    assert(bounds.top>=bounds.headerBottom-1 && bounds.bottom<=bounds.viewportBottom+1,
+      'Entire selected row '+lot+' should be visible below the sticky header: '+JSON.stringify(bounds));
+  }
+  await input.press('F4');
+  await search.fill('KEY-');
+  for(let i=1;i<receipts.length;i++)await search.press('ArrowDown');
+  await assertVisible('KEY-24');
+  await search.press('Enter');
+  await input.press('F4');
+  await assertVisible('KEY-24');
+  for(let i=1;i<receipts.length;i++)await search.press('ArrowUp');
+  await assertVisible('KEY-01');
+  for(let i=0;i<15;i++)await search.press('ArrowDown');
+  // Leave enough results to scroll after the filter resets selection to its first match.
+  await search.fill('KEY-1');
+  await assertVisible('KEY-10');
+  await search.press('Enter');
+  assert.equal(await page.locator('#bulk-outbound-tbody .bulk-out-lot').first().inputValue(),'KEY-10');
 }
 
 // Use the full ERP for saving. The fixture is the server boundary and survives a page reload.
@@ -434,6 +474,7 @@ async function checkProductionInputChoices(page){
     assert.equal(await page.locator('#tsp-result-head th').nth(7).innerText(),'입고(생산)일');assert.ok((await page.locator('#tsp-result-body').innerText()).includes('2026-10-10'));
     await checkProductionInputChoices(page);
     await checkBulkOutboundChoices(page);
+    await checkKeyboardStockVisibility(page);
     await checkPdaBulkOutbound(browser);
     assert.deepEqual(errors,[]);
     console.log('PASS: separate raw receipt dates, preserved production dates/identities, transfers, legacy aggregates, unknown dates, date search, raw selection weight/boxes and fully consumed edit restoration');
