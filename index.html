@@ -8,6 +8,7 @@
 <script src="stock-ledger.js?v=20261203allstock1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
+<script src="transaction-bulk-date.js?v=20261208"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
 <script src="work-order-stock-groups.js?v=20261202rawout"></script>
 <script src="raw-outbound-form.js?v=20261202"></script>
@@ -35,7 +36,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261207stockactions">
+<link rel="stylesheet" href="styles/main.css?v=20261208txndate">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
@@ -1170,10 +1171,16 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       </div>
     </div>
     <p id="t-search-status" role="status" style="margin:0 0 8px;font-size:12px;color:#555;" hidden></p>
+    <div id="txn-bulk-date-toolbar" hidden>
+      <span id="txn-bulk-date-count" role="status">0건 선택</span>
+      <label for="txn-bulk-date">변경할 거래일</label>
+      <input type="date" id="txn-bulk-date" min="0001-01-01" max="9999-12-31" oninput="DBMTTransactionDateSelection.changed()">
+      <button type="button" id="txn-bulk-date-save" class="btn btn-secondary btn-sm" onclick="DBMTTransactionDateSelection.submit()" disabled>날짜 일괄 수정</button>
+    </div>
     <div class="tbl-wrap">
       <table id="t-table">
         <thead><tr>
-          <th class="txn-col-date">날짜</th><th class="txn-col-type">구분</th><th class="txn-col-trader">거래처</th><th class="txn-col-product">품목명</th><th class="txn-col-brand">브랜드</th><th class="txn-col-origin">원산지</th>
+          <th class="txn-col-date"><span class="txn-date-cell"><input type="checkbox" id="txn-date-select-all" aria-label="날짜 수정 가능한 거래 전체 선택" title="날짜 수정 가능한 거래 전체 선택" onchange="DBMTTransactionDateSelection.selectAll(this.checked)" hidden><span>날짜</span></span></th><th class="txn-col-type">구분</th><th class="txn-col-trader">거래처</th><th class="txn-col-product">품목명</th><th class="txn-col-brand">브랜드</th><th class="txn-col-origin">원산지</th>
           <th class="txn-col-lot">이력번호</th><th class="txn-col-boxes">박스수</th><th class="txn-col-weight">중량(KG)</th>
           <th class="txn-col-price">단가</th><th class="txn-col-amount">금액</th>
           <th class="txn-col-note">비고</th><th class="txn-col-manage">관리</th>
@@ -6433,6 +6440,78 @@ async function supabaseSaveTransactionRows(rows, deletedIds, options={}){
   return result;
 }
 
+function isBulkDateEditableTransaction(row){
+  const flag = value=>/^(true|t|1|yes|y)$/i.test(String(value ?? '').trim());
+  if(!flag(row?._isUser) || row.id == null || !String(row.id).trim()) return false;
+  if(!['입고','출고','사용','재고이동'].includes(row.type)) return false;
+  if(row._prodId || row._pdaSummaryRows || row._receiptUseRows
+      || [row._isProdUse,row._isProdOut,row._isStockAdjust,row._isBoxBaseline].some(flag)) return false;
+  return !['_labelWeightSplitId','_manualSplitLabels','_pdaRequestId','_pdaRawRequestId',
+    '_pdaAction','_pdaLabelId','_pdaRawPackageId','_pdaRawBoxes','_pdaCode','_pdaProvisional']
+    .some(key=>Object.hasOwn(row,key));
+}
+
+async function saveBulkTransactionDate(expectedRows, newDate){
+  const token = personalServerWriteToken('transactions', 'update');
+  if(!DBMTAuth.can('transactions','view')) throw new Error('거래내역 조회 권한이 필요합니다.');
+  const timestamp = Date.parse(newDate + 'T00:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(newDate) || newDate.startsWith('0000') || !Number.isFinite(timestamp)
+      || new Date(timestamp).toISOString().slice(0,10) !== newDate) throw new Error('변경할 날짜를 확인해주세요.');
+  if(!Array.isArray(expectedRows) || !expectedRows.length || expectedRows.length > 500){
+    throw new Error('날짜를 변경할 거래를 1~500건 선택해주세요.');
+  }
+  const requested = expectedRows.map(row=>({id:String(row.id),date:row.date}));
+  const ids = new Set(requested.map(row=>row.id));
+  if(ids.size !== requested.length) throw new Error('같은 거래가 중복 선택되었습니다.');
+  if(transactionWritePending || productionWritePending || inventoryRefreshPromise
+      || ids.has(String(_editTxnId)) || requested.some(row=>transactionPricePendingIds.has(row.id))){
+    throw new Error('진행 중인 조회나 수정을 마친 뒤 날짜를 변경해주세요.');
+  }
+  const byId = new Map(userTransactions.map(row=>[String(row.id),row]));
+  const selected = requested.map(({id,date})=>{
+    const row = byId.get(id);
+    if(!isBulkDateEditableTransaction(row) || (row.date !== date && row.date !== newDate)){
+      throw new Error('선택한 거래가 변경되었습니다. 다시 조회해주세요.');
+    }
+    return row;
+  });
+  const online = localStorage.getItem(SUPABASE_ENABLED_KEY) === '1';
+  if(!online && selected.some(row=>row.erpRawOutbound || row._erpRawOutbound || row._erpRawOutboundRevision)){
+    throw new Error('박스가 연결된 출고는 서버에 연결한 뒤 날짜를 변경해주세요.');
+  }
+  transactionWritePending++;
+  ids.forEach(id=>transactionPricePendingIds.add(id));
+  try{
+    let savedRows, count;
+    if(online){
+      const result = assertPersonalServerResult(await sbRpc('dbmt_erp_update_transaction_dates', {
+        p_token:token, p_rows:requested, p_date:newDate
+      }), '거래일자를 변경하지 못했습니다.');
+      savedRows = result.transactions;
+      count = result.updatedCount;
+      if(!Array.isArray(savedRows) || savedRows.length !== ids.size || !Number.isInteger(count) || count < 0
+          || count > ids.size || new Set(savedRows.map(row=>String(row.id))).size !== ids.size
+          || savedRows.some(row=>!ids.has(String(row.id)) || row.date !== newDate)){
+        throw new Error('서버 응답을 확인할 수 없습니다. 거래목록을 새로고침해주세요.');
+      }
+      if(DBMTAuth.getSessionToken() !== token) return count;
+    }else{
+      savedRows = selected.map(row=>({...row,date:newDate}));
+      count = selected.filter(row=>row.date !== newDate).length;
+    }
+    const updated = new Map(savedRows.map(row=>[String(row.id),row]));
+    userTransactions = userTransactions.map(row=>updated.get(String(row.id)) || row);
+    transactions = [...EXCEL_TRANSACTIONS,...userTransactions];
+    markLocalCoreChanged();
+    safeLocalStorageSet('dbmt_user_transactions', JSON.stringify(userTransactions), true);
+    if(count) recordDataChange({menu:'거래내역',action:'일괄 날짜 수정',target:newDate,summary:`거래 ${count}건의 거래일자를 ${newDate}(으)로 변경`});
+    return count;
+  }finally{
+    ids.forEach(id=>transactionPricePendingIds.delete(id));
+    transactionWritePending--;
+  }
+}
+
 async function saveTransactionRows(rows, deletedIds, deletedRows, options={}){
   transactionWritePending+=1;
   try{
@@ -11258,6 +11337,7 @@ let transactionListQueryActive = false;
 let transactionAppliedFilters = null;
 
 function setTransactionListIdle(){
+  window.DBMTTransactionDateSelection?.render([]);
   const count = document.getElementById('t-count');
   const body = document.getElementById('t-body');
   if(count) count.textContent = '(조회 전)';
@@ -11277,6 +11357,7 @@ function prepareTransactionList(){
 }
 
 function markTransactionSearchPending(dateMode=''){
+  window.DBMTTransactionDateSelection?.clear();
   if(dateMode === 'exact'){
     const dateFrom = document.getElementById('t-search-from');
     const dateTo = document.getElementById('t-search-to');
@@ -11318,6 +11399,7 @@ function validateTransactionDateRange(){
 
 function runTransactionSearch(){
   if(!validateTransactionDateRange()) return;
+  window.DBMTTransactionDateSelection?.clear();
   return refreshInventoryData('transactions', readTransactionSearchFilters());
 }
 
@@ -11412,6 +11494,8 @@ function renderTransactions(){
   }
   const filtered = getFilteredTransactions('desc').rows;
   const rows = transactionDisplayRows(filtered);
+  const dateSelection = window.DBMTTransactionDateSelection;
+  dateSelection?.render(rows);
   const pdaBoxes = DBMTPdaTransactionSummary.countBoxes(filtered);
   document.getElementById('t-count').textContent=`(${rows.length}건${pdaBoxes ? ` · PDA ${pdaBoxes}박스` : ''})`;
   document.getElementById('t-table')?.classList.toggle('txn-list-has-details',rows.some(t=>Array.isArray(t._pdaRawBoxes)||t._pdaSummaryRows));
@@ -11444,7 +11528,7 @@ function renderTransactions(){
     const amount = Number(t.amount || 0);
     const badgeClass = t.type==='입고'||t.type==='생산입고' ? 'in' : t.type==='사용' ? 'use' : (isStockAdjust || isBoxBaseline) ? 'adjust' : 'out';
     return `<tr>
-    <td class="txn-col-date">${date}</td>
+    <td class="txn-col-date"><span class="txn-date-cell">${dateSelection?.checkbox(t) || ''}<time>${date}</time></span></td>
     <td class="txn-col-type"><span class="badge badge-${badgeClass}" style="${t.type==='생산입고'?'opacity:0.8;font-size:9px;':''}">${type}</span></td>
     <td class="txn-col-trader">${trader}</td><td class="txn-col-product">${product}${t.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(t.packunit)}</span>`:''}</td><td class="txn-col-brand">${brand}</td><td class="txn-col-origin">${origin}${storage?` <span style="font-size:10px;color:#2980b9;border:1px solid #d6eaf8;border-radius:4px;padding:1px 5px;">${storage}</span>`:''}${location?` <span style="font-size:10px;color:#6c3483;border:1px solid #eadcf8;border-radius:4px;padding:1px 5px;">${location}</span>`:''}</td>
     <td class="txn-col-lot">${lot}</td>
@@ -24129,6 +24213,6 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="erp-raw-outbound-save.js?v=20261202"></script>
 <script src="bulk-transfer.js?v=20261201"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="m02-auth.js?v=20261204welstory"></script>
+<script src="m02-auth.js?v=20261208txndate"></script>
 </body>
 </html>

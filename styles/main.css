@@ -150,6 +150,13 @@
   #t-table{table-layout:fixed;font-size:11.5px;}
   #t-table th,#t-table td{padding:7px 4px;overflow-wrap:anywhere;}
   #t-table .txn-col-date{width:74px;white-space:nowrap;font-size:11px;}
+  #t-table.txn-date-selectable .txn-col-date{width:96px;}
+  #t-table.txn-date-selectable .txn-date-cell{display:grid;grid-template-columns:16px 1fr;gap:5px;align-items:center;}
+  #t-table.txn-date-selectable .txn-date-cell>time{grid-column:2;}
+  #t-table .txn-date-cell input[type=checkbox]{width:16px;height:16px;margin:0;padding:0;cursor:pointer;}
+  #txn-bulk-date-toolbar:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;}
+  #txn-bulk-date-count{font-weight:700;}
+  #txn-bulk-date{width:140px;padding:5px 8px;font-size:12px;}
   #t-table .txn-col-type{width:58px;}
   #t-table .txn-col-trader{width:9%;}
   #t-table .txn-col-product{width:11%;}

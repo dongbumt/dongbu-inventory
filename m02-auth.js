@@ -311,6 +311,8 @@
 
   function notifyPermissionSurfaces(){
     window.DBMTBulkTransfer?.sessionChanged();
+    if(document.getElementById('p-transactions')?.classList.contains('active')) window.renderTransactions?.();
+    else window.DBMTTransactionDateSelection?.clear();
     if(typeof window.applyDataChangeLogPermissions === 'function') window.applyDataChangeLogPermissions();
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
     window.DBMTWelstoryManagement?.applyPermissions();
