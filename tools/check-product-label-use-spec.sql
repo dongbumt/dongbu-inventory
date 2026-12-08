@@ -22,10 +22,13 @@ declare
   invalid jsonb;
   response jsonb;
   snap jsonb;
+  saved jsonb;
+  selections jsonb;
+  alt_id text := alternate->>'id';
 begin
   insert into public.erp_roles(id,code,name) values(role_id,tag,tag);
   insert into public.erp_role_permissions(role_id,menu_code,can_view,can_create,can_update)
-    values(role_id,'label_products',true,true,true);
+    values(role_id,'label_products',true,true,true),(role_id,'workorders',true,true,true);
   insert into public.erp_users(id,role_id,login_id,display_name,password_hash) values(user_id,role_id,tag,tag,'unused');
   insert into public.erp_user_sessions(token_hash,user_id,expires_at)
     values(encode(extensions.digest(token,'sha256'),'hex'),user_id,now()+interval '1 hour');
@@ -79,6 +82,68 @@ begin
   log_row := log_row||'{"reprintCount":1}'::jsonb;
   response := label_print_private.save_log_batch(pin,jsonb_build_array(log_row),tag);
   assert response#>>'{changedLogs,0,workOrderSnapshot,useSpec}'='탕수육용','Reprint must retain original registered value';
+
+  primary_product:=public.dbmt_erp_save_label_product(token,(primary_product-'useSpec') ||
+    '{"useSpecs":[" 기본 "," 3 mm ","3 mm","","5 mm"]}') -> 'product';
+  assert primary_product->'useSpecs'='["기본","3 mm","5 mm"]' and primary_product->>'useSpec'='기본';
+  response:=public.dbmt_erp_save_label_product(token,primary_product||'{"useSpec":"새 기본"}');
+  assert response#>'{product,useSpecs}'='["새 기본","3 mm","5 mm"]','Single-field editor retains other specs';
+  response:=public.dbmt_erp_save_label_product(token,primary_product||'{"useSpec":""}');
+  assert response#>'{product,useSpecs}'='["3 mm","5 mm"]' and response#>>'{product,useSpec}'='3 mm',
+    'Clearing the first using a stale loaded record retains remaining variants';
+  foreach invalid in array array['null'::jsonb,'{}'::jsonb,'[1]'::jsonb,'[null]'::jsonb,jsonb_build_array(repeat('가',41))] loop
+    begin
+      perform public.dbmt_erp_save_label_product(token,(primary_product-'useSpec')||jsonb_build_object('useSpecs',invalid));
+      assert false,'Invalid choice list accepted';
+    exception when raise_exception then assert strpos(sqlerrm,'용도및스펙')>0,sqlerrm; end;
+  end loop;
+  alternate:=public.dbmt_erp_save_label_product(token,(alternate-'useSpec')||'{"useSpecs":["기본B","큐브B"]}')->'product';
+  selections:=jsonb_build_object(tag,'5 mm',alt_id,'큐브B');
+  order_row:=order_row||jsonb_build_object('outputProductIds',jsonb_build_array(tag,alt_id),'useSpecByProduct',selections);
+  select o into saved from public.app_data, lateral jsonb_array_elements(payload) o where key='workOrders' and o->>'id'=tag;
+  response:=public.dbmt_erp_write_work_order(token,order_row,md5(saved::text),false);
+  assert response->>'ok'='true';
+  select o into saved from public.app_data, lateral jsonb_array_elements(payload) o where key='workOrders' and o->>'id'=tag;
+  assert saved->'useSpecByProduct'=selections and saved->>'useSpec'='5 mm';
+  assert label_print_private.output_use_spec(saved,primary_product)='5 mm';
+  foreach invalid in array array[jsonb_build_object(tag,'큐브B'),jsonb_build_object(tag||'other','5 mm'),
+    jsonb_build_object(alt_id,null),'[]'::jsonb] loop
+    begin
+      perform public.dbmt_erp_write_work_order(token,jsonb_set(saved,'{useSpecByProduct}',invalid),md5(saved::text),false);
+      assert false,'Foreign or malformed selection accepted';
+    exception when raise_exception then assert strpos(sqlerrm,'용도및스펙')>0,sqlerrm; end;
+  end loop;
+  perform public.dbmt_erp_save_label_product(token,(alternate-'useSpec')||'{"useSpecs":["새 기본B"]}');
+  response:=public.dbmt_erp_write_work_order(token,(saved-'useSpecByProduct')||'{"title":"QA 수정"}',md5(saved::text),false);
+  assert response->>'ok'='true';
+  select o into saved from public.app_data, lateral jsonb_array_elements(payload) o where key='workOrders' and o->>'id'=tag;
+  assert saved->'useSpecByProduct'=selections,'Old editor retains the historical selection after catalog edits';
+  snap:=public.dbmt_label_selected_product_order(saved,alternate)||'{"weight":1}';
+  assert snap->>'useSpec'='큐브B';
+  log_row:=log_row||jsonb_build_object('id',tag||'4','code','DB9912091111-'||upper(left(md5(tag||'4'),6)),
+    'reprintCount',0,'workOrderSnapshot',snap);
+  response:=label_print_private.save_log_batch(pin,jsonb_build_array(log_row),tag);
+  assert response->'changedLogs'=jsonb_build_array(log_row),'Print accepts frozen alternate spec';
+  response:=public.dbmt_erp_write_work_order(token,jsonb_set(saved,array['useSpecByProduct',alt_id],'""'),md5(saved::text),false);
+  assert response->>'ok'='true';
+  select o into saved from public.app_data, lateral jsonb_array_elements(payload) o where key='workOrders' and o->>'id'=tag;
+  assert public.dbmt_label_selected_product_order(saved,alternate)->>'useSpec'='';
+  log_row:=log_row||'{"reprintCount":1}';
+  response:=label_print_private.save_log_batch(pin,jsonb_build_array(log_row),tag);
+  assert response#>'{changedLogs,0,workOrderSnapshot}'=log_row->'workOrderSnapshot'
+    and response#>>'{changedLogs,0,reprintCount}'='1','Reprint retains selected spec after explicit omission';
+  log_row:=log_row||jsonb_build_object('id',tag||'5','code','DB9912091111-'||upper(left(md5(tag||'5'),6)),'reprintCount',0);
+  begin
+    perform label_print_private.save_log_batch(pin,jsonb_build_array(log_row),tag);
+    assert false,'Stale label accepted for new print';
+  exception when raise_exception then assert strpos(sqlerrm,'용도및스펙')>0,sqlerrm; end;
+  log_row:=jsonb_set(log_row,'{workOrderSnapshot,useSpec}','""');
+  response:=label_print_private.save_log_batch(pin,jsonb_build_array(log_row),tag);
+  assert response->'changedLogs'=jsonb_build_array(log_row),'Print permits explicitly omitted variant';
+  response:=public.dbmt_label_set_output_product(pin,tag,alt_id,false);
+  assert response->'useSpecByProduct'=jsonb_build_object(tag,'5 mm'),'Removing a candidate clears its selection';
+  response:=public.dbmt_label_set_output_product(pin,tag,alt_id,true);
+  assert not(response->'useSpecByProduct' ? alt_id),'Re-adding a candidate starts with its current default';
 end;
 $test$;
 rollback;

@@ -15,15 +15,17 @@ async function read(file){
   return response.text();
 }
 (async()=>{
-  for(const file of ['label-print.html','label-layout.js','label-print-document.js','vendor/jsbarcode/JsBarcode.code128.min.js']){
+  for(const file of ['label-print.html','label-product-selection.js','label-touch.js','styles/work-order-output-lots.css','label-layout.js','label-print-document.js','vendor/jsbarcode/JsBarcode.code128.min.js']){
     const expected=execFileSync('git',['show',`${ref}:${file}`],{cwd:repo,encoding:'utf8'});
     assert(normalize(await read(file))===normalize(expected),`${file}: deployed content differs from ${ref}`);
     console.log(`PASS: deployed ${file} matches ${ref}`);
   }
   const main=await read('index.html');
+  assert.match(main,/id="wo-product-specs"/);
+  assert.match(main,/label-product-selection\.js\?v=20261209multispec1/);
   assert.match(main,/<script src="label-layout\.js\?v=20261209usespec1"><\/script>/);
   assert.match(main,/return DBMTLabelLayout\.buildBody\(/);
-  assert.match(main,/label-print\.html\?v=20261209usespec1/);
+  assert.match(main,/label-print\.html\?v=20261209multispec1/);
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
     const context=await browser.newContext({viewport:{width:1280,height:1024}});
@@ -48,17 +50,20 @@ async function read(file){
       };
     });
     const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
-    await page.goto(new URL('label-print.html?v=20261209usespec1',base).href);
+    await page.goto(new URL('label-print.html?v=20261209multispec1',base).href);
     await page.evaluate(()=>{
       state.pin='qa-no-real-login';state.logsPin=state.pin;
-      state.workOrders=[{id:'qa-release-order',date:'2026-10-13',product:'돈사태(작업)',useSpec:'수육용 · 3 cm 절단',inputWeight:100,weight:12,origin:'국내산',lot:'L12608194894027',mfgdate:'2026-08-21',expdate:'2027-08-20',temptype:'냉동',itemno:'2025029309311'}];
+      state.labelProducts=[{id:'qa-spec-product',name:'돈사태(작업)',useSpec:'국거리용',useSpecs:['국거리용','수육용 · 3 cm 절단']}];
+      state.workOrders=[{id:'qa-release-order',date:'2026-10-13',product:'돈사태(작업)',labelProductId:'qa-spec-product',useSpecByProduct:{'qa-spec-product':'수육용 · 3 cm 절단'},inputWeight:100,weight:12,origin:'국내산',lot:'L12608194894027',mfgdate:'2026-08-21',expdate:'2027-08-20',temptype:'냉동',itemno:'2025029309311'}];
       state.selectedId='qa-release-order';state.allDates=true;renderAll();
     });
     await setOuter(page,12,1);
     await page.locator('#outer-actions #print-btn').click();
     await page.waitForFunction(()=>!state.loading&&__releasePrints.length===1);
     assert.equal(saves.length,1,'Save must be intercepted, not sent to the backend');
+    assert.equal(saves[0].p_logs[0].workOrderSnapshot.useSpec,'수육용 · 3 cm 절단');
     const id=await page.evaluate(()=>state.logs[0].id);
+    await page.evaluate(()=>{state.workOrders[0].useSpecByProduct['qa-spec-product']='국거리용';});
     await page.evaluate(id=>reprintLog(id),id);
     const documents=await page.evaluate(()=>__releasePrints);
     assert.equal(documents.length,2);assert.equal(saves.length,2);
@@ -110,7 +115,7 @@ async function read(file){
     await inner.pdf({path:path.join(artifacts,'inner.pdf'),preferCSSPageSize:true,printBackground:true});
     await inner.close();
     assert.deepEqual(errors,[]);
-    console.log('PASS: deployed outer print and reprint show the spec below the name, one product code and one trace code');
+    console.log('PASS: deployed outer print uses the work order selection; reprint keeps the issued spec after an order change');
     console.log('PASS: deployed inner print and preview use the original barcode-free form, textual LOT and no log/accounting writes');
     console.log('PASS: no real login, backend writes or physical printing');
     console.log('Artifacts: '+artifacts);

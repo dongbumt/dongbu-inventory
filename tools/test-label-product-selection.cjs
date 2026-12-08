@@ -4,6 +4,11 @@ const {chromium}=require('playwright');
 const repo=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-product-picker-'));
 const pure={window:{}};vm.runInNewContext(fs.readFileSync(path.join(repo,'label-product-selection.js'),'utf8'),pure);
 const model=pure.window.DBMTLabelProducts;
+assert.deepEqual([...model.useSpecs({useSpec:'구 규격',useSpecs:[' 5 mm ','5 mm','  ','7 mm']})],['5 mm','7 mm']);
+assert.deepEqual([...model.useSpecs({useSpec:'구 규격',useSpecs:[]})],[]);
+assert.equal(model.resolveUseSpec({labelProductId:'p',useSpecByProduct:{p:''}},{id:'p',useSpec:'기본'}),'');
+assert.equal(model.resolveUseSpec({labelProductId:'p',useSpecByProduct:{p:'기존 선택'}},null),'기존 선택');
+assert.equal(model.resolveUseSpec({labelProductId:'p',useSpecByProduct:{p:'기존 선택'}},{id:'outside',useSpecs:['추가 품목 기본','다른 규격']}),'추가 품목 기본');
 assert.equal(model.ingredients({meattype:'소고기'}),'소고기 100%');
 assert.equal(model.ingredients({meattype:'돼지고기',ingredientDetails:'  '}),'돼지고기 100%');
 assert.equal(model.ingredients({meattype:'소고기',ingredientDetails:'전각(미국산) 85%, 우지방(국내산) 15%'}),'소고기 100% (전각(미국산) 85%, 우지방(국내산) 15%)');
@@ -25,6 +30,8 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     order.outputProductIds=['p0','p1'];
     const legacyOrder={...order,id:'wo-b',lot:'OTHER-LOT'};
     delete legacyOrder.outputProductIds;
+    const selectedSpec='튀김용 · 두께 10 mm';
+    order.useSpecByProduct={p1:selectedSpec};
     let logs=[],saves=0,done=false,fail=false,failMembership=false;
     const completions=()=>done?[{workOrderId:order.id,productionId:'prod-qa',deleted:false}]:[];
     const innerFixture=require('./label-inner-test-fixture.cjs')();
@@ -41,9 +48,9 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
         }
         const ids=new Set(order.outputProductIds);
         if(body.p_enabled)ids.add(body.p_product_id);
-        else ids.delete(body.p_product_id);
+        else {ids.delete(body.p_product_id);delete order.useSpecByProduct[body.p_product_id];}
         order.outputProductIds=[...ids];
-        data={ok:true,outputProductIds:order.outputProductIds};
+        data={ok:true,outputProductIds:order.outputProductIds,useSpecByProduct:order.useSpecByProduct};
       }
       if(name==='dbmt_label_print_save_logs'){
         if(fail){await route.fulfill({status:400,body:JSON.stringify({message:'품목 기준정보 변경. 새로고침해주세요.'})});return;}
@@ -118,20 +125,24 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     assert.equal(await page.locator('#selected-name').textContent(),p1.name);assert.deepEqual(await page.evaluate(()=>state.workOrders[0]),order);
     assert.match(await page.locator('#selected-meta').textContent(),/브랜드 DBMT/);
     await page.locator('#preview-btn').click();const label=page.frameLocator('#label-preview-frame').locator('.print-label');await label.waitFor();
-    const text=await label.textContent();for(const part of [p1.name,p1.itemno,p1.useSpec,'2026.10.14','냉장','RAW-LOT','국내산'])assert(text.includes(part),part);await page.locator('#label-preview-close').click();
+    const text=await label.textContent();for(const part of [p1.name,p1.itemno,selectedSpec,'2026.10.14','냉장','RAW-LOT','국내산'])assert(text.includes(part),part);await page.locator('#label-preview-close').click();
     const saveBefore=saves;await page.locator('#inner-print-btn').click();await wait();assert.equal(saves,saveBefore);assert.equal(logs.length,1);
     assert((await page.evaluate(()=>__prints.at(-1)?.[0])).includes(p1.name),'The inner label uses the selected product');
-    assert(!(await page.evaluate(()=>__prints.at(-1)[0])).includes(p1.useSpec),'Inner label does not display the specification');
+    assert(!(await page.evaluate(()=>__prints.at(-1)[0])).includes(selectedSpec),'Inner label does not display the specification');
     await edit('copies',2);await page.locator('#print-btn').click();await wait();assert.equal(logs.length,3);assert.equal(JSON.stringify(logs[0]),original);assert.equal(logs[1].workOrderSnapshot.productSelectionVersion,1);assert.equal(logs[1].workOrderSnapshot.itemno,p1.itemno);
     await quick.selectOption('p2');await edit('weight',7.35);await page.locator('#print-btn').click();await wait();assert.equal(await page.locator('#metric-output').textContent(),'22.35 kg');
     assert.equal(logs[3].workOrderSnapshot.labelProductId,p2.id);
-    assert.equal(logs[1].workOrderSnapshot.useSpec,p1.useSpec);
+    assert.equal(logs[1].workOrderSnapshot.useSpec,selectedSpec);
     assert.equal(logs[3].workOrderSnapshot.useSpec,'','Cleared specification must not carry over from the previous output product');
     await choose('10mm','p1',false);
     await page.locator('#product-membership').click();await wait();
     await page.locator('[data-close=product-dialog]').click();
     assert.deepEqual(await quickIds(),['','p2'],'Removing a choice keeps the other products');
     assert.equal(await quick.inputValue(),'p2');
+    await choose('10mm','p1',false);await page.locator('#product-membership').click();await wait();
+    await page.locator('#product-apply').click();
+    assert.equal(await page.evaluate(()=>snapshotOrder(DBMTLabelTouch.printOrder()).useSpec),p1.useSpec,'Re-adding a removed product uses its current master default');
+    await quick.selectOption('p2');
     await page.locator('#product-totals-open').click();assert.equal(await page.locator('.product-total-row').count(),3);assert.match(await page.locator('#product-totals-summary').textContent(),/4장.*22.35 kg/);await page.locator('#product-totals-dialog').screenshot({path:path.join(dir,'product-totals.png')});await page.locator('[data-close=product-totals-dialog]').click();
     products[0].useSpec='변경한 기본 규격';await page.locator('#reload-btn').click();await wait();
     await page.locator('#reprint-open').click();assert.match(await page.locator('#history-body').textContent(),/돈까스 10mm/);await page.locator('[data-act=reprint]').last().click();await wait();assert.equal(logs.length,4);assert.match(await page.evaluate(()=>__prints.at(-1)[0]),/돈등심\(기본\)/);await page.locator('[data-close=history-dialog]').click();

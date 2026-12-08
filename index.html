@@ -15,9 +15,9 @@
 <script src="work-order-blend.js?v=20261124blend2"></script>
 <script src="stock-receipt-view.js?v=20261123receiptdate1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
-<script src="label-product-selection.js?v=20261209usespec1"></script>
+<script src="label-product-selection.js?v=20261209multispec1"></script>
 <script src="label-lots.js?v=20261029lots1"></script>
-<link rel="stylesheet" href="styles/work-order-output-lots.css?v=20261207products1">
+<link rel="stylesheet" href="styles/work-order-output-lots.css?v=20261209multispec1">
 <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1"></script>
 <script src="label-layout.js?v=20261209usespec1"></script>
 <script src="label-print-document.js?v=20261118hidden1"></script>
@@ -449,7 +449,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261209usespec1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261209multispec1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -3971,8 +3971,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           </div>
           <div class="form-group" style="grid-column:1/-1;">
             <label for="lp-use-spec">용도및스펙 (외포장 라벨·선택)</label>
-            <input id="lp-use-spec" aria-describedby="lp-use-spec-hint" placeholder="예) 제육볶음용 · 3 mm 슬라이스" style="font-size:13px;">
-            <small id="lp-use-spec-hint" style="color:#666;">외포장 라벨의 제품명 바로 아래에 표시합니다. 최대 40자.</small>
+            <textarea id="lp-use-spec" rows="3" aria-describedby="lp-use-spec-hint" placeholder="제육볶음용 · 3 mm 슬라이스&#10;수육용 · 3 cm 절단" style="font-size:13px;resize:vertical;"></textarea>
+            <small id="lp-use-spec-hint" style="color:#666;">한 줄에 한 가지씩 입력하세요(각 40자 이내). 작업지시에서 고른 규격이 외포장 라벨에 출력됩니다.</small>
           </div>
           <div class="form-group" style="grid-column:1/-1;">
             <label for="lp-ingredient-details">원재료 및 함량 (추가 표시·선택)</label>
@@ -4036,6 +4036,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           </div>
           <input type="hidden" id="wo-label-product-id">
           <div id="wo-extra-products" aria-label="추가 출력품목"></div>
+          <div id="wo-product-specs"></div>
         </div>
         <div class="form-group" style="grid-column:1/-1;">
           <label>투입 원료육</label>
@@ -22719,12 +22720,12 @@ function resetWorkOrderForm(force=false){
   if(workOrderSaving&&!force)return;
   window.workOrderEditVersion=null;workOrderPendingSave=null;
   window.DBMTWorkOrderCarryover?.applyEditor(null);
-  setWorkOrderExtraProducts([]);
   ['wo-edit-id','wo-label-product-id','wo-title',
    'wo-product','wo-origin','wo-grade','wo-weight','wo-itemno','wo-lot','wo-ingredients'].forEach(id => {
     const el = document.getElementById(id);
     if(el) el.value = '';
   });
+  setWorkOrderExtraProducts([], {});
   const todayStr = localDateString();
   const dateEl = document.getElementById('wo-date');
   if(dateEl) dateEl.value = todayStr;
@@ -22782,6 +22783,7 @@ function onWorkOrderStockInput(input){
 
 function onWorkOrderProductInput(){
   document.getElementById('wo-label-product-id').value = '';
+  setWorkOrderExtraProducts(workOrderExtraProductIds());
   configureWorkOrderBlend(document.getElementById('wo-product').value);
   refreshWorkOrderPreview();
 }
@@ -22807,15 +22809,70 @@ function workOrderOutputProductIds(){
   return [...new Set([primary,...workOrderExtraProductIds()].filter(Boolean).map(String))];
 }
 
-function setWorkOrderExtraProducts(ids){
+function workOrderSelectedSpecs(includePending=false){
+  const fields=Array.from(document.querySelectorAll('#wo-product-specs select'));
+  return Object.fromEntries(fields.filter(field=>includePending || !field.selectedOptions[0]?.hasAttribute('data-pending'))
+    .map(field=>[field.dataset.productId,field.value]));
+}
+
+function renderWorkOrderSpecChoices(selections){
+  const wrap=document.getElementById('wo-product-specs');
+  if(!wrap)return;
+  const pending=new Set();
+  if(!selections){
+    selections=workOrderSelectedSpecs();
+    wrap.querySelectorAll('option[data-pending]:checked').forEach(option=>pending.add(option.parentElement.dataset.productId));
+  }
+  const editId=document.getElementById('wo-edit-id')?.value;
+  const original=editId && workOrders.find(row=>String(row.id)===editId);
+  const fields=[];
+  for(const id of workOrderOutputProductIds()){
+    const product=labelProducts.find(p=>String(p.id)===id);
+    const specs=DBMTLabelProducts.useSpecs(product);
+    const chosen=Object.prototype.hasOwnProperty.call(selections,id)?selections[id]:undefined;
+    const saved=Object.prototype.hasOwnProperty.call(original?.useSpecByProduct || {},id) && original.useSpecByProduct[id]===chosen;
+    const hasSelection=chosen!==undefined && (chosen==='' || specs.includes(chosen) || saved);
+    const needsChoice=!hasSelection && (specs.length>1 || !!chosen || pending.has(id));
+    if(!specs.length && !hasSelection && !needsChoice)continue;
+    const label=document.createElement('label');
+    const caption=document.createElement('span');
+    const descriptor=[product?.name,product?.brand,product?.packunit,product?.productCode].filter(Boolean).join(' · ');
+    caption.textContent=(descriptor||'등록 해제된 품목')+' · 용도및스펙 (외포장)';
+    const field=document.createElement('select');
+    field.dataset.productId=id;
+    if(needsChoice){
+      const legacy=original && !original.useSpecByProduct && (String(original.labelProductId)===id || original.outputProductIds?.includes(id));
+      const prompt=new Option(legacy && specs[0] ? '용도및스펙 선택 (기존 기본값: '+specs[0]+')' : '용도및스펙 선택','');
+      prompt.disabled=true;prompt.dataset.pending='';field.add(prompt);
+    }
+    const selected=hasSelection ? chosen : !needsChoice && specs.length===1 ? specs[0] : '';
+    for(const spec of specs)field.add(new Option(spec,spec));
+    if(hasSelection && selected && !specs.includes(selected))field.add(new Option(selected+' (기존 지시)',selected));
+    field.add(new Option('표시 안 함',''));
+    field.value=selected;
+    field.onchange=refreshWorkOrderPreview;
+    label.append(caption,field);fields.push(label);
+  }
+  wrap.replaceChildren(...fields);
+}
+
+document.addEventListener('dbmt-product-catalog-changed',()=>{
+  if(document.getElementById('wo-product')?.value){
+    renderWorkOrderSpecChoices();
+    refreshWorkOrderPreview();
+  }
+});
+
+function setWorkOrderExtraProducts(ids,selections){
   const wrap=document.getElementById('wo-extra-products');
   if(!wrap)return;
   const primary=document.getElementById('wo-label-product-id')?.value || selectedWorkOrderLabelProduct()?.id;
   wrap.innerHTML=[...new Set((Array.isArray(ids)?ids:[]).filter(Boolean).map(String))].filter(id=>id!==String(primary||'')).map(id=>{
     const product=labelProducts.find(row=>String(row.id)===id);
     const name=product?[product.name,product.brand,product.grade,product.packunit,product.productCode,product.isActive===false?'사용 중지':''].filter(Boolean).join(' · '):'등록 해제된 품목 ('+id+')';
-    return `<span class="wo-extra-product"><input type="hidden" value="${htmlEscape(id)}"><span>${htmlEscape(name)}</span><button type="button" aria-label="${htmlEscape(name)} 제외" title="출력품목에서 제외" onclick="this.closest('.wo-extra-product').remove()">×</button></span>`;
+    return `<span class="wo-extra-product"><input type="hidden" value="${htmlEscape(id)}"><span>${htmlEscape(name)}</span><button type="button" aria-label="${htmlEscape(name)} 제외" title="출력품목에서 제외" onclick="this.closest('.wo-extra-product').remove(); renderWorkOrderSpecChoices()">×</button></span>`;
   }).join('');
+  renderWorkOrderSpecChoices(selections);
 }
 
 function selectWorkOrderLabelProduct(productId){
@@ -22988,6 +23045,15 @@ function collectWorkOrderForm(){
   const recipe=workOrderBlendRecipe(product);
   const selectedProduct = selectedWorkOrderLabelProduct();
   const productInfo=selectedProduct || (linked?.product===product && String(linked.labelProductId||'')===val('wo-label-product-id') ? linked : {});
+  const pending=document.querySelector('#wo-product-specs option[data-pending]:checked');
+  if(pending){alert('출력품목의 외포장 용도및스펙을 선택해주세요.');pending.parentElement.focus();return null;}
+  const useSpecByProduct=workOrderSelectedSpecs();
+  const outputProductIds=workOrderOutputProductIds();
+  for(const id of outputProductIds){
+    const registered=labelProducts.find(p=>String(p.id)===id);
+    if(registered && !DBMTLabelProducts.useSpecs(registered).length)useSpecByProduct[id] ??= '';
+  }
+  const labelProductId=val('wo-label-product-id') || selectedProduct?.id || '';
   if(!recipe && workOrderExtraProductIds().some(id=>workOrderBlendRecipe(labelProducts.find(p=>String(p.id)===id)?.name||''))){
     alert('우민찌(지방15%)를 출력하려면 기본 생산품목으로 선택하고 한우지방 도축장을 확인해주세요.');
     return null;
@@ -23085,10 +23151,11 @@ function collectWorkOrderForm(){
     sourceInputs,
     inputWeight,
     inputBoxCount:totalRecordedBoxes(sourceInputs),
-    labelProductId: val('wo-label-product-id') || selectedProduct?.id || '',
-    outputProductIds: workOrderOutputProductIds(),
+    labelProductId,
+    outputProductIds,
+    useSpecByProduct,
     productCode: productInfo.productCode || '',
-    useSpec: productInfo.useSpec || '',
+    useSpec: DBMTLabelProducts.resolveUseSpec({labelProductId,useSpecByProduct,useSpec:productInfo.useSpec},selectedProduct),
     brand: productInfo.brand || '',
     factoryNo: productInfo.factoryNo || '',
     nationalPartCode: productInfo.nationalPartCode || '',
@@ -23160,7 +23227,7 @@ function editWorkOrder(id){
     if(!workOrderSourceRows().length)addWorkOrderSourceRow();
   }
   set('wo-label-product-id', row.labelProductId);
-  setWorkOrderExtraProducts(row.outputProductIds);
+  setWorkOrderExtraProducts(row.outputProductIds, row.useSpecByProduct || {});
   set('wo-label-size', row.labelSize || '7x10');
   set('wo-origin', row.origin);
   set('wo-grade', row.grade);
@@ -23250,7 +23317,7 @@ function workOrderLabelData(row){
   const product = row.labelProductId && labelProducts.find(p=>String(p.id)===String(row.labelProductId));
   return {
     product: row.product || '',
-    useSpec: (product ? product.useSpec : row.useSpec) || '',
+    useSpec: DBMTLabelProducts.resolveUseSpec(row,product),
     origin: row.origin || '',
     grade: row.grade || '',
     ...(workOrderBlendRecipe(row.product)?{slaughterhouseName:row.slaughterhouseName||''}:{}),
@@ -23293,6 +23360,7 @@ function collectWorkOrderFormForPreview(){
   return {
     product,
     labelProductId,
+    useSpecByProduct: workOrderSelectedSpecs(true),
     useSpec: original?.product===product && String(original.labelProductId||'')===labelProductId ? original.useSpec || '' : '',
     origin: val('wo-origin').trim(),
     grade: val('wo-grade').trim(),
@@ -23338,7 +23406,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261209usespec1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261209multispec1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 
@@ -23803,12 +23871,17 @@ async function saveLabelProduct(){
   const gv = id => (document.getElementById(id)?.value || '').trim();
   const name = gv('lp-name');
   if(!name){ alert('제품명을 입력해 주세요.'); return; }
-  const useSpec = gv('lp-use-spec');
-  if(Array.from(useSpec).length > 40){
-    alert('용도및스펙은 최대 40자까지 입력해주세요.');
-    document.getElementById('lp-use-spec').focus();
+  const specField = document.getElementById('lp-use-spec');
+  const specLines = specField.value.split('\n');
+  const longLine = specLines.findIndex(line=>Array.from(line.trim()).length > 40);
+  if(longLine >= 0){
+    alert(`용도및스펙 ${longLine+1}번째 줄을 40자 이내로 입력해주세요.`);
+    specField.focus();
+    const start = specLines.slice(0,longLine).reduce((offset,line)=>offset+line.length+1,0);
+    specField.setSelectionRange(start,start+specLines[longLine].length);
     return;
   }
+  const useSpecs = DBMTLabelProducts.useSpecs({useSpecs:specLines});
   const meatType = document.getElementById('lp-meattype')?.value || '돼지고기';
   const origin = normalizeOriginName(gv('lp-origin'));
   const nationalPartCode = gv('lp-national-part-code').toUpperCase();
@@ -23845,10 +23918,16 @@ async function saveLabelProduct(){
     packunit:    gv('lp-packunit'),
     itemno:      gv('lp-itemno'),
     grade:       gv('lp-grade'),
-    useSpec,
+    useSpecs,
+    useSpec: useSpecs[0] || '',
     ingredientDetails: gv('lp-ingredient-details'),
   };
   delete prod.stockUnit;
+  if(editId && useSpecs.join('\n')===specField.defaultValue){
+    // Let the server preserve specs changed elsewhere while this edit form was open.
+    delete prod.useSpecs;
+    delete prod.useSpec;
+  }
   const dupIdx = labelProducts.findIndex(p => String(p.id || '') !== String(prod.id || '') && sameLabelProduct(p, prod));
   if(dupIdx >= 0){
     alert(`이미 같은 품목이 등록되어 있습니다.
@@ -23954,7 +24033,9 @@ function fillLabelProductForm(p, editing){
   set('lp-shelfdays', p.shelfdays || getDefaultShelfDays(p.kind || '원료육', p.storage || '냉동'));
   set('lp-itemno', p.itemno || '');
   set('lp-grade', p.grade || '');
-  set('lp-use-spec', p.useSpec || '');
+  const specField = document.getElementById('lp-use-spec');
+  specField.defaultValue = DBMTLabelProducts.useSpecs(p).join('\n');
+  specField.value = specField.defaultValue;
   set('lp-ingredient-details', p.ingredientDetails || '');
   const title = document.getElementById('lp-form-title');
   if(title) title.innerHTML = '<span class="ct-bar" style="background:#e67e22;"></span>' + (editing ? '✏️ 품목 수정' : '📦 품목 등록');
@@ -24016,9 +24097,11 @@ async function deleteLabelProduct(idx){
 }
 
 function resetLabelProductForm(){
-  ['lp-edit-id','lp-product-code','lp-name','lp-brand','lp-factory-no','lp-national-part-code','lp-packunit','lp-shelfdays','lp-itemno','lp-grade','lp-use-spec','lp-ingredient-details'].forEach(id=>{
+  ['lp-edit-id','lp-product-code','lp-name','lp-brand','lp-factory-no','lp-national-part-code','lp-packunit','lp-shelfdays','lp-itemno','lp-grade','lp-ingredient-details'].forEach(id=>{
     const el = document.getElementById(id); if(el) el.value='';
   });
+  const specField = document.getElementById('lp-use-spec');
+  specField.value = specField.defaultValue = '';
   const origin = document.getElementById('lp-origin'); if(origin) origin.value='국내산';
   const kind = document.getElementById('lp-kind'); if(kind) kind.value='원료육';
   const active = document.getElementById('lp-is-active'); if(active) active.value='true';

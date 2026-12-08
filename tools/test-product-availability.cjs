@@ -20,6 +20,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
       document.body.append(area);
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
+    await page.addScriptTag({content:fs.readFileSync(path.join(root,'label-product-selection.js'),'utf8')});
     await page.addScriptTag({content:`
       let labelProducts=[{id:'inactive',name:'중단 원료',isActive:false,kind:'원료육',meattype:'가금류',origin:'국내산',storage:'냉동',shelfdays:365},
         {id:'legacy',name:'기존 원료',kind:'원료육',meattype:'가금류',origin:'국내산',storage:'냉동',shelfdays:365},
@@ -43,7 +44,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
         requests.push({name,args});
         if(failSave)throw Error('QA failure');
         const index=labelProducts.findIndex(p=>p.id===args.p_record.id);
-        const product={...args.p_record,productCode:args.p_record.productCode||'Q100099'};
+        const product={...labelProducts[index],...args.p_record,productCode:args.p_record.productCode||'Q100099'};
         const products=[...labelProducts];
         if(index<0)products.push(product);else products[index]=product;
         return {ok:true,products,product};
@@ -85,12 +86,13 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
     assert.equal(await page.locator('#lp-is-active').inputValue(),'true','Legacy defaults active');
     assert.equal(await page.locator('#lp-ingredient-details').inputValue(),'','Legacy product has no additional ingredients');
     assert.equal(await page.locator('#lp-use-spec').inputValue(),'','Legacy product has no outer-label specification');
-    await page.locator('#lp-use-spec').fill('가'.repeat(41));
+    await page.locator('#lp-use-spec').fill('국거리용\n'+'가'.repeat(41));
     await page.evaluate(()=>saveLabelProduct());
     assert.equal(await page.evaluate(()=>requests.length),0);
-    assert.match(await page.evaluate(()=>alerts.at(-1)),/40자/);
+    assert.match(await page.evaluate(()=>alerts.at(-1)),/2번째 줄.*40자/);
     const useSpec='🥩'.repeat(40);
-    await page.locator('#lp-use-spec').fill(' '+useSpec+' ');
+    const secondSpec='제육볶음용 · 3 mm 슬라이스';
+    await page.locator('#lp-use-spec').fill(' '+useSpec+' \n\n'+secondSpec+'\n '+secondSpec+' ');
     await page.locator('#lp-ingredient-details').fill('전각(미국산) 85%, 우지방(국내산) 15%');
     await page.selectOption('#lp-is-active','false');
     await page.evaluate(()=>saveLabelProduct());
@@ -98,11 +100,12 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
     assert.equal(await page.evaluate(()=>requests[0].args.p_record.isActive),false);
     assert.equal(await page.evaluate(()=>requests[0].args.p_record.ingredientDetails),'전각(미국산) 85%, 우지방(국내산) 15%');
     assert.equal(await page.evaluate(()=>requests[0].args.p_record.useSpec),useSpec);
+    assert.deepEqual(await page.evaluate(()=>requests[0].args.p_record.useSpecs),[useSpec,secondSpec]);
     assert.equal(await page.locator('#lp-use-spec').inputValue(),'');
     assert.equal(await page.locator('#lp-ingredient-details').inputValue(),'','Reset clears the new field');
     await page.evaluate(()=>editLabelProduct(1));
     assert.equal(await page.locator('#lp-is-active').inputValue(),'false','Survives server refresh/reopen');
-    assert.equal(await page.locator('#lp-use-spec').inputValue(),useSpec);
+    assert.equal(await page.locator('#lp-use-spec').inputValue(),useSpec+'\n'+secondSpec);
     await page.locator('#lp-use-spec').fill('');
     assert.equal(await page.locator('#lp-ingredient-details').inputValue(),'전각(미국산) 85%, 우지방(국내산) 15%');
     await page.selectOption('#lp-is-active','true');await page.evaluate(()=>{failSave=true;});
@@ -111,6 +114,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
     await page.evaluate(()=>{failSave=false;});await page.evaluate(()=>saveLabelProduct());
     assert.equal(await page.evaluate(()=>labelProducts[1].isActive),true);
     assert.equal(await page.evaluate(()=>labelProducts[1].useSpec),'','Can clear a registered specification');
+    assert.deepEqual(await page.evaluate(()=>labelProducts[1].useSpecs),[]);
     assert.equal(await page.evaluate(()=>JSON.stringify({transactions,userProdEntries,stocks})===historical),true);
     const choices=await page.evaluate(()=>{
       document.getElementById('txn-product-picker-modal').classList.remove('hidden');
@@ -191,7 +195,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
 
     const copySource={id:'copy-source',productCode:'Q100098',name:'가상 품목',isActive:false,brand:'기존 브랜드',
       factoryNo:'QA-FACTORY',origin:'미국산',kind:'제품',taxType:'과세',meattype:'가금류',storage:'냉장',shelfdays:29,
-      packunit:'3KG',itemno:'QA-REPORT',grade:'A',ingredientDetails:'가상 원재료 100%',useSpec:'찜용 · 3 cm 큐브'};
+      packunit:'3KG',itemno:'QA-REPORT',grade:'A',ingredientDetails:'가상 원재료 100%',useSpec:'찜용 · 3 cm 큐브',useSpecs:['찜용 · 3 cm 큐브','장조림용']};
     const requestsBeforeCopy=await page.evaluate(product=>{
       labelProducts.push(product);
       renderLabelProducts();
@@ -207,6 +211,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
     await sourceRow.getByRole('button',{name:'수정',exact:true}).click();
     assert.equal(await page.locator('#lp-edit-id').inputValue(),copySource.id);
     assert.equal(await page.locator('#lp-product-code').inputValue(),copySource.productCode);
+    assert.equal(await page.locator('#lp-use-spec').inputValue(),copySource.useSpecs.join('\n'));
     await registrationToggle.click();
     await sourceRow.getByRole('button',{name:'복사',exact:true}).click();
     assert.equal(await registration.evaluate(card=>card.open),true,'Copying opens the registration form');
@@ -215,7 +220,7 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
     const copiedValues={'edit-id':'','product-code':'',name:copySource.name,'is-active':'false',brand:copySource.brand,
       'factory-no':copySource.factoryNo,origin:copySource.origin,kind:copySource.kind,'tax-type':copySource.taxType,
       meattype:copySource.meattype,storage:copySource.storage,shelfdays:String(copySource.shelfdays),packunit:copySource.packunit,
-      itemno:copySource.itemno,grade:copySource.grade,'ingredient-details':copySource.ingredientDetails,'use-spec':copySource.useSpec};
+      itemno:copySource.itemno,grade:copySource.grade,'ingredient-details':copySource.ingredientDetails,'use-spec':copySource.useSpecs.join('\n')};
     for(const [field,value] of Object.entries(copiedValues))assert.equal(await page.locator('#lp-'+field).inputValue(),value,field);
     assert.equal(await page.evaluate(()=>requests.length),requestsBeforeCopy,'Copying only prepares a draft');
     await page.locator('#lp-save-btn').click();
@@ -235,6 +240,19 @@ for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Scr
     assert.equal(newProduct.isActive,copySource.isActive);
     assert.equal(newProduct.ingredientDetails,copySource.ingredientDetails);
     assert.equal(newProduct.useSpec,copySource.useSpec);
+    assert.deepEqual(newProduct.useSpecs,copySource.useSpecs);
+    const legacyIndex=await page.evaluate(()=>{
+      labelProducts.push({id:'one-spec',name:'한 가지 규격',kind:'제품',meattype:'가금류',useSpec:'기존 규격'});
+      return labelProducts.length-1;
+    });
+    await page.evaluate(i=>editLabelProduct(i),legacyIndex);
+    assert.equal(await page.locator('#lp-use-spec').inputValue(),'기존 규격');
+    await page.evaluate(i=>{labelProducts[i].useSpecs=['기존 규격','새 규격'];},legacyIndex);
+    await page.locator('#lp-brand').fill('변경 브랜드');
+    await page.evaluate(()=>saveLabelProduct());
+    const untouched=await page.evaluate(()=>requests.at(-1).args.p_record);
+    assert.equal('useSpecs' in untouched || 'useSpec' in untouched,false,'Unrelated edits preserve options saved by another operator');
+    assert.deepEqual(await page.evaluate(i=>labelProducts[i].useSpecs,legacyIndex),['기존 규격','새 규격']);
     assert.deepEqual(errors,[]);
     console.log('PASS: copy action order, registration draft from filtered row, copied fields, duplicate guard, independent ID and code on save');
     console.log('PASS: product status UI/save/failure/reactivation, master/raw-stock choices, historical selection; inbound raw/product popup and bulk suggestions exclude literal/mapped part codes while item codes, names, brands, factory numbers, grades and filters remain searchable');

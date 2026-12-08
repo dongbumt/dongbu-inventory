@@ -5,6 +5,9 @@
 #wo-editor .form-group:has(>#wo-title){grid-column:span 2}
 #wo-editor .form-group:has(#wo-product){grid-column:1/-1!important}
 #wo-extra-products:not(:empty){display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+#wo-product-specs:not(:empty){display:grid;gap:5px;margin-top:5px}
+#wo-product-specs label{display:grid;gap:2px}
+#wo-product-specs select{width:100%;min-width:0}
 .wo-extra-product{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 4px 2px 7px;border:1px solid #d7dde5;border-radius:5px;background:#f5f6f8;font-size:11px}
 .wo-extra-product span{overflow-wrap:anywhere}
 .wo-extra-product button{padding:1px 5px;background:transparent;border:0;cursor:pointer;font-size:15px}

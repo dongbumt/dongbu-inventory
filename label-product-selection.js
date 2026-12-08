@@ -8,6 +8,15 @@
     const details=String(product?.ingredientDetails||'').trim();
     return base+(details?` (${details})`:'');
   }
+  function useSpecs(product){
+    const values=Array.isArray(product?.useSpecs)?product.useSpecs:[product?.useSpec];
+    return [...new Set(values.filter(value=>typeof value==='string').map(value=>value.trim()).filter(Boolean))];
+  }
+  function resolveUseSpec(order,product){
+    const id=product?.id || order?.labelProductId;
+    if(id && Object.prototype.hasOwnProperty.call(order?.useSpecByProduct || {},id))return order.useSpecByProduct[id];
+    return product ? useSpecs(product)[0] || '' : order?.useSpec || '';
+  }
   function compose(order,product){
     if(!order)return null;
     if(!product)return {...order};
@@ -21,7 +30,8 @@
     const result={...order,productSelectionVersion:1,product:product.name||'',labelProductId:String(product.id||''),
       taxType:product.taxType==='과세'?'과세':'면세',mfgdate,expdate:date.toISOString().slice(0,10),
       ingredients:ingredients(product,order.ingredients||''),temptype:storage};
-    for(const key of ['productCode','brand','factoryNo','nationalPartCode','nationalPartName','packunit','itemno','useSpec'])result[key]=product[key]||'';
+    for(const key of ['productCode','brand','factoryNo','nationalPartCode','nationalPartName','packunit','itemno'])result[key]=product[key]||'';
+    result.useSpec=resolveUseSpec(order,product);
     return result;
   }
   function group(logs){
@@ -35,5 +45,5 @@
     }
     return [...groups.values()].map(g=>({...g,weight:g.cents/100})).sort((a,b)=>a.name.localeCompare(b.name,'ko')||a.packunit.localeCompare(b.packunit,'ko'));
   }
-  root.DBMTLabelProducts={compose,group,ingredients};
+  root.DBMTLabelProducts={compose,group,ingredients,useSpecs,resolveUseSpec};
 })(window);

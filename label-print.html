@@ -1470,7 +1470,7 @@
         nationalPartName: row.nationalPartName || '',
         taxType: row.taxType || '면세',
         packunit: row.productSelectionVersion===1?(row.packunit||''):(product?.packunit || row.packunit || ''),
-        ...(kind==='outer'?{useSpec:(product ? product.useSpec : row.useSpec) || ''}:{}),
+        ...(kind==='outer'?{useSpec:DBMTLabelProducts.resolveUseSpec(row,product)}:{}),
         origin: row.origin || '',
         grade: row.grade || '',
         mfgdate: row.mfgdate || row.date || '',
@@ -1606,11 +1606,11 @@
 
   </script>
   <script src="label-scale.js?v=20261112recovery1"></script>
-  <script src="label-product-selection.js?v=20261209usespec1"></script>
+  <script src="label-product-selection.js?v=20261209multispec1"></script>
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>
-  <script src="label-touch.js?v=20261207outputproducts1"></script>
+  <script src="label-touch.js?v=20261209multispec1"></script>
   <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-split.js?v=20261201locations"></script>

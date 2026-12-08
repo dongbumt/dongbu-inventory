@@ -81,7 +81,11 @@
       const result=await sbRpc('dbmt_label_set_output_product',{p_pin:pin,p_work_order_id:orderId,p_product_id:productId,p_enabled:enabled});
       if(!result?.ok||!Array.isArray(result.outputProductIds))throw new Error(result?.message||'출력품목 목록을 저장하지 못했습니다.');
       const saved=state.workOrders.find(order=>String(order.id)===orderId);
-      if(saved&&state.pin===pin)saved.outputProductIds=result.outputProductIds;
+      if(saved&&state.pin===pin){
+        saved.outputProductIds=result.outputProductIds;
+        if(result.useSpecByProduct)saved.useSpecByProduct=result.useSpecByProduct;
+        else if(!enabled && saved.useSpecByProduct)delete saved.useSpecByProduct[productId];
+      }
       notice.textContent=`${product.name} 품목을 이 작업지시의 출력품목 목록${enabled?'에 추가했습니다.':'에서 제외했습니다.'}`;
     }catch(error){notice.textContent=`출력품목 목록 저장 실패 · ${error.message||error}`;}
     finally{setLoading(false);renderProducts();}

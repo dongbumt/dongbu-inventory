@@ -141,8 +141,8 @@ async function testBlendOrder(page){
     await page.addScriptTag({content:`
       const STOCK_LOCATION_DEFAULT='가공장',STOCK_LOCATION_SECONDARY='물류창고';let workOrders=[];
       const labelProducts=[{id:'raw',name:'돈등심 원료',kind:'원료육',brand:'원료',origin:'국내산'},
-        {id:'prod-a',name:'냉장돈등심(치즈용)',kind:'제품',brand:'A',origin:'국내산',meattype:'돼지고기',storage:'냉장',shelfdays:30,itemno:'202502930935',grade:'1',packunit:'5KG'},
-        {id:'prod-b',name:'냉장돈등심(치즈용)',kind:'제품',brand:'B',origin:'국내산',meattype:'돼지고기',storage:'냉장',shelfdays:30,itemno:'202502930936',grade:'2',packunit:'10KG'}];
+        {id:'prod-a',name:'냉장돈등심(치즈용)',kind:'제품',brand:'A',origin:'국내산',meattype:'돼지고기',storage:'냉장',shelfdays:30,itemno:'202502930935',grade:'1',packunit:'5KG',useSpecs:['1cm','2cm']},
+        {id:'prod-b',name:'냉장돈등심(치즈용)',kind:'제품',brand:'B',origin:'국내산',meattype:'돼지고기',storage:'냉장',shelfdays:30,itemno:'202502930936',grade:'2',packunit:'10KG',useSpec:'찜용'}];
       let stocks=[{key:'raw-1',product:'돈등심 원료',lot:'LOT-111',origin:'국내산',stock:100,stockBoxes:12,price:5000,stockLocation:'가공장',brand:'원료',grade:'1',factoryNo:'F1'},
         {key:'raw-2',product:'돈등심 원료',lot:'LOT-222',origin:'국내산',stock:155,stockBoxes:15,price:6000,stockLocation:'가공장',stockRowId:'qa-source-row',stockNote:'가상 거래처 / 5mm'},
         {key:'raw-3',product:'돈등심 원료',lot:'LOT-333',origin:'국내산',stock:80,price:5000,stockLocation:'외부창고'},
@@ -213,22 +213,39 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.locator('[data-tpp-kind="원료육"]').click();
     await page.locator('#tpp-confirm').click();
     assert.deepEqual(await page.evaluate(()=>workOrderOutputProductIds()),['prod-a','prod-b','raw']);
+    const specA=page.locator('#wo-product-specs select[data-product-id="prod-a"]');
+    const specB=page.locator('#wo-product-specs select[data-product-id="prod-b"]');
+    assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'Multiple choices must be selected explicitly');
+    assert.equal(await specB.inputValue(),'찜용','Single legacy spec is preselected');
+    await specA.selectOption('1cm');
+    await page.evaluate(()=>{labelProducts.find(p=>p.id==='prod-a').useSpecs=['새 규격','2cm'];document.dispatchEvent(new Event('dbmt-product-catalog-changed'));});
+    assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'A removed unsaved choice requires reselection');
+    await specA.selectOption('2cm');await specB.selectOption('');
+    assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).useSpec),'2cm');
     assert.equal(await page.locator('[data-wo-output-index]').count(),1,'Additional raw LOTs are not silently added for printing');
     await page.locator('#wo-output-lot-add').click();await page.locator('#wo-output-lot-add').click();
     assert(await page.locator('#wo-output-lot-add').isDisabled());
     await page.locator('[data-wo-output-default="1"]').check();
     const row=await page.evaluate(()=>collectWorkOrderForm());
+    assert.deepEqual(row.useSpecByProduct,{'prod-a':'2cm','prod-b':'',raw:''});assert.equal(row.useSpec,'2cm');
     assert.deepEqual(row.outputLots,['LOT-111','LOT-222','LOT-444']);assert.equal(row.defaultOutputLot,'LOT-222');
     assert.equal(row.lot,'LOT-222');assert.equal(row.sourceInputs.length,4);assert.equal(row.inputWeight,296.33);
     assert.equal(await page.evaluate(()=>collectWorkOrderFormForPreview().lot),'LOT-111','Preview always uses the first raw LOT, independently of default');
     await page.evaluate(()=>saveWorkOrder());
     assert.equal(await page.locator('#wo-extra-products input').count(),0,'New drafts start with no additional products');
+    assert.equal(await page.locator('#wo-product-specs select').count(),0,'Reset also clears chosen specifications');
+    await page.evaluate(()=>{labelProducts.find(p=>p.id==='prod-a').useSpecs=['새 규격'];labelProducts.find(p=>p.id==='raw').useSpecs=['신규 원료 규격'];});
     await page.evaluate(()=>editWorkOrder('qa-workorder'));
+    assert.equal(await specA.inputValue(),'2cm','A saved work order retains its choice after removal from master data');
+    assert.equal(await specB.inputValue(),'');
+    assert.equal(await page.locator('#wo-product-specs select[data-product-id="raw"]').inputValue(),'','Adding a first specification in the catalog must not change a previously blank work order');
+    assert.equal(await page.evaluate(()=>DBMTLabelProducts.compose(collectWorkOrderForm(),labelProducts.find(p=>p.id==='raw')).useSpec),'');
     assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().outputProductIds),['prod-a','prod-b','raw']);
     await page.locator('#wo-extra-products button').last().click();
     assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().outputProductIds),['prod-a','prod-b']);
     await page.evaluate(()=>selectWorkOrderLabelProduct('prod-b'));
     assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().outputProductIds),['prod-b'],'Promoting an additional product to default removes the duplicate');
+    assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().useSpecByProduct),{'prod-b':''});
     await page.evaluate(()=>{workOrders.push({...workOrders[0],id:'manual-default',labelProductId:'',brand:'기존 기록',outputProductIds:['prod-a','prod-b']});editWorkOrder('manual-default');});
     const manualDefault=await page.evaluate(()=>collectWorkOrderForm());
     assert.equal(manualDefault.labelProductId,'');
