@@ -4,12 +4,14 @@
   const maxRows = 500;
   const el = id=>document.getElementById('bulk-transfer-'+id);
   const rows = ()=>Array.from(el('tbody').rows);
+  const hasMovableWeight = weight=>Number(weight)>=0.01-0.000001;
   const pending = ()=>window.DBMTBulkTransferSave?.pending() || null;
   let activeFrom = '';
   let busy = false;
   let owner;
   let generation = 0;
   let cachedLedgerOptions;
+  let cachedMoveInventory;
 
   function setStatus(message, isError=false){
     const status = el('status');
@@ -114,7 +116,7 @@
     const map = getStockMap();
     if(cachedLedgerOptions?.map===map && cachedLedgerOptions.keepKey===keepKey) return cachedLedgerOptions.options;
     const options = Object.entries(map)
-      .filter(([key,stock])=>stock.product && (stock.stock>0.01 || key===keepKey))
+      .filter(([key,stock])=>stock.product && (hasMovableWeight(stock.stock) || key===keepKey))
       .map(([key,stock])=>({
         ...stock, key,
         sourceStockKey:bulkOutboundKeyFromValues(stock.product,stock.lot,stock.origin,stock.packunit,
@@ -134,12 +136,89 @@
     return t?.type==='재고이동' && Boolean(t.transferBatchId);
   }
 
+  function moveInventory(){
+    const date=stockLedgerDateKey(el('date').value);
+    const currentMap=getStockMap();
+    if(cachedMoveInventory?.date===date && cachedMoveInventory.currentMap===currentMap) return cachedMoveInventory;
+    const result={date,currentMap,stocks:new Map(),error:''};
+    try{
+      if(!date) throw Error('이동일자를 입력해주세요.');
+      // Opening balances have no historical date. They remain usable for today's
+      // transfers while future postings still belong to their own business dates.
+      const datedMap=EXCEL_STOCK.length && date===localDateString()
+        ? DBMTStockLedger.calculate(userTransactions.filter(txn=>stockLedgerDateKey(txn.date)<=date),
+            {openingStock:EXCEL_STOCK,products:labelProducts})
+        : getStockMap(date);
+      const receiptDates=new Map();
+      for(const txn of userTransactions){
+        if((txn.type!=='입고' && txn.type!=='생산입고') || txn._pdaProvisional===true) continue;
+        const receiptKey=txn.stockRowId || DBMTStockLedger.receiptKey(txn);
+        const receiptDate=stockLedgerDateKey(txn.date);
+        if(receiptDate && (!receiptDates.has(receiptKey) || receiptDate<receiptDates.get(receiptKey))) receiptDates.set(receiptKey,receiptDate);
+      }
+      for(const stock of ledgerOptions()){
+        const dated=datedMap[stock.key];
+        result.stocks.set(stock.key,{...stock,currentWeight:stock.stock,currentBoxes:stock.stockBoxes,
+          stock:dated?.stock ?? 0,stockBoxes:dated ? dated.stockBoxes : 0,
+          transferReceiptDate:receiptDates.get(stock.stockRowId || stock.key) || stock.inboundDate || ''});
+      }
+    }catch(error){
+      result.error=error.message;
+    }
+    cachedMoveInventory=result;
+    return result;
+  }
+
+  function receiptDatesLabel(stock){
+    return [stock.transferReceiptDate && '입고일 '+stock.transferReceiptDate,
+      stock.proddate && '생산일 '+stock.proddate].filter(Boolean).join(' · ');
+  }
+
   function stockOptions(input){
     const current = input.closest('tr');
     const selected = new Set(rows().filter(row=>row!==current).map(row=>row._transferStock?.key).filter(Boolean));
     const from = el('from').value;
-    return ledgerOptions().filter(stock=>normalizeStockLocation(stock.stockLocation)===from &&
+    const inventory=moveInventory();
+    if(inventory.error) setStatus(inventory.error,true);
+    return Array.from(inventory.stocks.values()).filter(stock=>hasMovableWeight(stock.stock) && normalizeStockLocation(stock.stockLocation)===from &&
       isStockProductSelectable(stock) && !selected.has(stock.key));
+  }
+
+  function showBalance(row,stock){
+    const cell=row.querySelector('.bulk-transfer-balance');
+    cell.textContent=Number(stock.stock).toFixed(2)+' KG · '+stockPickerBoxLabel(stock);
+    if(Math.abs(stock.currentWeight-stock.stock)>0.000001 || stock.currentBoxes!==stock.stockBoxes){
+      const current=document.createElement('div');
+      current.textContent='현재 '+Number(stock.currentWeight).toFixed(2)+' KG · '+stockPickerBoxLabel({stockBoxes:stock.currentBoxes});
+      cell.append(current);
+    }
+  }
+
+  function shortage(stock,weight,boxes,date){
+    const details=[stock.product,stock.lot && 'LOT '+stock.lot,receiptDatesLabel(stock)].filter(Boolean).join(' · ');
+    if(weight>stock.stock+0.000001) return details+' · '+date+' 이동일 재고는 '+Number(stock.stock).toFixed(2)+' KG입니다. 이동 중량을 확인해주세요.';
+    if(boxes!=null && stock.stockBoxes!=null && boxes>stock.stockBoxes) return details+' · '+date+' 이동일 재고는 '+stock.stockBoxes+'박스입니다. 이동 박스수를 확인해주세요.';
+    if(weight>stock.currentWeight+0.000001) return details+' · 현재 재고는 '+Number(stock.currentWeight).toFixed(2)+' KG입니다. 이동 중량을 확인해주세요.';
+    if(boxes!=null && stock.currentBoxes!=null && boxes>stock.currentBoxes) return details+' · 현재 재고는 '+stock.currentBoxes+'박스입니다. 이동 박스수를 확인해주세요.';
+    return '';
+  }
+
+  function changeDate(){
+    const inventory=moveInventory();
+    let message=inventory.error;
+    rows().forEach((row,index)=>{
+      if(!row._transferStock) return;
+      const stock=inventory.stocks.get(row._transferStock.key);
+      if(!stock){
+        row.querySelector('.bulk-transfer-balance').textContent='-';
+        message ||= (index+1)+'번째 행 · 출발 지점의 현재 재고를 다시 확인해주세요.';
+        return;
+      }
+      showBalance(row,stock);
+      const issue=shortage(stock,Number(row.querySelector('.bulk-transfer-weight').value),parseOptionalBoxCount(row.querySelector('.bulk-transfer-boxes').value),inventory.date);
+      if(issue && !message) message=(index+1)+'번째 행 · '+issue;
+    });
+    setStatus(message,Boolean(message));
   }
 
   function selectStock(input, stock){
@@ -148,11 +227,11 @@
     input.dataset.stockKey = stock.key;
     input.value = stock.product;
     const brand = txnStockPickerProductMeta(stock).brand;
-    row.querySelector('.bulk-transfer-stock-meta').textContent = [brand,stock.origin,stock.packunit,stockPickerDisplayDate(stock),stock.stockNote].filter(Boolean).join(' · ');
+    row.querySelector('.bulk-transfer-stock-meta').textContent = [brand,stock.origin,stock.packunit,receiptDatesLabel(stock),stock.stockNote].filter(Boolean).join(' · ');
     row.querySelector('.bulk-transfer-lot').textContent = stock.lot || '-';
-    row.querySelector('.bulk-transfer-balance').textContent = Number(stock.stock).toFixed(2)+' KG · '+stockPickerBoxLabel(stock);
-    row.querySelector('.bulk-transfer-boxes').value = stock.stockBoxes ?? '';
-    row.querySelector('.bulk-transfer-weight').value = Number(stock.stock).toFixed(2);
+    showBalance(row,stock);
+    row.querySelector('.bulk-transfer-boxes').value = stock.stockBoxes!=null && stock.currentBoxes!=null ? Math.max(0,Math.min(stock.stockBoxes,stock.currentBoxes)) : '';
+    row.querySelector('.bulk-transfer-weight').value = Math.min(stock.stock,stock.currentWeight).toFixed(2);
     updateTotal();
     setStatus('');
   }
@@ -203,7 +282,8 @@
     const {date,fromLocation,toLocation} = draft;
     if(!date || el('date').validity.badInput) throw Error('이동일자를 입력해주세요.');
     if(!fromLocation || !toLocation || fromLocation===toLocation) throw Error('서로 다른 출발 지점과 도착 지점을 선택해주세요.');
-    const stocks = new Map(ledgerOptions().filter(isStockProductSelectable).map(stock=>[stock.key,stock]));
+    const inventory=moveInventory();
+    if(inventory.error) throw Error(inventory.error);
     const selected = new Set(), items = [];
     for(const [index,row] of draft.rows.entries()){
       const prefix = (index+1)+'번째 행 · ';
@@ -211,16 +291,16 @@
       if(currentRow.querySelector('.bulk-transfer-weight').validity.badInput) throw Error(prefix+'이동 중량을 숫자로 입력해주세요.');
       if(currentRow.querySelector('.bulk-transfer-boxes').validity.badInput) throw Error(prefix+'박스수는 0 이상의 정수로 입력해주세요.');
       if(!row.key && !row.search && !row.weight && !row.boxCount && !row.note) continue;
-      const stock = stocks.get(row.key);
-      if(!stock || normalizeStockLocation(stock.stockLocation)!==fromLocation) throw Error(prefix+'출발 지점의 현재 재고를 검색해 선택해주세요.');
+      const stock = inventory.stocks.get(row.key);
+      if(!stock || !isStockProductSelectable(stock) || normalizeStockLocation(stock.stockLocation)!==fromLocation) throw Error(prefix+'출발 지점의 현재 재고를 검색해 선택해주세요.');
       const identityFields = ['product','lot','origin','packunit','labelProductId','brand','grade','factoryNo','proddate','price'];
       if(identityFields.some(field=>stock[field]!==row.stock[field])) throw Error(prefix+'선택한 재고 정보가 변경되었습니다. 재고를 다시 선택해주세요.');
       if(selected.has(row.key)) throw Error(prefix+'이미 선택한 재고입니다.');
       const weight = Number(row.weight), boxCount = parseOptionalBoxCount(row.boxCount);
       if(!Number.isFinite(weight) || weight<=0 || Math.abs(weight*100-Math.round(weight*100))>0.000001) throw Error(prefix+'이동 중량은 0보다 크게, 소수 둘째 자리까지 입력해주세요.');
-      if(weight>Number(stock.stock)+0.000001) throw Error(prefix+'이동 중량이 현재 재고 '+Number(stock.stock).toFixed(2)+' KG보다 큽니다.');
       if(Number.isNaN(boxCount)) throw Error(prefix+'박스수는 0 이상의 정수로 입력해주세요.');
-      if(boxCount!==null && stock.stockBoxes!=null && boxCount>stock.stockBoxes) throw Error(prefix+'이동 박스수가 현재 재고 '+stock.stockBoxes+'박스보다 큽니다.');
+      const issue=shortage(stock,weight,boxCount,date);
+      if(issue) throw Error(prefix+issue);
       if(row.note.length>500) throw Error(prefix+'비고는 500자까지 입력해주세요.');
       selected.add(row.key);
       items.push({stock,weight,boxCount,note:row.note});
@@ -267,6 +347,7 @@
   }
 
   const body = el('tbody');
+  el('date')?.addEventListener('change',changeDate);
   body?.addEventListener('click',event=>{
     const target = event.target.closest('button');
     if(!target) return;

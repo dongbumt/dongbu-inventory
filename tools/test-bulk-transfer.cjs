@@ -16,6 +16,10 @@ const receipt = (stockRowId, stockLocation, weight, boxCount, price) => ({
 const receipts = [
   receipt('kr-first',korea,25,5,4000), receipt('kr-second',korea,42,7,5000),
   receipt('dongbu-separate',dongbu,14,2,4300), receipt('factory-separate','가공장',10,1,4600),
+  {...receipt('earlier-receipt','가공장',110,11,4000),lot:'DATE-LOT',type:'생산입고',date:'2026-12-08',proddate:'2026-12-08'},
+  {...receipt('same-production-day','가공장',230,23,4000),lot:'DATE-LOT',type:'생산입고',date:'2026-12-09',proddate:'2026-12-09'},
+  {...receipt('following-receipt','가공장',190,19,4000),lot:'DATE-LOT',type:'생산입고',date:'2026-12-10',proddate:'2026-12-09'},
+  {...receipt('small-receipt','가공장',0.01,1,4000),lot:'SMALL-LOT'},
   {...receipt('legacy-inbound',korea,19,3,3800),stockRowId:'',lot:'TEST-LEGACY'},
   {...receipt('legacy-lowercase',korea,23,4,3800),stockRowId:'',lot:'TEST-LEGACY',packunit:'10kg'}
 ];
@@ -109,6 +113,48 @@ async function main(){
     const kg=i=>row(i).locator('.bulk-transfer-weight');
     const boxes=i=>row(i).locator('.bulk-transfer-boxes');
     await card.locator('#bulk-transfer-toggle').click();
+    const moveDate=card.locator('#bulk-transfer-date');
+    await moveDate.fill('2026-12-10');
+    assert.deepEqual((await open(3,'DATE-LOT')).sort(),['earlier-receipt','following-receipt','same-production-day']);
+    assert.match(await page.locator('#tsp-result-head').innerText(),/입고일 \/ 생산일/);
+    await choose('following-receipt');
+    assert.match(await row(3).locator('.bulk-transfer-stock-meta').innerText(),/입고일 2026-12-10.*생산일 2026-12-09/);
+    await kg(3).fill('170');await boxes(3).fill('17');
+    await row(3).locator('.bulk-transfer-note').fill('보존할 초안');
+    await moveDate.fill('2026-12-09');
+    assert.match(await row(3).locator('.bulk-transfer-balance').innerText(),/^0\.00 KG.*현재 190\.00 KG/s);
+    assert.match(await card.locator('#bulk-transfer-status').innerText(),/4번째 행.*입고일 2026-12-10.*2026-12-09 이동일 재고는 0\.00 KG/);
+    await button.click();
+    assert.equal((await calls()).length,0);
+    assert.equal(await kg(3).inputValue(),'170');assert.equal(await boxes(3).inputValue(),'17');
+    assert.equal(await row(3).locator('.bulk-transfer-note').inputValue(),'보존할 초안');
+    assert.deepEqual((await open(3,'DATE-LOT')).sort(),['earlier-receipt','same-production-day']);
+    await page.evaluate(()=>closeTxnStockPicker(false));
+    assert.equal(await row(3).locator('.bulk-transfer-stock').getAttribute('data-stock-key'),'row|following-receipt|가공장');
+    await moveDate.fill('2026-12-10');
+    assert.equal(await card.locator('#bulk-transfer-status').textContent(),'');
+    assert.equal(await kg(3).inputValue(),'170');
+    await card.locator('#bulk-transfer-clear').click();
+    await moveDate.fill('2026-12-09');
+    await open(0,'DATE-LOT');await choose('same-production-day');
+    assert.equal(Number(await kg(0).inputValue()),230);
+    await kg(0).fill('170');await boxes(0).fill('17');
+    cancelNextDialog=true;
+    await button.click();
+    assert.equal(cancelNextDialog,false,'170 kg from the separately selected 12/9 source reaches save confirmation');
+    await card.locator('#bulk-transfer-clear').click();
+    assert.deepEqual(await open(0,'SMALL-LOT'),['small-receipt']);
+    await choose('small-receipt');assert.equal(await kg(0).inputValue(),'0.01');
+    await card.locator('#bulk-transfer-clear').click();
+    const today=await page.evaluate(()=>{
+      EXCEL_STOCK.push({product:'개시 잔고',lot:'OPEN-LOT',stockLocation:'가공장',stock:2,boxCount:1});
+      invalidateStockMap();return localDateString();
+    });
+    await moveDate.fill('2000-01-01');
+    assert.match(await card.locator('#bulk-transfer-status').innerText(),/기초재고의 기준일/);
+    await moveDate.fill(today);
+    assert.deepEqual(await open(0,'OPEN-LOT'),['']);
+    await page.evaluate(()=>{closeTxnStockPicker(false);EXCEL_STOCK.length=0;invalidateStockMap();});
     await from.selectOption({label:'물류창고(한국푸드)'});
     await to.selectOption({label:dongbu});
     await card.locator('#bulk-transfer-date').fill('2026-12-01');

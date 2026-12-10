@@ -1113,7 +1113,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         </div>
         <div class="tbl-wrap bulk-transfer-table-wrap">
           <table class="bulk-transfer-table">
-            <thead><tr><th>재고 품목 선택</th><th>이력번호</th><th>현재재고</th><th>이동 박스수</th><th>이동 중량(KG)</th><th>비고</th><th aria-label="행 제거"></th></tr></thead>
+            <thead><tr><th>재고 품목 선택</th><th>이력번호</th><th>이동일 재고</th><th>이동 박스수</th><th>이동 중량(KG)</th><th>비고</th><th aria-label="행 제거"></th></tr></thead>
             <tbody id="bulk-transfer-tbody"></tbody>
           </table>
         </div>
@@ -1127,6 +1127,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <strong id="bulk-transfer-total"></strong>
         <button type="button" id="bulk-transfer-save-btn" class="btn btn-primary" onclick="saveBulkTransfer()">재고이동 일괄 저장</button>
       </div>
+      <small>이동일 마감 기준 재고가 표시됩니다. 저장할 때 이후 날짜의 잔량과 PDA 등록 박스도 확인합니다.</small>
       <div id="bulk-transfer-status" role="status" aria-live="polite" hidden></div>
     </div>
   </div>
@@ -8716,10 +8717,11 @@ function refreshTxnStockPickerColumns(){
   const table = head?.closest('table');
   if(!head || !table) return;
   const productionInput = isProductionInputStockPicker();
+  const transfer = txnStockPickerTargetInput?.dataset?.pickerContext==='bulk-transfer';
   table.classList.toggle('production-input', productionInput);
   head.innerHTML = productionInput
     ? '<th>품목명</th><th>브랜드</th><th>등급</th><th>공장넘버</th><th>포장단위</th><th>이력번호</th><th>원산지</th><th>입고(생산)일</th><th>원가</th><th>현재고</th><th>박스수</th>'
-    : '<th>품목명</th><th>브랜드</th><th>이력번호</th><th>원산지</th><th>입고(생산)일</th><th>원가</th><th>지점</th><th>현재고</th><th>박스수</th>';
+    : `<th>품목명</th><th>브랜드</th><th>이력번호</th><th>원산지</th><th>${transfer?'입고일 / 생산일':'입고(생산)일'}</th><th>원가</th><th>지점</th><th>${transfer?'이동일 재고':'현재고'}</th><th>박스수</th>`;
 }
 
 function stockPickerDisplayDate(stock){
@@ -8845,6 +8847,7 @@ function renderTxnStockPicker(resetSelection=false){
   const location = document.getElementById('tsp-search-location')?.value || '';
   const productionInput = isProductionInputStockPicker();
   const bulkOutbound = Boolean(txnStockPickerTargetInput?.closest?.('#bulk-outbound-tbody > tr'));
+  const transfer = txnStockPickerTargetInput?.dataset?.pickerContext==='bulk-transfer';
   const filtered = getTxnStockPickerOptions()
     .filter(stock=>{
       if(!allQ) return true;
@@ -8891,7 +8894,7 @@ function renderTxnStockPicker(resetSelection=false){
     <td>${htmlEscape(meta.brand || '-')}</td>
     <td class="txn-stock-picker-lot">${htmlEscape(stock.lot || 'LOT 없음')}</td>
     <td>${htmlEscape(normalizeOriginName(stock.origin) || '-')}</td>
-    <td>${htmlEscape(stockPickerDisplayDate(stock) || '-')}</td>
+    <td>${transfer ? htmlEscape(stock.transferReceiptDate || '-')+'<br>'+htmlEscape(stock.proddate || '-') : htmlEscape(stockPickerDisplayDate(stock) || '-')}</td>
     <td class="txn-stock-picker-number">${stock.price ? `${Number(stock.price).toLocaleString('ko-KR')}원` : '-'}</td>
     <td>${htmlEscape(DBMTStockLocations.label(normalizeStockLocation(stock.stockLocation)))}</td>
     <td class="txn-stock-picker-number"><strong>${Number(stock.stock || 0).toFixed(2)} KG</strong></td>
@@ -24332,7 +24335,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="outbound-price-save.js?v=20261028save1"></script>
 <script src="bulk-transfer-save.js?v=20261201"></script>
 <script src="erp-raw-outbound-save.js?v=20261202"></script>
-<script src="bulk-transfer.js?v=20261201"></script>
+<script src="bulk-transfer.js?v=20261210asof"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="m02-auth.js?v=20261208txndate"></script>
 </body>
