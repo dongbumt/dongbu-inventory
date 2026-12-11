@@ -20,6 +20,7 @@ const receipts = [
   {...receipt('same-production-day','가공장',230,23,4000),lot:'DATE-LOT',type:'생산입고',date:'2026-12-09',proddate:'2026-12-09'},
   {...receipt('following-receipt','가공장',190,19,4000),lot:'DATE-LOT',type:'생산입고',date:'2026-12-10',proddate:'2026-12-09'},
   {...receipt('small-receipt','가공장',0.01,1,4000),lot:'SMALL-LOT'},
+  {...receipt('roundtrip','가공장',500,50,4000),date:'2026-12-06',lot:'ROUND-LOT'},
   {...receipt('legacy-inbound',korea,19,3,3800),stockRowId:'',lot:'TEST-LEGACY'},
   {...receipt('legacy-lowercase',korea,23,4,3800),stockRowId:'',lot:'TEST-LEGACY',packunit:'10kg'}
 ];
@@ -73,10 +74,11 @@ async function main(){
             fixture.edits=structuredClone(body.p_rows);
             return {ok:true};
           }
-          if(name==='dbmt_erp_get_transfer_legacy_snapshot'){
+          if(name==='dbmt_erp_get_transfer_lot_snapshot'){
             fixture.snapshots++;
             const liveRows=seed.map(row=>row.id==='legacy-inbound'?{...row,weight:7,amount:7*row.price}:row);
-            return {ok:true,transactions:liveRows.concat(...fixture.committed.values()),legacyRevision:'a'.repeat(32)};
+            const transactions=liveRows.concat(...fixture.committed.values()).filter(r=>body.p_lots.includes(r.lot));
+            return {ok:true,transactions,legacyRevision:'lots:'+'a'.repeat(32)};
           }
           if(name !== 'dbmt_erp_save_stock_transfer_batch') throw new Error('Unexpected RPC: '+name);
           fixture.requests.push(structuredClone(body));
@@ -102,8 +104,9 @@ async function main(){
       await page.locator('#tsp-search-all').fill(search);
       return page.evaluate(()=>txnStockPickerRows.map(s=>s.stockRowId));
     }
-    async function choose(id,packunit=''){
-      const i=await page.evaluate(({id,packunit})=>txnStockPickerRows.findIndex(s=>s.stockRowId===id && (!packunit || packunit===s.packunit)),{id,packunit});
+    async function choose(id,packunit='',arrivalDate){
+      const i=await page.evaluate(({id,packunit,arrivalDate})=>txnStockPickerRows.findIndex(s=>s.stockRowId===id &&
+        (!packunit || packunit===s.packunit) && (arrivalDate===undefined || (s.stockArrivalDate || '')===arrivalDate)),{id,packunit,arrivalDate});
       assert(i>=0,'missing picker choice '+id);
       await choices.nth(i).click();
       await page.locator('#tsp-confirm').click();
@@ -236,7 +239,7 @@ async function main(){
     const legacyBody=(await calls()).at(-1);
     assert.equal(legacyBody.p_rows[0].stockRowId,'');
     assert.equal(legacyBody.p_rows[0].weight,4);
-    assert.equal(legacyBody.p_legacy_revision,'a'.repeat(32));
+    assert.equal(legacyBody.p_legacy_revision,'lots:'+'a'.repeat(32));
     const legacyBalances=()=>page.evaluate(()=>Object.values(getStockMap())
       .filter(s=>s.lot==='TEST-LEGACY').map(s=>[s.stockLocation,s.packunit,s.stock,s.stockBoxes]).sort());
     assert.deepEqual(await legacyBalances(),[[korea,'10KG',3,2],[korea,'10kg',23,4],[dongbu,'10KG',4,1]].sort());
@@ -261,6 +264,27 @@ async function main(){
     assert.equal(edited.packunit,'10kg');
     assert.equal(edited.weight,3);
     assert.deepEqual(await legacyBalances(),[[korea,'10KG',7,3],[korea,'10kg',20,3],[dongbu,'10kg',3,1]].sort());
+    // Separate receipts with the same original source may both be returned.
+    await loadFixture();await card.locator('#bulk-transfer-toggle').click();
+    await from.selectOption('가공장');await to.selectOption(korea);
+    await moveDate.fill('2026-12-08');await open(0,'ROUND-LOT');await choose('roundtrip');
+    await kg(0).fill('200');await boxes(0).fill('20');await button.click();
+    await page.waitForFunction(()=>fixture.committed.size===1);
+    await from.selectOption(korea);await to.selectOption('가공장');await moveDate.fill('2026-12-10');
+    await open(0,'ROUND-LOT');await choose('roundtrip','','2026-12-08');
+    assert.match(await row(0).locator('.bulk-transfer-stock-meta').innerText(),/입고일 2026-12-08/);
+    await button.click();await page.waitForFunction(()=>fixture.committed.size===2);
+    await from.selectOption('가공장');await to.selectOption(korea);await moveDate.fill('2026-12-11');
+    assert.equal((await open(0,'ROUND-LOT')).length,2);await choose('roundtrip','','2026-12-10');
+    assert.equal(Number(await kg(0).inputValue()),200);await kg(0).fill('40');await boxes(0).fill('4');
+    await open(1,'ROUND-LOT');await choose('roundtrip','','');
+    assert.equal(Number(await kg(1).inputValue()),300);await kg(1).fill('60');await boxes(1).fill('6');
+    await button.click();await page.waitForFunction(()=>fixture.committed.size===3);
+    const arrivalRows=(await calls()).at(-1).p_rows;
+    assert.deepEqual(arrivalRows.map(t=>[t.stockRowId,t.stockArrivalDate,t.weight]),[['roundtrip','2026-12-10',40],['roundtrip','',60]]);
+    const remaining=await page.evaluate(()=>Object.values(getStockMap()).filter(s=>s.stockRowId==='roundtrip' && s.stockLocation==='가공장' && s.stock>0)
+      .map(s=>[s.stockArrivalDate||'',s.stock,s.stockBoxes]).sort());
+    assert.deepEqual(remaining,[['',240,24],['2026-12-10',160,16]]);
     assert.deepEqual(errors,[]);
     console.log('PASS: warehouses and receipts, validation and permissions, reload/retry, canonical balances, legacy availability and exact-source single-row edits.');
   }finally{await browser.close();}

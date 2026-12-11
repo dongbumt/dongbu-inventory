@@ -13,10 +13,12 @@
 
   function shipmentOptions(positive,transactions,map){
     const received = new Set(transactions.filter(t=>t.type==='입고' && t._pdaRawRequestId && t._pdaAction==='receive').map(sourceId));
-    const rows = positive.map(s=>received.has(sourceId(s)) ? {...s,erpRawSource:true} : s);
+    const datedSources=new Set(Object.values(map).filter(s=>s.stockArrivalDate&&s.stockRowId).map(bulkOutboundSourceKey));
+    const markSource=s=>({...s,erpRawSource:received.has(sourceId(s))||isRaw(s),arrivalPartitioned:datedSources.has(bulkOutboundSourceKey(s))});
+    const rows = positive.map(markSource);
     for(const [key,s] of Object.entries(map)){
       if(s.stock>0.01 || !sourceId(s) || (!received.has(sourceId(s)) && !confirmed.has(sourceId(s)))) continue;
-      rows.push({...s,key,erpRawSource:true});
+      rows.push(markSource({...s,key,erpRawSource:true}));
     }
     return DBMTWorkOrderStockGroups.group(rows,transactions).map(group=>
       group._workOrderStockRows ? {...group,erpRawSource:true,stockBoxes:totalBoxes(group._workOrderStockRows)} : group
@@ -35,6 +37,8 @@
       if(!Number.isFinite(balance.bookWeight) || (balance.bookBoxes!==null && !Number.isSafeInteger(balance.bookBoxes)))
         throw new Error('원료육 장부 재고를 확인하지 못했습니다. 다시 조회해주세요.');
       confirmed.add(sourceId(s));
+      // Server balances cover the whole source at this site, including other arrivals.
+      if(s.arrivalPartitioned) return {...s,erpRawSource:true};
       return {...s,erpRawSource:true,stock:balance.bookWeight,stockBoxes:balance.bookBoxes};
     });
     if(!stock._workOrderStockRows) return sources[0];

@@ -34,7 +34,7 @@
         factoryNo:stock.factoryNo || '', storage:stock.storage || '', trader:'',
         stockRowId:stock.stockRowId || '', stockNote:stock.stockNote || '',
         sourceStockKey:stock.sourceStockKey,
-        ...(!stock.stockRowId ? {transferSourceLedgerKey:stock.transferSourceLedgerKey} : {}),
+        transferSourceLedgerKey:stock.key, stockArrivalDate:stock.stockArrivalDate || '',
         stockTrackingVersion:stock.stockRowId ? '1' : '', weight, boxCount, note:note || '',
         stockUnitPrice:price, price, amount:Math.round(price * weight), _isUser:true
       };
@@ -42,14 +42,14 @@
     return {id,rows};
   }
 
-  async function verifyLegacyBalances(token,rows){
-    const snapshot = await sbRpc('dbmt_erp_get_transfer_legacy_snapshot',{p_token:token});
+  async function verifySourceBalances(token,rows){
+    const lots = new Set(rows.map(row=>row.lot.trim()));
+    const snapshot = await sbRpc('dbmt_erp_get_transfer_lot_snapshot',{p_token:token,p_lots:[...lots]});
     assertPersonalServerResult(snapshot,'이동할 원본 재고를 조회하지 못했습니다.');
     if(!Array.isArray(snapshot.transactions) || !snapshot.legacyRevision) throw new Error('서버의 재고 조회 결과를 확인해주세요.');
-    const lots = new Set(rows.map(row=>row.lot.trim()));
     // Historical stock allocation is independent for each LOT. Include all matching
     // receipts and movements, including those without an explicit price or pack size.
-    const history = snapshot.transactions.filter(row=>lots.has(String(row.lot || '').trim()));
+    const history = snapshot.transactions;
     const moveDate = rows[0].date;
     const dates = new Set([moveDate]);
     for(const txn of history){
@@ -58,12 +58,13 @@
     }
     for(const asOfDate of Array.from(dates).sort()){
       const map = DBMTStockLedger.calculate(history,{asOfDate});
-      for(const row of rows){
+      for(const [index,row] of rows.entries()){
         const stock = map[row.transferSourceLedgerKey];
         if(!stock || row.weight > stock.stock + 0.000001 ||
            (row.boxCount !== null && stock.stockBoxes !== null && row.boxCount > stock.stockBoxes)){
           const balance = stock ? Number(stock.stock).toFixed(2)+' KG · '+stockPickerBoxLabel(stock) : '0 KG';
-          throw new Error(row.product+'의 '+asOfDate+' 출발 지점 재고는 '+balance+'입니다. 이동일자와 중량·박스수를 확인해주세요.');
+          const receipt=row.stockArrivalDate ? ' · 지점 입고일 '+row.stockArrivalDate : '';
+          throw new Error((index+1)+'번째 항목 · '+row.product+' · LOT '+(row.lot || '미기록')+receipt+' · '+asOfDate+' 출발 지점 재고는 '+balance+'입니다. 이동일자와 중량·박스수를 확인해주세요.');
         }
       }
     }
@@ -82,11 +83,12 @@
 
   function reconcile(request,result,source){
     const ids = new Set(request.rows.map(row=>row.id));
-    // Reuse the read that authorized this fresh legacy transfer unless another
+    // Reuse the selected LOTs that authorized this transfer unless another
     // local write has started or changed inventory since the snapshot was requested.
     const useSnapshot = source && !result.alreadySaved && source.revision===localCoreRevision
       && transactionWritePending===1 && !productionWritePending && !_editTxnId && !_editProdId;
-    const base = useSnapshot ? source.rows.map(row=>({...row,date:String(row.date || '').replaceAll('/','-')})) : userTransactions;
+    const base = useSnapshot ? userTransactions.filter(row=>!source.lots.has(String(row.lot || '').trim()))
+      .concat(source.rows.map(row=>({...row,date:String(row.date || '').replaceAll('/','-')}))) : userTransactions;
     userTransactions = base.filter(row=>!ids.has(String(row.id))).concat(result.rows);
     transactions = [...EXCEL_TRANSACTIONS,...userTransactions];
     markLocalCoreChanged();
@@ -143,16 +145,12 @@
     if(!key) throw new Error('재고이동을 등록할 사용자 정보를 확인해주세요.');
     if(readRequest(key)) throw new Error('이전 재고이동 저장 결과를 먼저 확인해주세요.');
     const request = makeRequest(draft);
-    const legacy = request.rows.filter(row=>!row.stockRowId);
-    let source = null;
-    if(legacy.length){
-      const revision = inventoryRefreshBlocked() ? null : localCoreRevision;
-      const snapshot = await verifyLegacyBalances(token,legacy);
-      request.legacyRevision = snapshot.legacyRevision;
-      source = {revision,rows:snapshot.transactions};
-      if(storageKey() !== key || DBMTAuth.getSessionToken() !== token) throw new Error('로그인 상태가 변경되었습니다.');
-      if(sending || readRequest(key)) throw new Error('이전 재고이동 저장 결과를 먼저 확인해주세요.');
-    }
+    const revision = inventoryRefreshBlocked() ? null : localCoreRevision;
+    const snapshot = await verifySourceBalances(token,request.rows);
+    request.legacyRevision = snapshot.legacyRevision;
+    const source = {revision,rows:snapshot.transactions,lots:new Set(request.rows.map(row=>row.lot.trim()))};
+    if(storageKey() !== key || DBMTAuth.getSessionToken() !== token) throw new Error('로그인 상태가 변경되었습니다.');
+    if(sending || readRequest(key)) throw new Error('이전 재고이동 저장 결과를 먼저 확인해주세요.');
     sessionStorage.setItem(key,JSON.stringify(request));
     return send(key,token,request,false,source);
   }

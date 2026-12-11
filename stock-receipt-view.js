@@ -2,7 +2,7 @@
 (function(root){
   'use strict';
   const members=row=>row._inventoryStockRows||[row];
-  const displayDate=row=>row.factoryProductionDate||row.inboundDate||'';
+  const displayDate=row=>row.stockArrivalDate||row.factoryProductionDate||row.inboundDate||'';
   const amount=row=>Number.isFinite(row._inventoryAmount)?row._inventoryAmount:
     Math.round((Number(row.stock)||0)*(Number(row.price)||0));
   const hasNegative=row=>members(row).some(source=>source.stock<-.005 || source.stockBoxes<0);

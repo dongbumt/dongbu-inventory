@@ -56,12 +56,13 @@ const movementRows=stock([made,transfer(made),legacyMade,transfer(legacyMade,{pr
 const producedRows=movementRows.filter(row=>row.product===made.product);
 assert.equal(producedRows.length,4,'Both ID-based and legacy production transfer to another warehouse');
 assert(producedRows.every(row=>row.factoryProductionDate===made.date),'Produced dates follow stock, including zero-cost production');
-assert(producedRows.every(row=>view.displayDate(row)===made.date));
+assert(producedRows.every(row=>view.displayDate(row)===(row.stockLocation==='물류창고'?'2026-10-22':made.date)));
 const rawMoved=movementRows.find(row=>row.stockRowId===receipts[0].stockRowId&&row.stockLocation==='물류창고');
 assert(rawMoved);
 assert.equal(rawMoved.proddate,receipts[0].proddate);
 assert.equal(rawMoved.factoryProductionDate,undefined);
-assert.equal(view.displayDate(rawMoved),receiptDate,'Transfer keeps the original receipt date');
+assert.equal(view.displayDate(rawMoved),'2026-10-22','The destination displays the date the stock arrived there');
+assert.equal(rawMoved.originalInboundDate,receiptDate);
 const pooledRaw=stock([{...laterRaw,stockRowId:''},{...laterRaw,stockRowId:'',date:'2026-10-19'}]);
 assert.equal(pooledRaw.length,1);
 assert.equal(view.displayDate(pooledRaw[0]),'2026-10-19','Legacy pooled stock shows the earliest known receipt');

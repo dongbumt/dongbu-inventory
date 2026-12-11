@@ -128,6 +128,145 @@ function receiptKey(t){
   return stockMapKey(t.product,t.lot,getTxnUnitPrice(t),t.origin,t.packunit,getStockTxnProddate(t),getTxnStockLocation(t),t.stockRowId);
 }
 
+function arrivalKey(baseKey, date){
+  return date ? baseKey+'|arrival|'+date : baseKey;
+}
+
+function selectedArrival(txn){
+  if(typeof txn.stockArrivalDate==='string')return txn.stockArrivalDate;
+  return /\|arrival\|(\d{4}-\d{2}-\d{2})$/.exec(txn.transferSourceLedgerKey || txn.sourceStockKey || '')?.[1];
+}
+
+function packageIds(txn){
+  if(txn._pdaLabelId)return ['label:'+txn._pdaLabelId];
+  if(Array.isArray(txn._pdaRawBoxes) && txn._pdaRawBoxes.length){
+    return txn._pdaRawBoxes.filter(box=>box?.id).map(box=>'raw:'+box.id);
+  }
+  return txn._pdaRawPackageId ? ['raw:'+txn._pdaRawPackageId] : [];
+}
+
+// A grouped raw move may collect boxes from several different arrival dates.
+// Replay individual boxes only when their counts and weights reconcile exactly.
+function packagePostings(entry){
+  const t=entry.t;
+  const boxes=t._pdaRawBoxes;
+  if(!Array.isArray(boxes) || boxes.length<2 || !['재고이동','출고','사용'].includes(t.type))return [entry];
+  if(boxes.length!==parseOptionalBoxCount(t.boxCount) || boxes.some(box=>!box?.id || !(parseAppNumber(box.weight)>0)))return [entry];
+  if(new Set(boxes.map(box=>box.id)).size!==boxes.length)return [entry];
+  const weight=boxes.reduce((sum,box)=>sum+parseAppNumber(box.weight),0);
+  if(Math.abs(weight-parseAppNumber(t.weight))>0.000001)return [entry];
+  const price=getTxnUnitPrice(t);
+  return boxes.map(box=>({...entry,t:{...t,_pdaRawBoxes:undefined,_pdaRawPackageId:box.id,weight:parseAppNumber(box.weight),price,boxCount:1}}));
+}
+
+// Keep the historical receipt/price allocation intact. Within each source and
+// location, attribute its postings to original stock and dated transfer receipts.
+const allocationFields=['stock','total_in','total_use','total_out','total_adjust','total_in_amount',
+  'inbound_weight','inbound_amount','produced_weight','produced_amount'];
+function allocationOf(bucket={}){
+  const result={stockBoxes:bucket.stockBoxes===null ? null : bucket.stockBoxes || 0};
+  for(const field of allocationFields) result[field]=bucket[field] || 0;
+  return result;
+}
+
+function allocateArrivals(groups, before, bucket, txn, day, selected){
+  const destination=txn.type==='재고이동' && normalizeStockLocation(txn.toLocation)===bucket.stockLocation;
+  let slices=groups.get(bucket);
+  if(!slices){
+    if(!destination || !day)return;
+    slices=new Map();
+    if(allocationFields.some(k=>before[k]) || before.stockBoxes)slices.set('',before);
+    groups.set(bucket,slices);
+  }
+  const slice=date=>{
+    if(!slices.has(date))slices.set(date,allocationOf());
+    return slices.get(date);
+  };
+  const ordered=[...slices.keys()].sort((a,b)=>(a||bucket.originalInboundDate||bucket.inboundDate||'').localeCompare(b||bucket.originalInboundDate||bucket.inboundDate||'') || a.localeCompare(b));
+  // A saved empty string explicitly selects the original receipt. Older
+  // transactions have no selection and debit oldest available stock first.
+  const receipt=txn.type==='입고'||txn.type==='생산입고';
+  const target=destination ? day : receipt ? '' : selected;
+  const active=ordered.filter(key=>Math.abs(slices.get(key).stock)>0.000001 || slices.get(key).stockBoxes>0);
+  const defaultKey=target ?? active[0] ?? ordered[0] ?? '';
+  const keys=target!==undefined ? [target] : active.length ? active : [defaultKey];
+  const quantity=bucket.stock-before.stock;
+  const postings=[];
+  if(quantity>=0 || keys.length===1){
+    postings.push([defaultKey,quantity]);
+  }else{
+    let remainder=-quantity;
+    for(const key of keys){
+      const used=Math.min(remainder,Math.max(0,slice(key).stock));
+      if(used>0)postings.push([key,-used]);
+      remainder-=used;
+      if(remainder<=0)break;
+    }
+    if(remainder>0)postings.push([defaultKey,-remainder]);
+  }
+  for(const [key,amount] of postings){
+    const part=slice(key);
+    part.stock+=amount;
+    for(const field of allocationFields.slice(1)){
+      const delta=bucket[field]-before[field];
+      if(delta)part[field]+=postings.length===1 ? delta : Math.sign(delta)*Math.abs(amount);
+    }
+  }
+
+  if(txn.type==='박스기준'){
+    const baseline=parseOptionalBoxCount(txn.boxCountAfter);
+    if(Number.isSafeInteger(baseline)){
+      if(keys.length===1)slice(defaultKey).stockBoxes=baseline;
+      else{
+        // A historical count applied to the whole location. Retain known boxes
+        // where possible; individual counts cannot be inferred across unknown bins.
+        let remaining=baseline;
+        const unknown=[];
+        for(const key of keys){
+          const part=slice(key);
+          if(part.stockBoxes===null){unknown.push(part);continue;}
+          part.stockBoxes=Math.min(remaining,Math.max(0,part.stockBoxes));
+          remaining-=part.stockBoxes;
+        }
+        if(unknown.length===1)unknown[0].stockBoxes=remaining;
+        else if(!unknown.length)slice(defaultKey).stockBoxes+=remaining;
+        else if(!remaining)unknown.forEach(part=>{part.stockBoxes=0;});
+      }
+    }
+  }else{
+    const count=parseOptionalBoxCount(txn.boxCount);
+    // Split only this aggregate's share of a posting. If the old allocation
+    // crosses different receipt identities its per-source boxes can be unknown.
+    const knownDelta=before.stockBoxes!==null && bucket.stockBoxes!==null;
+    const observed=bucket.stockBoxes-before.stockBoxes;
+    const direction=destination||receipt||txn.type==='재고조정'&&quantity>=0 ? 1 : -1;
+    if(!knownDelta || observed!==0){
+      if(!Number.isSafeInteger(count) || !knownDelta && selected===undefined && bucket.stockBoxes===null){
+        for(const [key] of postings)slice(key).stockBoxes=null;
+      }else{
+        const delta=knownDelta ? observed : direction*count;
+        if(delta>=0 || keys.length===1){
+          const part=slice(defaultKey);
+          if(part.stockBoxes!==null)part.stockBoxes+=delta;
+        }else{
+          let remaining=-delta;
+          for(const key of keys){
+            const part=slice(key);
+            if(part.stockBoxes===null){remaining=0;break;}
+            const take=Math.min(remaining,Math.max(0,part.stockBoxes));
+            part.stockBoxes-=take;
+            remaining-=take;
+            if(!remaining)break;
+          }
+          if(remaining)slice(defaultKey).stockBoxes=null;
+        }
+      }
+    }
+  }
+  const counts=[...slices.values()].map(part=>part.stockBoxes);
+  bucket.stockBoxes=counts.includes(null) ? null : counts.reduce((a,b)=>a+b,0);
+}
+
 function stockLedgerDateKey(value){
   const date = normProdDate(String(value || '').trim().split(/[T ]/)[0]);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
@@ -173,6 +312,13 @@ function calculate(transactions, options={}){
   if(asOfDate && !cutoff) throw new Error('올바른 재고 기준일을 선택해주세요.');
   if(cutoff && EXCEL_STOCK.length) throw new Error('기초재고의 기준일 정보가 없어 날짜별 재고를 계산할 수 없습니다.');
   const map={};
+  const arrivalGroups=new Map();
+  const touched=new Map();
+  let arrivingAt='';
+  const touch=bucket=>{
+    if((arrivalGroups.has(bucket) || arrivingAt===bucket.stockLocation) && !touched.has(bucket))touched.set(bucket,allocationOf(bucket));
+    return bucket;
+  };
   const rawShipmentSites=new Set();
   const rawSiteKey=(id,location)=>JSON.stringify([id,stockLocationKey(location)]);
   // 박스수는 중량과 독립적인 장부다. 과거 미기록분을 0박스로 추정하지 않는다.
@@ -226,7 +372,7 @@ function calculate(transactions, options={}){
     if(!map[key].origin && origin) map[key].origin = normalizeOriginName(origin);
     if(!map[key].proddate && stockProddate) map[key].proddate = stockProddate;
     if(!map[key].stockLocation) map[key].stockLocation = loc;
-    return map[key];
+    return touch(map[key]);
   };
 
   const applyBucketProductMeta = (bucket, row) => {
@@ -246,7 +392,7 @@ function calculate(transactions, options={}){
     return bucket;
   };
 
-  const txnDay=t=>cutoff?stockLedgerDateKey(t.date):String(t.date||'').replace(/\//g,'-');
+  const txnDay=t=>cutoff?stockLedgerDateKey(t.date):normProdDate(t.date);
   const sourceDayKey=(t,date)=>JSON.stringify([Boolean(t.stockRowId),String(t.stockRowId || t.lot || ''),date]);
   const isReceipt=t=>t.type==='입고'||t.type==='생산입고';
   const isRawShipment=t=>t.type==='출고' && t.stockRowId && (t._erpRawOutbound===true || t.erpRawOutbound===true);
@@ -317,7 +463,8 @@ function calculate(transactions, options={}){
     group.positions.forEach((position,index)=>{stockTxns[position]=ordered[index];});
   }
 
-  stockTxns.forEach(({t})=>{
+  const packagesAt=new Map();
+  stockTxns.flatMap(packagePostings).forEach(({t,date})=>{
     if(t._pdaProvisional === true) return;
     const lot = String(t.lot||'');
     const product = String(t.product||'').trim();
@@ -333,11 +480,22 @@ function calculate(transactions, options={}){
     const matchesRow = s => String(s.stockRowId || '') === stockRowId;
     const site=rawSiteKey(stockRowId,stockLocation);
     if(isRawShipment(t)) rawShipmentSites.add(site);
+    touched.clear();
+    arrivingAt=t.type==='재고이동' ? normalizeStockLocation(t.toLocation) : '';
+    const day=stockLedgerDateKey(date);
+    const from=t.type==='재고이동' ? normalizeStockLocation(t.fromLocation || stockLocation) : stockLocation;
+    const ids=packageIds(t);
+    const last=ids.map(id=>packagesAt.get(id)).filter(entry=>entry?.stockRowId===stockRowId && entry.location===from);
+    const packageArrival=last.length && last.length===ids.length && last.every(entry=>entry.date===last[0].date) ? last[0].date : undefined;
+    // A scanned box identifies the physical stock even if an older manual form
+    // attached a broader source-row selection to the shipment instruction.
+    const selection=packageArrival ?? selectedArrival(t);
 
     if(t.type==='박스기준'){
       const baselineKey = stockMapKey(product, lot, unitPrice, t.origin, packunit, stockProddate, stockLocation, stockRowId);
       const bucket = map[baselineKey];
       if(bucket){
+        touch(bucket);
         const baseline = parseOptionalBoxCount(t.boxCountAfter);
         if(baseline !== null && !Number.isNaN(baseline)) bucket.stockBoxes = baseline;
       }
@@ -368,6 +526,8 @@ function calculate(transactions, options={}){
         const receiptDate = stockLedgerDateKey(t.date);
         if(receiptDate && (!bucket.inboundDate || receiptDate < bucket.inboundDate)) bucket.inboundDate = receiptDate;
       }
+      const receiptDay=stockLedgerDateKey(t.date);
+      if(receiptDay && (!bucket.originalInboundDate || receiptDay<bucket.originalInboundDate))bucket.originalInboundDate=receiptDay;
       applyStockBoxes(bucket, t.boxCount);
       if(unitPrice > 0 && weight > 0){
         bucket.total_in_amount += unitPrice * weight;
@@ -397,7 +557,11 @@ function calculate(transactions, options={}){
       const tolerance = pdaTransfer || t.transferBatchId ? 0.005 : 0.01;
       let remaining = weight;
       const movedBuckets = [];
-      const exactSource = !stockRowId && t.transferBatchId && t.transferSourceLedgerKey;
+      let exactSource = !stockRowId && t.transferSourceLedgerKey;
+      const selected=selectedArrival(t);
+      if(exactSource && selected && exactSource.endsWith('|arrival|'+selected)){
+        exactSource=exactSource.slice(0,-('|arrival|'+selected).length);
+      }
       let candidates = (exactSource ? [map[exactSource]].filter(Boolean) : Object.values(map))
         .filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(fromLocation) : sameStockIdentity(s, product, lot, origin, packunit, movePrice, stockProddate, fromLocation)))
         .filter(s=>s.stock>tolerance)
@@ -405,6 +569,7 @@ function calculate(transactions, options={}){
       candidates.forEach(s=>{
         if(remaining <= 0) return;
         const moved = Math.min(remaining, Math.max(0, s.stock));
+        touch(s);
         s.total_adjust -= moved;
         s.stock -= moved;
         movedBuckets.push(s);
@@ -425,6 +590,8 @@ function calculate(transactions, options={}){
       applyBucketProductMeta(dest, t);
       const receiptDates = [dest.inboundDate,...movedBuckets.map(s=>s.inboundDate)].filter(Boolean).sort();
       if(receiptDates.length) dest.inboundDate = receiptDates[0];
+      const originalReceiptDates=[dest.originalInboundDate,...movedBuckets.map(s=>s.originalInboundDate)].filter(Boolean).sort();
+      if(originalReceiptDates.length)dest.originalInboundDate=originalReceiptDates[0];
       const movedProductionDate = movedBuckets[0]?.factoryProductionDate;
       if(movedProductionDate && movedBuckets.every(s=>s.factoryProductionDate===movedProductionDate)){
         dest.factoryProductionDate = movedProductionDate;
@@ -447,7 +614,12 @@ function calculate(transactions, options={}){
       let remaining = weight;
       const usedBuckets = [];
       const origin = normalizeOriginName(t.origin||'');
-      let candidates = Object.values(map).filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(stockLocation) : sameStockIdentity(s, product, lot, origin, packunit, '', '', stockLocation)));
+      const sourcePrice=t.stockUnitPrice ?? t.sourceStockPrice ?? t.stockPrice ?? (t.type==='사용' ? unitPrice : 0);
+      // Legacy picker keys encode fields in a different order. Resolve a new
+      // explicit selection from its exact receipt fields before applying FIFO.
+      const chosenSource=selection!==undefined && !stockRowId
+        ? map[stockMapKey(product,lot,sourcePrice,origin,packunit,stockProddate,stockLocation)] : undefined;
+      let candidates = chosenSource ? [chosenSource] : Object.values(map).filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(stockLocation) : sameStockIdentity(s, product, lot, origin, packunit, '', '', stockLocation)));
       candidates = candidates.filter(s=>s.stock>0.01);
       const preferredStockPrice = selectedStockPrice || (t.type==='사용' ? unitPrice : 0);
       if(stockProddate){
@@ -469,6 +641,7 @@ function calculate(transactions, options={}){
       candidates.forEach(s=>{
         if(remaining <= 0) return;
         const used = Math.min(remaining, Math.max(0, s.stock));
+        touch(s);
         if(t.type==='출고') s.total_out += used;
         else s.total_use += used;
         s.stock -= used;
@@ -476,7 +649,7 @@ function calculate(transactions, options={}){
         remaining -= used;
       });
       if(remaining > 0.01){
-        const fallback = ensureBucket(product, lot, origin, t.type==='사용' ? unitPrice : (selectedStockPrice || 0), packunit, stockProddate, stockLocation, stockRowId);
+        const fallback = chosenSource ? touch(chosenSource) : ensureBucket(product, lot, origin, t.type==='사용' ? unitPrice : (selectedStockPrice || 0), packunit, stockProddate, stockLocation, stockRowId);
         applyBucketProductMeta(fallback, t);
         if(t.type==='출고') fallback.total_out += remaining;
         else fallback.total_use += remaining;
@@ -485,6 +658,17 @@ function calculate(transactions, options={}){
       }
       if(usedBuckets.length === 1 && remaining <= 0.01) applyStockBoxes(usedBuckets[0], t.boxCount, -1);
       else usedBuckets.forEach(s=>{ s.stockBoxes = null; });
+    }
+    for(const [bucket,before] of touched)allocateArrivals(arrivalGroups,before,bucket,t,day,selection);
+    if(arrivingAt && !ids.length && packagesAt.size){
+      // Older grouped or manual transfers did not identify which boxes moved.
+      for(const [id,entry] of packagesAt){
+        if(entry.stockRowId===stockRowId && entry.location===from)packagesAt.delete(id);
+      }
+    }
+    for(const id of ids){
+      if(arrivingAt || isReceipt(t))packagesAt.set(id,{stockRowId,location:arrivingAt || stockLocation,date:arrivingAt ? day : ''});
+      else if(t.type==='출고' || t.type==='사용')packagesAt.delete(id);
     }
   });
   const productionOrigins = new Map();
@@ -532,6 +716,19 @@ function calculate(transactions, options={}){
     if(bucket.brand===undefined) bucket.brand='';
     if(bucket.grade===undefined) bucket.grade='';
   });
+  for(const [baseKey,bucket] of Object.entries(map)){
+    const slices=arrivalGroups.get(bucket);
+    if(!slices){
+      bucket.stockArrivalDate='';
+      continue;
+    }
+    delete map[baseKey];
+    for(const [arrival,quantities] of slices){
+      map[arrivalKey(baseKey,arrival)]={...bucket,...quantities,stockArrivalDate:arrival,
+        stock:Math.abs(quantities.stock)<0.000001 ? 0 : quantities.stock,
+        inboundDate:arrival || bucket.originalInboundDate || bucket.inboundDate || ''};
+    }
+  }
   return map;
 }
 
@@ -554,5 +751,5 @@ function summarize(items){
     totalAmount:items.reduce((sum,row)=>sum+Math.round((Number(row.stock)||0)*(Number(row.price)||0)),0)
   };
 }
-root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey});
+root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey});
 })(globalThis);

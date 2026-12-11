@@ -178,10 +178,10 @@
   </main>
 
   <script src="stock-locations.js?v=20261201"></script>
-  <script src="stock-ledger.js?v=20261203allstock1"></script>
+  <script src="stock-ledger.js?v=20261211arrival1"></script>
   <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
-  <script src="work-order-stock-groups.js?v=20261119allocation1"></script>
-  <script src="stock-receipt-view.js?v=20261123receiptdate1"></script>
+  <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
+  <script src="stock-receipt-view.js?v=20261211arrival1"></script>
   <script src="mobile-production.js?v=20261117receipt1"></script>
   <script>
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
@@ -335,7 +335,7 @@
         <div class="row-top"><div class="row-title">${text(row.product||'-')}</div><div class="row-value ${DBMTStockReceiptView.hasNegative(row)?'warning':''}">${qty(row.stock)}kg</div></div>
         <div class="meta"><span>${text(DBMTStockLocations.label(row.stockLocation))}</span><span>${text(row.origin||'-')}</span><span>LOT ${text(row.lot||'-')}</span>
           ${row.packunit?`<span>포장 ${text(row.packunit)}</span>`:''}
-          ${date?`<span>${row.factoryProductionDate?'생산':'입고'} ${text(date)}</span>`:''}
+          ${date?`<span>${row.stockArrivalDate?'지점 입고':row.factoryProductionDate?'생산':'입고'} ${text(date)}</span>`:''}
           ${row.price?`<span>${money(row.price)}원/kg</span>`:''}<span>박스수 ${DBMTStockReceiptView.boxText(row.stockBoxes,'미기록')}</span>
           ${row.stockNote?`<span>비고 ${text(row.stockNote)}</span>`:''}${DBMTStockReceiptView.hasNegative(row)?'<span>재고 부족 · 상세 확인</span>':''}
         </div>

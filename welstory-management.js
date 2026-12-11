@@ -212,7 +212,7 @@
       (usage.mode==='projected'?usage.days+'일 × 30일':'2개월')+' = '+qty(usage.monthly)+' kg/월';
     box.innerHTML='<div class="ws-list-head"><strong>'+esc(line.spec.trader+' · '+line.spec.material+' · '+detailTitle)+'</strong>'+btn('close-detail','닫기')+
       '</div>'+(formula?'<p class="ws-rule-scope">'+esc(formula)+'</p>':'')+'<div class="ws-table-wrap"><table'+(stock?' class="ws-stock-detail"':'')+'><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
-      rows.map(r=>'<tr>'+ (stock?[location(r),r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),'조회 중…','—',r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
+      rows.map(r=>'<tr>'+ (stock?[location(r),r.stockArrivalDate||r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),'조회 중…','—',r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
         [r.date,r.trader,lotText(r),r.stockNote||'—',number(r.boxCount),number(r.weight)+' kg']).map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+
       (rows.length?'':'<tr><td colspan="'+fields.length+'" class="ws-empty">해당 내역이 없습니다.</td></tr>')+'</tbody></table></div>'+
       (stock?'<p class="ws-rule-scope">수입육 선하증권번호·수입연월일은 <a href="https://www.meatwatch.go.kr/" target="_blank" rel="noopener noreferrer">미트워치</a>, 국내산 등급판정서 확인서번호·발급일자는 <a href="https://www.data.go.kr/data/15057101/openapi.do" target="_blank" rel="noopener noreferrer">축산물품질평가원</a>에서 조회합니다.</p>':'');

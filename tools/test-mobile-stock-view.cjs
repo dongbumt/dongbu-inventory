@@ -10,7 +10,7 @@ const fixture=[
   {...base,type:'생산입고',product:'가상 생산품',stockRowId:'A',stockNote:'3mm',weight:100,boxCount:10},
   {...base,type:'생산입고',product:'가상 생산품',stockRowId:'B',stockNote:'5mm',weight:60},
   {...base,type:'출고',product:'가상 생산품',stockRowId:'A',weight:20,boxCount:2,price:9000},
-  {...base,type:'재고이동',product:'가상 생산품',stockRowId:'A',weight:10,boxCount:1,fromLocation:'가공장',toLocation:'물류창고'},
+  {...base,type:'재고이동',date:'2026-10-16',product:'가상 생산품',stockRowId:'A',weight:10,boxCount:1,fromLocation:'가공장',toLocation:'물류창고'},
   {...base,type:'사용',product:'가상 생산품',stockRowId:'B',weight:70},
   {...base,type:'입고',product:'가상 소진품',lot:'QA-ZERO',weight:5},
   {...base,type:'출고',product:'가상 소진품',lot:'QA-ZERO',weight:5}
@@ -56,7 +56,8 @@ const fixture=[
     assert.doesNotMatch(rawText,/생산|2026-10-02/);
     const madeRows=await page.locator('#stock-list .row').filter({hasText:'가상 생산품'}).allInnerTexts();
     assert.equal(madeRows.length,3);
-    assert(madeRows.every(row=>row.includes('생산 2026-10-15')));
+    assert.equal(madeRows.filter(row=>row.includes('생산 2026-10-15')).length,2);
+    assert.equal(madeRows.filter(row=>row.includes('지점 입고 2026-10-16')).length,1);
     await page.screenshot({path:path.join(artifacts,'stock.png'),fullPage:true});
     await page.locator('#stock-search').fill('3mm');assert.equal(await page.locator('#stock-count').innerText(),'2항목');assert.match(await page.locator('#stock-summary').innerText(),/80kg/);
     await page.locator('#stock-search').fill('');await page.locator('#stock-location').selectOption('가공장');assert.match(await page.locator('#stock-summary').innerText(),/135kg/);

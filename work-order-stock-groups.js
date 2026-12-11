@@ -22,11 +22,11 @@
       const key=JSON.stringify([receipt.date,receipt.traderId,receipt.trader,receipt.labelProductId||receipt.productId,
         stock.product,stock.lot,Number(stock.price),Number(receipt.price),stock.stockLocation||'가공장',stock.origin,
         stock.packunit,stock.brand||receipt.brand,stock.factoryNo||receipt.factoryNo,stock.grade||receipt.grade,
-        receipt.storage,stock.stockNote,receipt.note,...extraIdentity(stock)].map(value=>text(value)));
+        receipt.storage,stock.stockNote,receipt.note,...(stock.stockArrivalDate?[stock.stockArrivalDate]:[]),...extraIdentity(stock)].map(value=>text(value)));
       let summary=groups.get(key);
       if(!summary){
         summary={...stock,key:'wo-receipt:'+encodeURIComponent(key),stockRowId:'',stock:0,stockBoxes:0,
-          proddate:'',inboundDate:receipt.date||stock.inboundDate||'',_workOrderStockRows:[]};
+          proddate:'',inboundDate:stock.stockArrivalDate||receipt.date||stock.inboundDate||'',_workOrderStockRows:[]};
         groups.set(key,summary);result.push(summary);
       }
       summary._workOrderStockRows.push(stock);

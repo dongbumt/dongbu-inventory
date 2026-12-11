@@ -38,6 +38,7 @@ var userTransactions=${JSON.stringify(tx)},transactions=[...userTransactions],EX
 var bulkOutboundStockOptionsCacheMap=null,bulkOutboundStockOptionsCacheRows=null,bulkOutboundShipmentOptionsSource=null,bulkOutboundShipmentOptionsCache=null,notices=[];
 function getTMoveFromLocation(){return ''}
 function autoFillTxnPrice(){}
+function onTxnTraderSearch(){}
 function ensureOutProductOption(){}
 function toast(message){notices.push(message)}
 ${ledger}
@@ -49,10 +50,17 @@ const context=vm.createContext({});context.window=context;vm.runInContext(setup,
 const rows=Object.values(context.getStockMap());
 const find=(id,place='가공장')=>rows.find(r=>r.stockRowId===id&&r.stockLocation===place);
 assert.equal(find('raw1').inboundDate,'2026-10-10');assert.equal(find('raw2').inboundDate,'2026-10-11');assert.equal(find('raw3').inboundDate,'2026-10-12');
-assert.equal(find('raw1','물류창고').inboundDate,'2026-10-10','A transfer keeps the original receipt date');
+assert.equal(find('raw1','물류창고').inboundDate,'2026-10-16','The warehouse received the stock on the transfer date');
+assert.equal(find('raw1','물류창고').originalInboundDate,'2026-10-10');
 assert.equal(find('raw1').proddate,'2026-09-01','Receipt dates do not overwrite manufacturing dates');
 assert.equal(context.stockPickerDisplayDate(find('prod')),'2026-10-14');
-assert.ok(rows.filter(r=>r.product==='가상 과거 원료').every(r=>r.inboundDate==='2026-10-03'),'Unsplit historical aggregates use the earliest known receipt');
+const producedMove={...tx.find(t=>t.id==='prod'),type:'재고이동',id:'move-produced',date:'2026-10-17',
+  fromLocation:'가공장',toLocation:'물류창고(한국푸드)',weight:10,boxCount:1};
+const producedArrival=Object.values(context.DBMTStockLedger.calculate([...tx,producedMove]))
+  .find(s=>s.stockRowId==='prod' && s.stockLocation===context.normalizeStockLocation(producedMove.toLocation));
+assert.equal(context.stockPickerDisplayDate(producedArrival),'2026-10-17');
+assert.equal(producedArrival.proddate,'2026-10-14');
+assert.ok(rows.filter(r=>r.product==='가상 과거 원료').every(r=>r.inboundDate===(r.stockLocation==='가공장'?'2026-10-03':'2026-10-16')),'Legacy originals retain their earliest receipt, transfers retain their arrival date');
 const unpadded=Object.values(context.DBMTStockLedger.calculate([{...base,type:'입고',date:'2026-09-06',price:900,weight:5},{...base,type:'입고',date:'2026/9/3',price:900,weight:10}]));
 assert.equal(unpadded[0].inboundDate,'2026-09-03','Historical unpadded dates are normalized before choosing the earliest receipt');
 const before=JSON.stringify(context.userTransactions),keys=Object.keys(context.getStockMap()).sort();
@@ -61,6 +69,42 @@ const changed=Object.values(context.getStockMap());assert.deepEqual(Object.keys(
 for(const row of changed){const original=rows.find(r=>r.stockRowId===row.stockRowId&&r.stockLocation===row.stockLocation&&r.product===row.product);assert.equal(row.stock,original.stock);assert.equal(row.price,original.price);assert.equal(row.stockBoxes,original.stockBoxes)}
 context.userTransactions[0].date='2026-10-10';context._stockMapCache=null;
 assert.equal(JSON.stringify(context.userTransactions),before,'Read-only display metadata never writes source transactions');
+
+async function checkReturnArrival(page){
+  const first={...base,product:'QA 왕복 원료',stockRowId:'round-trip',id:'round-trip',date:'2026-12-06',type:'입고',
+    _pdaAction:'receive',_pdaRawRequestId:'qa-receive',price:7300,weight:500,boxCount:50};
+  const outward={...base,product:first.product,stockRowId:first.id,id:'to-warehouse',date:'2026-12-08',type:'재고이동',
+    fromLocation:'가공장',toLocation:'물류창고(한국푸드)',weight:200,boxCount:20,stockUnitPrice:7300};
+  const back={...outward,id:'to-plant',date:'2026-12-10',fromLocation:outward.toLocation,toLocation:outward.fromLocation,
+    stockArrivalDate:outward.date};
+  await page.evaluate(rows=>{
+    closeTxnStockPicker(false);userTransactions=rows;transactions=[...rows];_stockMapCache=null;_editTxnId=null;
+    for(const field of ['t-stock-key','t-weight','t-box-count'])document.getElementById(field).value='';
+    document.getElementById('t-type').value='출고';
+    openTxnStockPicker('QA 왕복 원료');document.getElementById('tsp-search-location').value='가공장';renderTxnStockPicker(true);
+  },[first,outward,back]);
+  const visible=page.locator('#tsp-result-body tr[data-tsp-index]');
+  assert.deepEqual(await visible.evaluateAll(rows=>rows.map(r=>[r.cells[4].textContent,r.cells[7].textContent.trim()])),
+    [['2026-12-06','300.00 KG'],['2026-12-10','200.00 KG']]);
+  await page.locator('#tsp-search-all').fill('2026-12-10');await page.locator('#tsp-confirm').click();
+  assert.equal(await page.locator('#t-weight').inputValue(),'200.00');assert.equal(await page.locator('#t-box-count').inputValue(),'20');
+  await page.addScriptTag({content:fs.readFileSync(path.join(root,'raw-outbound-form.js'),'utf8')});
+  await page.addScriptTag({content:[
+    source('workOrderStockBoxes'),source('workOrderStockSnapshot'),source('buildBulkOutboundTransactions'),
+    "function makeAppId(){return 'qa-ship-return'} function nationalPartNameForCode(){return ''} function normalizeLabelProductTaxType(){return '면세'}"
+  ].join('\n')});
+  const result=await page.evaluate(()=>{
+    const stocks=DBMTRawOutboundForm.shipmentOptions(bulkOutboundStockOptions(),userTransactions,getStockMap());
+    const returned=stocks.find(s=>s.key===document.getElementById('t-stock-key').value);
+    const snapshot=workOrderStockSnapshot(returned);
+    const balance=new Map([[bulkOutboundSourceKey(returned),{isPdaRaw:true,bookWeight:500,bookBoxes:50}]]);
+    const [sale]=buildBulkOutboundTransactions([{stockInfo:returned,price:9500,weight:50,boxCount:5,trader:'QA'}],'2026-12-11',balance);
+    const inventory=Object.values(DBMTStockLedger.calculate([...userTransactions,sale])).filter(s=>s.stock>0 && s.stockLocation==='가공장');
+    return {date:snapshot.stockArrivalDate,id:snapshot.stockRowId,saleDate:sale.stockArrivalDate,
+      balances:inventory.map(s=>[s.inboundDate,s.stock,s.stockBoxes]).sort()};
+  });
+  assert.deepEqual(result,{date:back.date,id:first.id,saleDate:back.date,balances:[['2026-12-06',300,30],['2026-12-10',150,15]]});
+}
 
 async function checkBulkOutboundChoices(page){
   await page.evaluate(rows=>{
@@ -148,6 +192,11 @@ async function checkKeyboardStockVisibility(page){
   },receipts);
   const input=page.locator('#bulk-outbound-tbody .bulk-out-stock-input').first();
   const search=page.locator('#tsp-search-all');
+  async function openFromKeyboard(){
+    await input.press('F4');
+    await page.waitForFunction(()=>document.activeElement===document.getElementById('tsp-search-all') &&
+      !document.getElementById('txn-stock-picker-modal').classList.contains('hidden'));
+  }
   async function assertVisible(lot){
     const selected=page.locator('#tsp-result-body tr[aria-selected="true"]');
     assert.equal(await selected.locator('.txn-stock-picker-lot').textContent(),lot);
@@ -161,12 +210,15 @@ async function checkKeyboardStockVisibility(page){
     assert(bounds.top>=bounds.headerBottom-1 && bounds.bottom<=bounds.viewportBottom+1,
       'Entire selected row '+lot+' should be visible below the sticky header: '+JSON.stringify(bounds));
   }
-  await input.press('F4');
+  await openFromKeyboard();
   await search.fill('KEY-');
   for(let i=1;i<receipts.length;i++)await search.press('ArrowDown');
   await assertVisible('KEY-24');
   await search.press('Enter');
-  await input.press('F4');
+  // Confirm returns focus to the trader field on the next animation frame.
+  await page.waitForFunction(()=>document.activeElement===document.querySelector('#bulk-outbound-tbody .bulk-out-trader') &&
+    document.getElementById('txn-stock-picker-modal').classList.contains('hidden'));
+  await openFromKeyboard();
   await assertVisible('KEY-24');
   for(let i=1;i<receipts.length;i++)await search.press('ArrowUp');
   await assertVisible('KEY-01');
@@ -476,6 +528,7 @@ async function checkProductionInputChoices(page){
     await checkBulkOutboundChoices(page);
     await checkKeyboardStockVisibility(page);
     await checkPdaBulkOutbound(browser);
+    await checkReturnArrival(page);
     assert.deepEqual(errors,[]);
     console.log('PASS: separate raw receipt dates, preserved production dates/identities, transfers, legacy aggregates, unknown dates, date search, raw selection weight/boxes and fully consumed edit restoration');
     console.log('Artifacts: '+artifacts);

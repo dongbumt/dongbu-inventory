@@ -165,7 +165,8 @@ function testLogic() {
     weight:5,boxCount:1,_serverAudit:{savedAt:'2026-09-14T03:00:00Z'}};
   pdaTransfer.userTransactions=[pdaReturn,warehouseReceipt,factoryShipment,stagedTransfer];
   pdaTransfer.invalidateStockMap();
-  assert.deepEqual([row(pdaTransfer,'warehouse-source','물류창고').stock,row(pdaTransfer,'warehouse-source','물류창고').stockBoxes],[15,3]);
+  const warehouseReturnRows=buckets(pdaTransfer).filter(s=>s.stockRowId==='warehouse-source' && s.stockLocation==='물류창고');
+  assert.deepEqual(Array.from(warehouseReturnRows,s=>[s.stockArrivalDate,s.stock,s.stockBoxes]).sort(),[['',10,2],['2026-09-14',5,1]]);
   assert.deepEqual([row(pdaTransfer,'warehouse-source').stock,row(pdaTransfer,'warehouse-source').stockBoxes],[0,0]);
 
   const finishedReceipt={...incoming('finished-transfer',20,''),date:'2026-09-14',boxCount:4,
@@ -291,7 +292,7 @@ function testPublicStockPresentation() {
   const stockReport = fs.readFileSync(path.join(repo, 'stock-report.js'), 'utf8');
   const mobileAdmin = fs.readFileSync(path.join(repo, 'mobile-admin.html'), 'utf8');
 
-  assert.match(pickerColumns, /: '<th>품목명<\/th><th>브랜드<\/th><th>이력번호<\/th>/,
+  assert.match(pickerColumns, /: ['`]<th>품목명<\/th><th>브랜드<\/th><th>이력번호<\/th>/,
     'The normal transaction stock picker shows brand instead of package unit');
   assert.match(pickerRows, /<td>\$\{htmlEscape\(meta\.brand \|\| '-'\)\}<\/td>/,
     'The normal transaction stock picker renders the selected stock brand');

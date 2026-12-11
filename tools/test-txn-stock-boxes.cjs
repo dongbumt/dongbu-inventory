@@ -31,7 +31,7 @@ field('tsp-result-head').closest = () => table;
 
 const stockA = {key:'A',product:'돈등심',lot:'LOT-A',origin:'국내산',packunit:'5KG',
   proddate:'2026-10-08',price:1000,stockLocation:'가공장',stock:100,stockBoxes:12};
-const stockB = {...stockA,key:'B',lot:'LOT-B',stock:45,stockBoxes:null};
+const stockB = {...stockA,key:'B',lot:'LOT-B',stock:45,stockBoxes:null,stockArrivalDate:'2026-12-08'};
 const context = {
   document:{getElementById:id=>elements.get(id)||null,querySelectorAll:()=>[],querySelector:()=>null},
   stocks:[stockA,stockB],editTxn:null,txnStockPickerRows:[],txnStockPickerIndex:-1,
@@ -164,7 +164,7 @@ assert.equal(elements.get('prod-in-box-count-1').value,'','Unknown box stock sta
 confirmProductionStock(stockC);
 assert.equal(elements.get('prod-in-box-count-1').value,'0','Recorded zero is filled');
 context.renderProdInputStockSuggestions(1);
-assert.match(elements.get('prod-in-results-1').innerHTML, /"A","","",12\)/);
-assert.match(elements.get('prod-in-results-1').innerHTML, /"B","","",null\)/);
+assert.match(elements.get('prod-in-results-1').innerHTML, /"A","","",12,""\)/);
+assert.match(elements.get('prod-in-results-1').innerHTML, /"B","","",null,"2026-12-08"\)/);
 
 console.log('PASS: bulk outbound stock order, stock picker box display and autofill');

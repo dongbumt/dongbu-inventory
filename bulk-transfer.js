@@ -120,8 +120,8 @@
       .map(([key,stock])=>({
         ...stock, key,
         sourceStockKey:bulkOutboundKeyFromValues(stock.product,stock.lot,stock.origin,stock.packunit,
-          stock.proddate,stock.price,stock.stockLocation,stock.stockRowId),
-        transferSourceLedgerKey:stock.stockRowId ? '' : key
+          stock.proddate,stock.price,stock.stockLocation,stock.stockRowId,stock.stockArrivalDate),
+        transferSourceLedgerKey:key
       }))
       .sort((a,b)=>String(a.product).localeCompare(String(b.product),'ko') ||
         String(a.lot||'').localeCompare(String(b.lot||''),'ko') ||
@@ -160,7 +160,7 @@
         const dated=datedMap[stock.key];
         result.stocks.set(stock.key,{...stock,currentWeight:stock.stock,currentBoxes:stock.stockBoxes,
           stock:dated?.stock ?? 0,stockBoxes:dated ? dated.stockBoxes : 0,
-          transferReceiptDate:receiptDates.get(stock.stockRowId || stock.key) || stock.inboundDate || ''});
+          transferReceiptDate:stock.stockArrivalDate || receiptDates.get(stock.stockRowId || stock.key) || stock.inboundDate || ''});
       }
     }catch(error){
       result.error=error.message;

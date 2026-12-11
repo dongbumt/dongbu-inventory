@@ -10,6 +10,7 @@ import psycopg
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = next((ROOT / 'supabase/migrations').glob('*_pda_dongbu_warehouse_transfers.sql'))
+ARRIVAL_BOXES_MIGRATION = next((ROOT / 'supabase/migrations').glob('*_pda_transfer_arrival_boxes.sql'))
 
 
 def transfer_checks(conn, fixture):
@@ -72,6 +73,7 @@ def transfer_checks(conn, fixture):
         '재고이동', '물류창고', '가공장', Decimal('4400'), Decimal('56.46'))
     raw = conn.execute('select raw from public.transactions where id=%s', (tx_id,)).fetchone()[0]
     assert raw['stockRowId'] == source and raw['boxCount'] == 3 and raw['_pdaAction'] == 'transfer' and raw['_serverAudit']['savedAt']
+    assert raw['_pdaRawBoxes'] == [dict(id=item['id'], weight=item['weight']) for item in result['items']]
     assert conn.execute("select count(*) from public.transactions where raw->>'stockRowId'=%s and type='입고' and deleted_at is null", (source,)).fetchone()[0] == 1
     assert conn.execute("select count(*) from pda_private.raw_events where batch_id=%s and action='transfer' and transaction_id=%s", (request, tx_id)).fetchone()[0] == 3
     assert conn.execute("select array_agg(action) from public.change_logs where entity='PDA 원료육' and entity_id=%s", (str(request),)).fetchone()[0] == ['재고이동']
@@ -247,6 +249,7 @@ with psycopg.connect('', sslmode='require', connect_timeout=20, application_name
         connection.execute("set local statement_timeout='60s'")
         if os.environ.get('DBMT_PDA_TRANSFER_DEPLOYED') != '1':
             connection.execute(MIGRATION.read_text(encoding='utf-8-sig'))
+            connection.execute(ARRIVAL_BOXES_MIGRATION.read_text(encoding='utf-8-sig'))
         path = ROOT / 'tools/check-pda-receipts-db.py'
         tree = ast.parse(path.read_text(encoding='utf-8-sig'))
         namespace = {'__file__': str(path)}
