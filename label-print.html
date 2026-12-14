@@ -1490,7 +1490,7 @@
         }
         if(!res.ok||!result?.ok||result.traceNo!==traceNo) throw new Error(result?.error||'이력번호를 조회하지 못했습니다.');
         const names=DBMTWorkOrderBlend.normalizeSlaughterhouses(result.slaughterHouses);
-        if(names.length!==1) throw new Error(names.length?'도축장이 여러 곳입니다.':'도축장 정보가 없습니다.');
+        if(!names.length) throw new Error('도축장 정보가 없습니다.');
         // Keep the verified result only for the lifetime of this loaded order.
         order.porkSlaughterhouses={...order.porkSlaughterhouses,[traceNo]:names[0]};
         setStatus('도축장 확인 완료 · '+names[0],'ok');

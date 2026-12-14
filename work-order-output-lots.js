@@ -25,15 +25,15 @@
     const field={row,input,request:null};
     function showNames(names){
       list.replaceChildren();
-      if(names.length===1){
-        input.value=names[0];
-        status.textContent='조회된 도축장명을 입력했습니다.';
-        refreshWorkOrderPreview();
-      }else{
-        for(const name of names)list.append(new Option(name,name));
-        status.textContent=names.length?'여러 도축장이 조회되었습니다. 원물 서류를 확인하고 목록에서 선택하거나 직접 입력해주세요.':
-          '조회된 도축장명이 없습니다. 원물 라벨이나 입고 서류를 확인해 입력해주세요.';
+      if(!names.length){
+        status.textContent='조회된 도축장명이 없습니다. 원물 라벨이나 입고 서류를 확인해 입력해주세요.';
+        return;
       }
+      input.value=names[0];
+      if(names.length>1)for(const name of names)list.append(new Option(name,name));
+      status.textContent=names.length>1?
+        `첫 번째 도축장을 입력했습니다. 조회 순서 · ${names.join(' / ')}`:'조회된 도축장명을 입력했습니다.';
+      refreshWorkOrderPreview();
     }
     async function lookup(){
       const sessionToken=typeof DBMTAuth==='object'?DBMTAuth.getSessionToken():'';

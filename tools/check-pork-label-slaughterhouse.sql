@@ -45,7 +45,7 @@ begin
     (fixture||'A','2026-12-14','입고','원료A',trace_a,5,
       jsonb_build_object('stockRowId',fixture||'A','livestockSlaughterHouses','입고A')),
     (fixture||'B','2026-12-14','입고','원료B',trace_b,5,
-      jsonb_build_object('stockRowId',fixture||'B','livestockSpecies','pig','livestockSlaughterHouses','입고B / 입고B')),
+      jsonb_build_object('stockRowId',fixture||'B','livestockSpecies','pig','livestockSlaughterHouses','입고B / 입고A / 입고B')),
     (fixture||'C','2026-12-14','입고','원료C',trace_b,3,
       jsonb_build_object('stockRowId',fixture||'C','livestockSlaughterHouses','다른 이력번호'));
 
@@ -88,8 +88,14 @@ begin
   perform label_print_private.validate_blend_label_snapshot(snap,snap||'{"product":"우민찌(지방15%)"}');
   perform pg_temp.reject_pork_snapshot(snap,snap||'{"product":"우민찌(지방15%)","slaughterhouseName":"다른곳"}','한우지방');
 
-  update public.transactions set raw=raw||'{"livestockSlaughterHouses":"입고B / 입고D"}' where id=fixture||'B';
-  assert jsonb_array_length(public.dbmt_label_pork_trace(pin,fixture,trace_b)->'slaughterHouses')=2;
+  -- Both new ledgers above used the first name, even though A sorts before B.
+  assert (select raw->>'livestockSlaughterHouses' from public.transactions where id=fixture||'B')='입고B / 입고A / 입고B';
+  perform pg_temp.reject_pork_snapshot(work_row,snap||'{"slaughterhouseName":"입고A"}','도축장명');
+  perform label_print_private.validate_blend_label_snapshot(
+    work_row||jsonb_build_object('porkSlaughterhouses',jsonb_build_object(trace_b,'입고A')),
+    snap||'{"slaughterhouseName":"입고A"}');
+  update public.transactions set raw=raw||'{"livestockSlaughterHouses":"입고D / 입고B"}' where id=fixture||'B';
+  assert public.dbmt_label_pork_trace(pin,fixture,trace_b)->'slaughterHouses'='["입고D"]';
   perform pg_temp.reject_pork_snapshot(work_row,snap,'도축장명');
   activelog:=activelog||'{"reprintCount":1}';
   res:=public.dbmt_label_print_save_logs_delta(pin,jsonb_build_array(activelog),fixture,

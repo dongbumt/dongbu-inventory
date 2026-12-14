@@ -23,8 +23,8 @@ async function testPorkOrder(page){
   await page.route('**/functions/v1/livestock-trace-lookup',async route=>{
     const payload=route.request().postDataJSON();
     requests.push(payload);
-    if(payload.permissionAction==='update')await gate;
-    await route.fulfill({json:{ok:true,traceNo:payload.traceNo,slaughterHouses:['조회 도축장']}});
+    if(payload.permissionAction==='update'&&payload.traceNo===lots[0])await gate;
+    await route.fulfill({json:{ok:true,traceNo:payload.traceNo,slaughterHouses:[' ',' 조회   도축장 ','가상 도축장']}});
   });
   await page.evaluate(lots=>{
     resetWorkOrderForm();
@@ -32,7 +32,7 @@ async function testPorkOrder(page){
       labelProducts.push({id:'qa-pig-'+index,name,kind:'제품',origin:'국내산',meattype:'돼지고기',storage:'냉장',grade:'1'}));
     window.transactions=[
       {type:'입고',lot:lots[0],stockRowId:'pig-0',livestockSlaughterHouses:['입고 도축장']},
-      {type:'입고',lot:lots[2],stockRowId:'pig-2',livestockSlaughterHouses:['가 도축장 / 나 도축장']}
+      {type:'입고',lot:lots[2],stockRowId:'pig-2',livestockSlaughterHouses:['(주)하늘 도축장 / 가상 공판장']}
     ];
     selectWorkOrderLabelProduct('qa-pig-0');
     lots.forEach((lot,i)=>{
@@ -52,17 +52,21 @@ async function testPorkOrder(page){
   assert.deepEqual(requests,[{sessionToken:'qa-personal-session',traceNo:lots[1],speciesHint:'pig',
     purpose:'work-order-slaughterhouse',permissionAction:'create'}]);
   await page.locator('#wo-output-lot-add').click();
-  assert.equal(await fields.last().inputValue(),'');
-  assert.equal(await page.locator('.wo-pork-field datalist option').count(),2);
-  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'Multiple candidates require manual confirmation');
-  await fields.last().fill('나 도축장');
+  assert.equal(await fields.last().inputValue(),'(주)하늘 도축장');
+  assert.deepEqual(await page.locator('.wo-pork-field').last().locator('datalist option').allTextContents(),
+    ['(주)하늘 도축장','가상 공판장']);
+  assert.match(await page.locator('.wo-pork-field small').nth(1).innerText(),/첫 번째.*조회 도축장 \/ 가상 도축장/);
+  assert.equal(await page.evaluate(lot=>collectWorkOrderForm().porkSlaughterhouses[lot],lots[2]),'(주)하늘 도축장');
+  await fields.last().fill('가상 공판장');
   await page.locator('[data-wo-output-default="1"]').check();
-  const expected={[lots[0]]:'입고 도축장',[lots[1]]:'조회 도축장',[lots[2]]:'나 도축장'};
+  const expected={[lots[0]]:'입고 도축장',[lots[1]]:'조회 도축장',[lots[2]]:'가상 공판장'};
   assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'입고 도축장');
   assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderForm()).slaughterhouseName),'조회 도축장');
   await page.evaluate(async()=>{await saveWorkOrder();editWorkOrder('qa-workorder');});
   assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().porkSlaughterhouses),expected);
   assert.equal(requests.length,1,'Opening a saved work order should use confirmed LOT names');
+  await page.locator('.wo-pork-field button').last().click();
+  await page.waitForFunction(()=>document.querySelectorAll('.wo-pork-field input')[2].value==='조회 도축장');
   await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'pork-work-order.png')});
   try{
     const call=page.waitForRequest(r=>r.url().endsWith('/livestock-trace-lookup'));
@@ -94,13 +98,13 @@ async function testPorkOrder(page){
   assert(await fields.first().isDisabled());
   assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null);
   assert.match(await page.evaluate(()=>alerts.at(-1)),/돼지 이력번호/);
-  console.log('PASS: exact pork products, receipt/API/ambiguous LOTs, saved names, manual override, first/default previews, additional products.');
+  console.log('PASS: exact pork products, first name in receipt/API order, saved names, manual override, first/default previews, additional products.');
 }
 
 async function testBlendOrder(page){
   const product='우민찌(지방15%)';
   const firstFat='009999999991',secondFat='009999999992',chuckLot='QA-US-LOT';
-  const slaughterhouseName='가상축산물공판장';
+  const slaughterhouseName='한우축산물공판장';
   const requests=[];
   let releaseFirst;
   const firstGate=new Promise(resolve=>{releaseFirst=resolve});
@@ -109,7 +113,7 @@ async function testBlendOrder(page){
     requests.push(payload);
     if(payload.traceNo===firstFat)await firstGate;
     await route.fulfill({json:{ok:true,traceNo:payload.traceNo,slaughterHouses:[
-      payload.traceNo===firstFat?'이전 선택 가상도축장':slaughterhouseName
+      '',payload.traceNo===firstFat?'이전 선택 가상도축장':slaughterhouseName,'가상축산물공판장'
     ]}});
   });
   await page.evaluate(({product,firstFat,secondFat,chuckLot})=>{
@@ -173,6 +177,7 @@ async function testBlendOrder(page){
     await (await firstResponse).finished();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await slaughterhouse.inputValue(),slaughterhouseName,'A late lookup for the previous fat lot cannot overwrite the current lot');
+    assert.match(await page.locator('#wo-blend-lookup-status').innerText(),/첫 번째.*한우축산물공판장 \/ 가상축산물공판장/);
     assert.deepEqual(requests,[firstFat,secondFat].map(traceNo=>({
       sessionToken:'qa-personal-session',traceNo,speciesHint:'cattle',permissionAction:'create',purpose:'work-order-slaughterhouse'
     })));
@@ -196,6 +201,13 @@ async function testBlendOrder(page){
     assert.equal(requests.length,2,'Editing restores saved slaughterhouse without an unnecessary lookup');
     assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),slaughterhouseName);
     assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).useSpec),'패티용 · 분쇄');
+    await page.evaluate(lot=>{
+      window.transactions=[{type:'입고',lot,stockRowId:'qa-fat-receipt-b',livestockSlaughterHouses:['호 도축장 / 가 도축장']}];
+      return lookupWorkOrderSlaughterhouse();
+    },secondFat);
+    assert.equal(await slaughterhouse.inputValue(),'호 도축장');
+    await page.evaluate(()=>lookupWorkOrderSlaughterhouse(true));
+    assert.equal(await slaughterhouse.inputValue(),slaughterhouseName);
     await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'blend-work-order.png')});
     console.log('PASS: blend stock filters, 85/15 targets and editable actual weights, scoped fat trace lookup, stale response protection, save and reopen.');
   }finally{releaseFirst();}

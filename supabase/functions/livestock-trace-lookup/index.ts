@@ -506,7 +506,8 @@ Deno.serve(async (req) => {
   });
   if (auditError) console.error("Livestock trace lookup audit failed", auditError.message);
 
-  if (kiosk && slaughterHouses.length === 1) {
+  // The kiosk records the first name in lookup order. Office forms retain all alternatives.
+  if (kiosk && slaughterHouses.length > 0) {
     const {data, error} = await serviceClient.rpc("dbmt_record_label_pork_trace", {
       p_work_order_id: workOrderId, p_trace_no: traceNo, p_slaughterhouse_name: slaughterHouses[0],
     });

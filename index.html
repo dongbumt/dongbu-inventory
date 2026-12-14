@@ -450,7 +450,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261214pork1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261214pork2','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -22629,14 +22629,14 @@ async function lookupWorkOrderSlaughterhouse(force=false){
   if(!workOrderBlendRecipe()||!field||!lot||field.dataset.fatLot!==lot)return;
   const status=document.getElementById('wo-blend-lookup-status');
   const applyResult=names=>{
-    if(names.length===1){
+    if(names.length){
       field.value=names[0];
-      status.textContent=`한우지방 이력번호 ${lot}의 도축장명을 입력했습니다.`;
+      status.textContent=names.length>1?
+        `첫 번째 도축장을 입력했습니다. 조회 순서 · ${names.join(' / ')}`:
+        `한우지방 이력번호 ${lot}의 도축장명을 입력했습니다.`;
       refreshWorkOrderPreview();
     }else{
-      status.textContent=names.length?
-        `조회된 도축장 ${names.join(' / ')} · 원물 서류에서 확인한 이름을 입력해주세요.`:
-        '조회된 도축장명이 없습니다. 원물 라벨이나 입고 서류를 확인해주세요.';
+      status.textContent='조회된 도축장명이 없습니다. 원물 라벨이나 입고 서류를 확인해주세요.';
     }
   };
   const blend=window.DBMTWorkOrderBlend;
@@ -23474,7 +23474,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261214pork1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261214pork2',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 
@@ -24394,10 +24394,10 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-notes.js?v=20261214shared1"></script>
 <script src="work-orders-sync.js?v=20261020manual1"></script>
 <script src="product-catalog-sync.js?v=20261106catalog1"></script>
-<script src="work-order-output-lots.js?v=20261214pork1"></script>
+<script src="work-order-output-lots.js?v=20261214pork2"></script>
 <script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>
-<script src="manual-label.js?v=20261214pork1"></script>
+<script src="manual-label.js?v=20261214pork2"></script>
 <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
 <script src="label-weight-split.js?v=20261201locations"></script>
 <script src="document-request-detail.js?v=20261026delivery1"></script>

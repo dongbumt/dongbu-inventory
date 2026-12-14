@@ -75,13 +75,13 @@
       if(!current())return;
       if(result?.traceNo&&global.DBMTWorkOrderBlend.normalizeTraceNo(result.traceNo)!==traceNo)throw Error('조회된 이력번호가 다릅니다.');
       const names=global.DBMTWorkOrderBlend.normalizeSlaughterhouses(result?.slaughterHouses);
-      if(names.length===1){
+      if(names.length){
         el('slaughterhouse').value=names[0];
-        status.textContent='조회한 도축장명이 라벨에 표시됩니다.';
+        status.textContent=names.length>1?
+          `조회된 ${names.length}곳 중 첫 번째 도축장을 선택했습니다. 필요하면 수정하세요. (${names.join(' / ')})`:
+          '조회한 도축장명이 라벨에 표시됩니다.';
       }else{
-        status.textContent=names.length?
-          `조회된 도축장 ${names.join(' / ')} · 원물 서류에서 확인한 이름을 입력해주세요.`:
-          '조회된 도축장이 없습니다. 원물 서류를 확인해 입력해주세요.';
+        status.textContent='조회된 도축장이 없습니다. 원물 서류를 확인해 입력해주세요.';
       }
     }catch(error){
       if(current())status.textContent=`조회 실패 · ${error.message||error} · 원물 서류를 확인해 입력해주세요.`;

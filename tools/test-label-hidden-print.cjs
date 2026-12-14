@@ -319,14 +319,22 @@ const server=http.createServer((req,res)=>{
     await loadOrder({...porkBase,id:'qa-search',product:'냉장돈등심(작업)',lot:lots[1],sourceStock:{lot:lots[1]}});
     await page.locator('#product-open').click();await page.locator('#product-search').fill('돈안심');
     await page.locator('[data-product="tenderloin"]').click();await page.locator('#product-apply').click();
-    traceHouses=['후보 1','후보 2'];
-    const beforeAmbiguous=[saves.length,innerSaves.length,await page.evaluate(()=>__requests.length)];
+    traceHouses=[];
+    const beforeEmpty=[saves.length,innerSaves.length,await page.evaluate(()=>__requests.length)];
     await page.locator('#print-btn').click();await page.waitForFunction(()=>!state.loading);
-    assert.match(await page.locator('#status').textContent(),/도축장이 여러 곳/);
-    assert.deepEqual([saves.length,innerSaves.length,await page.evaluate(()=>__requests.length)],beforeAmbiguous);
-    traceHouses=['검색 품목 도축장'];
-    await previewPork('outer',products[0].name,lots[1],traceHouses[0]);
-    await printPork('inner',products[0].name,lots[1],traceB,traceHouses[0]);
+    assert.match(await page.locator('#status').textContent(),/도축장 정보가 없습니다/);
+    assert.deepEqual([saves.length,innerSaves.length,await page.evaluate(()=>__requests.length)],beforeEmpty);
+    traceHouses=[' ','  한빛  도축장 ','가온 도축장'];
+    await previewPork('outer',products[0].name,lots[1],'한빛 도축장');
+    await printPork('inner',products[0].name,lots[1],traceB,'한빛 도축장');
+    const firstHousePrint=await printPork('outer',products[0].name,lots[1],traceB,'한빛 도축장');
+    await page.evaluate(trace=>{selectedOrder().porkSlaughterhouses[trace]='가온 도축장';renderAll();},traceB);
+    await page.evaluate(id=>reprintLog(id),firstHousePrint.id);
+    const firstHouseReprint=saves.at(-1).p_logs[0];
+    assert.equal(firstHouseReprint.reprintCount,1);
+    assert.equal(firstHouseReprint.code,firstHousePrint.code);
+    assert.deepEqual(firstHouseReprint.workOrderSnapshot,firstHousePrint.workOrderSnapshot);
+    checkLabel(await page.evaluate(()=>__requests.at(-1).text),products[0].name,lots[1],'한빛 도축장');
     assert.deepEqual(traceRequests.slice(1),[lookup('qa-search',traceB),lookup('qa-search',traceB)],'Only a confirmed lookup can be reused');
     await page.locator('#output-product-select').selectOption('');
     await page.locator('#print-btn').click();await page.waitForFunction(()=>!state.loading);
@@ -336,6 +344,6 @@ const server=http.createServer((req,res)=>{
     assert.match(await page.evaluate(()=>__requests.at(-1).text),/성별및등급:1등급/);
     assert.equal(traceRequests.length,3);
     assert.deepEqual(errors,[]);
-    console.log('PASS: legacy and searched products use kiosk trace lookup, ambiguous results block printing and unrelated pork retains its grade');
+    console.log('PASS: legacy and searched products use kiosk lookup, empty results block printing, first result survives reprints and unrelated pork retains its grade');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;server.close();});

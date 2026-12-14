@@ -113,11 +113,17 @@ async function run(){
   assert(!JSON.stringify(fresh.audit).includes(kiosk.pin));
   assert.deepEqual(fresh.rpc,[...fromOrder.rpc,{name:record,key:env.SUPABASE_SERVICE_ROLE_KEY,
     args:{p_work_order_id:kiosk.workOrderId,p_trace_no:pigA,p_slaughterhouse_name:'가상 공판장'}}]);
-  const mixed=await invoke({...kiosk,traceNo:lot},{names:{[pigA]:'서울 공판장',[pigB]:'평택 공판장'}});
-  expectNames(mixed,lot,['서울 공판장','평택 공판장']);
+  const names={[pigA]:'평택 공판장',[pigB]:'서울 공판장'};
+  for(const [payload,code] of [[office,'workorders'],[manual,'label']]){
+    const list=await invoke({...payload,traceNo:lot},{names,permissions:[menu(code)]});
+    expectNames(list,lot,['평택 공판장','서울 공판장']);
+  }
+  const mixed=await invoke({...kiosk,traceNo:lot},{names});
+  expectNames(mixed,lot,['평택 공판장']);
   assert(mixed.queries.some(([no,option])=>no===lot&&option===9));
   assert.deepEqual(mixed.queries.filter(([,option])=>option===3).map(([no])=>no).sort(),[pigA,pigB]);
-  assert.deepEqual(mixed.rpc.map(call=>call.name),[read],'Do not guess a slaughterhouse for a mixed lot');
+  assert.deepEqual(mixed.rpc.map(call=>call.name),[read,record]);
+  assert.equal(mixed.rpc[1].args.p_slaughterhouse_name,names[pigA],'Remember the first listed house, not the alphabetically first');
   const same=await invoke({...kiosk,traceNo:lot});
   expectNames(same,lot,['가상 공판장']);
   assert.deepEqual(same.rpc.map(call=>call.name),[read,record]);
@@ -125,14 +131,15 @@ async function run(){
   const partial=await invoke({...kiosk,traceNo:lot},{missing:pigB});
   assert.equal(partial.status,502);
   assert.deepEqual(partial.rpc.map(call=>call.name),[read],'A missing member must not result in a one-house match');
-  const joined=await invoke(kiosk,{names:{[pigA]:'도축장 A / 도축장 B'}});
-  expectNames(joined,pigA,['도축장 A','도축장 B']);
-  assert.deepEqual(joined.rpc.map(call=>call.name),[read]);
+  const joined=await invoke(kiosk,{names:{[pigA]:'도축장 B / 도축장 A'}});
+  expectNames(joined,pigA,['도축장 B']);
+  assert.deepEqual(joined.rpc.map(call=>call.name),[read,record]);
+  assert.equal(joined.rpc[1].args.p_slaughterhouse_name,'도축장 B');
   const wrongSpecies=await invoke(kiosk,{cattle:true});
   assert.equal(wrongSpecies.status,409);
   assert(!wrongSpecies.rpc.some(call=>call.name===record));
   const oldBlend=await invoke({...office,speciesHint:undefined},{permissions:[menu('workorders')],cattle:true});
   expectNames(oldBlend,pigA,['가상 공판장']);
-  console.log('PASS: limited pig lookup responses, menu and PIN checks, receipt reuse, single-name writes, bundle member identity and ambiguity.');
+  console.log('PASS: permissions, receipt reuse, ordered office results, first-house kiosk writes and bundle member identity.');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

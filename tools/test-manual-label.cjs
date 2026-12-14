@@ -282,11 +282,14 @@ const server=http.createServer((req,res)=>{
   assert.equal(await slaughterhouse.inputValue(),'','Changing fat LOT clears the displayed slaughterhouse');
   await lookup.click();
   await page.waitForFunction(()=>traceLookups.length===3);
-  await page.evaluate(()=>traceLookups[2].resolve({traceNo:'001000000073',slaughterHouses:['가상 도축장 A','가상 도축장 B']}));
-  await page.locator('#lbl-slaughterhouse-status').filter({hasText:/가상 도축장 A.*가상 도축장 B/}).waitFor();
-  assert.equal(await slaughterhouse.inputValue(),'','Ambiguous lookup requires confirmation');
-  await slaughterhouse.fill('가상 도축장 B');
-  await preview.locator('.dl-slaughterhouse-value').filter({hasText:'가상 도축장 B'}).waitFor();
+  await page.evaluate(()=>traceLookups[2].resolve({traceNo:'001000000073',slaughterHouses:[' ','  가상   도축장 Z ','가상 도축장 A','가상 도축장 Z']}));
+  const firstHouseStatus=page.locator('#lbl-slaughterhouse-status').filter({hasText:/2곳 중 첫 번째.*가상 도축장 Z.*가상 도축장 A/});
+  await firstHouseStatus.waitFor();
+  assert.equal(await slaughterhouse.inputValue(),'가상 도축장 Z','Use the first nonempty name in the original lookup order');
+  await preview.locator('.dl-slaughterhouse-value').filter({hasText:/^\s*가상 도축장 Z\s*$/}).waitFor();
+  await slaughterhouse.fill('가상 도축장 A');
+  await preview.locator('.dl-slaughterhouse-value').filter({hasText:/^\s*가상 도축장 A\s*$/}).waitFor();
+  assert.equal(await page.locator('#lbl-slaughterhouse-status').textContent(),'');
   await page.evaluate(()=>DBMTManualLabel.selectProduct('p-b'));
   assert(await fatLot.isHidden());assert(await slaughterhouse.isHidden());assert(await gradeField.isVisible());
   await preview.locator('.dl-grade-row').filter({hasText:'성별및등급'}).waitFor();
@@ -300,7 +303,7 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>DBMTManualLabel.selectProduct('dist-blend'));
   assert(await fatLot.isHidden());assert(await gradeField.isVisible());
   await preview.locator('.dl-grade-row').filter({hasText:'유통 전용 등급'}).waitFor();
-  console.log('PASS: blend manual labels keep fat trace separate; guarded lookup, stale results, confirmation, matching print artwork, and catalog isolation');
+  console.log('PASS: blend manual labels keep fat trace separate; guarded lookup, stale results, first result and manual edits, matching print artwork, and catalog isolation');
   await page.evaluate(()=>{
     DBMTManualLabel.reset();
     traceLookups.length=0;
@@ -343,9 +346,11 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>traceLookups[2].reject(Error('가상 조회 오류')));
   await page.locator('#lbl-slaughterhouse-status').filter({hasText:'가상 조회 오류'}).waitFor();
   await lookup.click();
-  await page.evaluate(()=>traceLookups[3].resolve({slaughterHouses:['가상 도축장 A','가상 도축장 B']}));
-  await page.locator('#lbl-slaughterhouse-status').filter({hasText:'가상 도축장 B'}).waitFor();
-  assert.equal(await slaughterhouse.inputValue(),'');
+  await page.evaluate(()=>traceLookups[3].resolve({slaughterHouses:['가상 도축장 Z / 가상 도축장 A']}));
+  await firstHouseStatus.waitFor();
+  assert.equal(await slaughterhouse.inputValue(),'가상 도축장 Z');
+  await preview.locator('.dl-slaughterhouse-value').filter({hasText:/^\s*가상 도축장 Z\s*$/}).waitFor();
+  await checkPorkPrint('냉장돈안심(작업)','1200-0000-0001','가상 도축장 Z');
   await slaughterhouse.fill('가상 도축장 A / 가상 도축장 B');
   await page.locator('#manual-label-print').click();
   assert.match(await page.evaluate(()=>alerts.at(-1)),/도축장 한 곳/);
@@ -361,7 +366,7 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>DBMTManualLabel.selectProduct('냉장돈등심(작업)'));
   assert(await slaughterhouse.isHidden()&&await gradeField.isVisible());
   await preview.locator('.dl-grade-row').filter({hasText:'가상 돈육 등급'}).waitFor();
-  console.log('PASS: two pork products use the label LOT, auto-lookup, retry, manual confirmation, late-response isolation, and matching preview/print.');
+  console.log('PASS: two pork products use the label LOT, auto-lookup, retry, first result and manual edits, late-response isolation, and matching preview/print.');
   await page.evaluate(()=>DBMTManualLabel.reset());
   assert.equal(await maker.inputValue(),'default');assert.equal(await page.locator('#lbl-manufacturer').inputValue(),'주식회사 동부엠티');
   console.log('PASS: manufacturer-specific license/phone/address, MT report blocking, distribution custom reports, no HACCP, master-refresh isolation, both paper sizes and default restoration');
