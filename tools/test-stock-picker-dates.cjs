@@ -29,13 +29,13 @@ const pdaReceipts=[
   pdaReceipt('regular',4,1,{_pdaRawRequestId:undefined,_pdaAction:undefined})
 ];
 const helpers=['parseAppNumber','normProdDate','priceKey','priceProductKey','samePriceText','samePriceProductText','normalizeOriginName','originKey','sameOriginText','normalizeStockLocation','stockLocationKey','getTxnStockLocation','stockPriceKey','stockDateKey','stockMapKey','sameStockIdentity','getStockMap','htmlEscape','jsArg','parseOptionalBoxCount','boxCountDisplay',
-  'bulkOutboundIdentityKey','bulkOutboundKeyFromValues','bulkOutboundStockOptions','bulkOutboundShipmentStockOptions',
+  'stockLedgerDateKey','outboundStockSnapshot','bulkOutboundIdentityKey','bulkOutboundKeyFromValues','bulkOutboundStockOptions','bulkOutboundShipmentStockOptions',
   'bulkOutboundSourceKey','bulkOutboundRawAvailability','bulkOutboundAvailableGroup','bulkOutboundSearchKey','bulkOutboundSearchText','bulkOutboundStockLabel','getEditingTransaction','stockOptionFromTransaction','sameBulkOutboundStockOption','outboundStockOptionsForEdit','availableStockForEdit','availableBoxesForEdit','getTxnStockSearchOptions','selectTxnStock','workOrderStockOptions','workOrderBlendRecipe'];
 const pickerStart=html.indexOf('let txnStockPickerRows ='),pickerEnd=html.indexOf('function selectTxnStock(',pickerStart);
 const setup=`
 ${fs.readFileSync(path.join(root,'stock-locations.js'),'utf8')}
 var userTransactions=${JSON.stringify(tx)},transactions=[...userTransactions],EXCEL_STOCK=[],labelProducts=[],STOCK_LOCATION_DEFAULT='가공장',STOCK_LOCATION_SECONDARY='물류창고',_stockMapCache=null,_editTxnId=null;
-var bulkOutboundStockOptionsCacheMap=null,bulkOutboundStockOptionsCacheRows=null,bulkOutboundShipmentOptionsSource=null,bulkOutboundShipmentOptionsCache=null,notices=[];
+var outboundSnapshotCache=null,bulkOutboundStockOptionsCacheMap=null,bulkOutboundStockOptionsCacheRows=null,bulkOutboundShipmentOptionsSource=null,bulkOutboundShipmentOptionsCache=null,notices=[];
 function getTMoveFromLocation(){return ''}
 function autoFillTxnPrice(){}
 function onTxnTraderSearch(){}
@@ -506,7 +506,11 @@ async function checkProductionInputChoices(page){
     await page.goto('https://dbmt-qa.invalid/');
     await page.evaluate(markup=>{const t=document.createElement('template');t.innerHTML=markup;document.body.append(t.content.querySelector('#txn-stock-picker-modal'));document.body.append(t.content.querySelector('#p-transactions'));},html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});await page.addScriptTag({content:setup});
-    await page.evaluate(()=>{document.getElementById('t-type').value='출고';openTxnStockPicker('가상 냉장돈안심');document.getElementById('tsp-search-location').value='가공장';renderTxnStockPicker(true)});
+    await page.evaluate(()=>{
+      document.getElementById('t-date').value=document.getElementById('bulk-out-date').value='2026-12-11';
+      document.getElementById('t-type').value='출고';openTxnStockPicker('가상 냉장돈안심');
+      document.getElementById('tsp-search-location').value='가공장';renderTxnStockPicker(true);
+    });
     assert.equal(await page.locator('#tsp-result-head th').nth(4).innerText(),'입고(생산)일');
     assert.deepEqual(await page.locator('#tsp-result-body tr').evaluateAll(nodes=>nodes.map(row=>row.cells[4].textContent)),['2026-10-10','2026-10-11','2026-10-12']);
     await page.screenshot({path:path.join(artifacts,'receipt-dates.png'),fullPage:true});

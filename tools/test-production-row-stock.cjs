@@ -93,7 +93,7 @@ function testSameDayStockOrder() {
 
   for(const count of [null, undefined, '']){
     setRows([...splits,{...shipment,boxCount:count},receipt]);
-    assertStock(source,422.78,null);
+    assertStock(source,422.78,54);
   }
   setRows([...splits,shipment,{...receipt,boxCount:null}]);
   assertStock(source,422.78,null);
@@ -200,7 +200,9 @@ function testLogic() {
   assert.equal(row(boxLedger, 'legacy-B').stockBoxes, null, 'Historical missing boxes stay unknown');
   assert.equal(row(boxLedger, 'boxes-A', '가공장', '2026-09-13').stockBoxes, 10);
   boxLedger.userTransactions.push(consume('boxes-A', 5)); boxLedger.invalidateStockMap();
-  assert.equal(row(boxLedger, 'boxes-A').stockBoxes, null, 'A later unrecorded movement makes only that location unknown');
+  assert.equal(row(boxLedger, 'boxes-A').stockBoxes, 7, 'A weight-only shipment keeps the previous box count');
+  boxLedger.userTransactions.push(consume('boxes-A', 5, '사용')); boxLedger.invalidateStockMap();
+  assert.equal(row(boxLedger, 'boxes-A').stockBoxes, null, 'Unrecorded production consumption still makes that location unknown');
   assert.equal(row(boxLedger, 'boxes-A', '물류창고').stockBoxes, 1);
 
   for (const notes of [['삼성웰스토리 / 3mm', '일반 / 5mm'], ['같은 비고', '같은 비고'], ['', '']]) {
@@ -285,7 +287,7 @@ function testLogic() {
 }
 
 function testPublicStockPresentation() {
-  const pickerColumns = section('function refreshTxnStockPickerColumns()', 'function refreshTxnStockPickerFilterOptions()');
+  const pickerColumns = section('function refreshTxnStockPickerColumns(', 'function refreshTxnStockPickerFilterOptions()');
   const pickerRows = section('function renderTxnStockPicker(', 'function syncTxnStockPickerSelection(');
   const pickerSummary = section('function syncTxnStockPickerSelection(', 'function setTxnStockPickerIndex(');
   const stockRender = section('function renderStock(){', 'function stockPersonalCan(');
@@ -324,13 +326,13 @@ async function testTransactionFlows(page, artifacts) {
     'outboundStockOptionsForEdit', 'availableStockForEdit', 'availableBoxesForEdit', 'ensureOutProductOption', 'bulkOutboundStockLabel',
     'parseTransactionUnitPrice', 'selectTxnStock', 'addTransaction', 'addBulkOutboundRow', 'addBulkOutboundRows', 'clearBulkOutbound',
     'selectBulkOutboundStock', 'refreshBulkOutboundPrice', 'updateBulkOutboundAmount',
-    'bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
+    'outboundStockSnapshot', 'bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
     'openStockAdjust', 'closeStockAdjust', 'calcStockAdjustDiff', 'saveStockAdjust',
     'showStockAdjustMode', 'saveStockBoxBaseline'
   ];
   await page.addScriptTag({content: `
     var _editTxnId=null, bulkOutboundStockOptionsCacheMap=null, bulkOutboundStockOptionsCacheRows=null;
-    var bulkOutboundShipmentOptionsSource=null, bulkOutboundShipmentOptionsCache=null;
+    var outboundSnapshotCache=null, bulkOutboundShipmentOptionsSource=null, bulkOutboundShipmentOptionsCache=null;
     var savedTransactionCalls=[], adjustCalls=[], DBMTAuth={getSessionToken:()=> 'isolated-token',can:()=>true};
     function getTxnStockSearchOptions(){return outboundStockOptionsForEdit(getEditingTransaction());}
     function autoFillTxnPrice(){}

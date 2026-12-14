@@ -24,6 +24,7 @@ for(const id of [
   't-box-count','t-note','lot-match-area'
 ]) field(id);
 field('t-type', '출고');
+field('bulk-out-date', '2026-12-14');
 const modal = field('txn-stock-picker-modal');
 modal.classList = {contains: () => false};
 const table = {classList: {toggle: () => {}}};
@@ -39,6 +40,7 @@ const context = {
   getEditingTransaction:()=>context.editTxn,
   outboundStockOptionsForEdit:()=>context.stocks,
   bulkOutboundStockOptions:()=>context.stocks,
+  bulkOutboundShipmentStockOptions:()=>context.stocks,
   stockOptionFromTransaction:t=>t?{key:t.stockKey}:null,
   sameBulkOutboundStockOption:(a,b)=>a.key===b.key,
   parseAppNumber:value=>Number(value)||0,
@@ -62,8 +64,8 @@ for(const name of [
   'selectProdInputStock','confirmTxnStockPicker','renderProdInputStockSuggestions'
 ]) vm.runInContext(source(name),context);
 
-context.refreshTxnStockPickerColumns();
-assert.match(elements.get('tsp-result-head').innerHTML, /<th>현재고<\/th><th>박스수<\/th>/);
+context.refreshTxnStockPickerColumns(true);
+assert.match(elements.get('tsp-result-head').innerHTML, /<th>출고일 재고<\/th><th>박스수<\/th>/);
 context.renderTxnStockPicker();
 assert.match(elements.get('tsp-result-body').innerHTML, /12 박스/);
 assert.match(elements.get('tsp-result-body').innerHTML, /미기록/);

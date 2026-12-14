@@ -19,15 +19,19 @@ const source=name=>{const match=html.match(new RegExp('(?:async )?function '+nam
       const seed={id:'qa-receipt',stockRowId:'qa-stock',stockTrackingVersion:'1',date:'2026-11-06',type:'입고',product:'가상 제품',origin:'미국산',lot:'QA-LOT',packunit:'5KG',stockLocation:'가공장',weight:20,boxCount:4,price:5000,amount:100000,_isUser:true};
       let userTransactions=[{...seed}],transactions=[...userTransactions],EXCEL_TRANSACTIONS=[],labelProducts=[],_editTxnId=null,_stockMapCache=null;
       let tablePrice=9000,notices=[],saved=[],transactionListQueryActive=true,appIdSeq=0;
-      let bulkOutboundShipmentOptionsSource=null,bulkOutboundShipmentOptionsCache=null;
+      let outboundSnapshotCache=null,bulkOutboundShipmentOptionsSource=null,bulkOutboundShipmentOptionsCache=null;
+      const EXCEL_STOCK=[],stockLedgerDateKey=value=>value;
+      ${source('outboundStockSnapshot')}
       const transactionPricePendingIds=new Set(),STOCK_LOCATION_DEFAULT='가공장',STOCK_LOCATION_SECONDARY='물류창고';
       const getTProduct=()=>seed.product,getTOrigin=()=>seed.origin,getTStorage=()=>'',getTPackunit=()=>seed.packunit,getTLabelProductId=()=>'';
       const getTStockLocation=()=>seed.stockLocation,getTMoveFromLocation=()=>seed.stockLocation,getTMoveToLocation=()=>STOCK_LOCATION_SECONDARY;
       const getTxnStockLocation=t=>t.stockLocation||STOCK_LOCATION_DEFAULT,normalizeStockLocation=v=>v||STOCK_LOCATION_DEFAULT;
       const getPrice=()=>tablePrice,findPriceRow=()=>tablePrice?{product:seed.product,price:tablePrice}:null;
       const getEditingTransaction=()=>userTransactions.find(row=>String(row.id)===String(_editTxnId))||null;
+      const stockOptionFromTransaction=row=>row;
+      ${source('sameBulkOutboundStockOption')}
       const getStockMap=()=>DBMTStockLedger.calculate(userTransactions);
-      const bulkOutboundStockOptions=()=>Object.entries(getStockMap()).map(([key,row])=>({...row,key})).filter(row=>row.stock>0);
+      const bulkOutboundStockOptions=(map=getStockMap())=>Object.entries(map).map(([key,row])=>({...row,key})).filter(row=>row.stock>0);
       const outboundStockOptionsForEdit=()=>bulkOutboundStockOptions();
       const availableStockForEdit=(stock,edit)=>stock.stock+(edit?.weight||0),availableBoxesForEdit=(stock,edit)=>stock.stockBoxes+(edit?.boxCount||0);
       const samePriceText=(a,b)=>a===b,sameOriginText=samePriceText,stockLocationKey=v=>v;

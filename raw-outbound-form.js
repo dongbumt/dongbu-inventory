@@ -37,8 +37,8 @@
       if(!Number.isFinite(balance.bookWeight) || (balance.bookBoxes!==null && !Number.isSafeInteger(balance.bookBoxes)))
         throw new Error('원료육 장부 재고를 확인하지 못했습니다. 다시 조회해주세요.');
       confirmed.add(sourceId(s));
-      // Server balances cover the whole source at this site, including other arrivals.
-      if(s.arrivalPartitioned) return {...s,erpRawSource:true};
+      // Server balances cover all dates and arrivals at this site.
+      if(s.arrivalPartitioned || balance.keepDatedStock) return {...s,erpRawSource:true};
       return {...s,erpRawSource:true,stock:balance.bookWeight,stockBoxes:balance.bookBoxes};
     });
     if(!stock._workOrderStockRows) return sources[0];

@@ -33,6 +33,13 @@ for(const id of ['QA-123','']){
   }
   const historical=calculate([...transactions,{...sale,weight:340,boxCount:34}]);
   assert.deepEqual([historical[originKey].stock,historical[originKey].stockBoxes,historical[returnKey].stock,historical[returnKey].stockBoxes],[0,0,160,16]);
+  const byWeight=calculate([...transactions,{...sale,weight:340,boxCount:null}]);
+  assert.deepEqual([byWeight[originKey].stock,byWeight[originKey].stockBoxes,byWeight[returnKey].stock,byWeight[returnKey].stockBoxes],[0,30,160,20]);
+  if(id){
+    const partial=calculate([{...receipt,boxCount:null},{...first,_pdaAction:'transfer'},{...back,_pdaAction:'transfer',stockArrivalDate:first.date},
+      {...sale,stockArrivalDate:back.date,boxCount:''}]);
+    assert.deepEqual([partial[originKey].stockBoxes,partial[returnKey].stock,partial[returnKey].stockBoxes],[null,120,20]);
+  }
   const secondMove=move('2026-12-11',factory,warehouse,80,8,{stockArrivalDate:back.date,transferSourceLedgerKey:returnKey});
   assert.deepEqual(balances([...transactions,secondMove]),[[factory,receipt.date,300,30],[factory,back.date,120,12],[warehouse,secondMove.date,80,8]].sort());
   const baseline={...base,type:'박스기준',date:'2026-12-11',weight:0,boxCountAfter:24,stockArrivalDate:back.date};
@@ -40,6 +47,23 @@ for(const id of ['QA-123','']){
   assert.deepEqual([corrected[originKey].stock,corrected[originKey].stockBoxes,corrected[returnKey].stock,corrected[returnKey].stockBoxes],[300,30,180,22]);
 }
 console.log('PASS: partial and return transfers, source/date identity, as-of balances, FIFO, selected sales, re-transfers, box baseline, stock correction and original valuation for tracked and historical receipts.');
+
+for(const type of ['입고','생산입고']){
+  const receipt={product:'QA',lot:'QA-LOT',stockRowId:'QA-ROW',stockLocation:factory,type,date:'2026-12-07',weight:100,boxCount:10};
+  const sale={...receipt,type:'출고',date:'2026-12-11',weight:10,boxCount:1};
+  const transfer={...receipt,type:'재고이동',date:'2026-12-16',fromLocation:factory,toLocation:warehouse,weight:10,boxCount:1,transferBatchId:'later'};
+  for(const boxCount of [null,undefined,'',' ',0]){
+    const tx=[receipt,sale,{...sale,date:'2026-12-12',boxCount},{...sale,date:'2026-12-13'},transfer];
+    const before=structuredClone(tx);
+    const at=date=>Object.values(calculate(tx,{asOfDate:date})).map(s=>[s.stock,s.stockBoxes]);
+    assert.deepEqual(at('2026-12-06'),[]);
+    assert.deepEqual(at('2026-12-11'),[[90,9]]);
+    assert.deepEqual(at('2026-12-12'),[[80,9]]);
+    assert.deepEqual(at('2026-12-13'),[[70,8]]);
+    assert.deepEqual(tx,before);
+  }
+}
+console.log('PASS: dated weight-only sales keep the recorded box balance for inbound and produced stock.');
 
 const rawBoxes=[{id:'A',weight:7.8},{id:'B',weight:10.15},{id:'C',weight:13.05}];
 const rawReceipt={product:'QA raw',lot:'R',origin:'국내산',price:1000,stockRowId:'raw-source',type:'입고',stockLocation:factory,

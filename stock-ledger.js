@@ -213,6 +213,8 @@ function allocateArrivals(groups, before, bucket, txn, day, selected){
     }
   }
 
+  // An unknown count on another arrival must not overwrite a known one.
+  if(isWeightOnlyShipment(txn))return;
   if(txn.type==='박스기준'){
     const baseline=parseOptionalBoxCount(txn.boxCountAfter);
     if(Number.isSafeInteger(baseline)){
@@ -278,6 +280,11 @@ function parseOptionalBoxCount(value){
   if(value === null || value === undefined || String(value).trim() === '') return null;
   const count = Number(value);
   return Number.isSafeInteger(count) && count >= 0 ? count : NaN;
+}
+
+// 출고 박스수 공란과 0은 중량만 차감한다. 입고 시 미기록된 박스수는 그대로 둔다.
+function isWeightOnlyShipment(txn){
+  return txn.type==='출고' && (parseOptionalBoxCount(txn.boxCount) ?? 0)===0;
 }
 
 function productionStockNote(row){
@@ -634,7 +641,7 @@ function calculate(transactions, options={}){
       if(t.type==='출고') bucket.total_out+=weight;
       else bucket.total_use+=weight;
       bucket.stock-=weight;
-      applyStockBoxes(bucket,t.boxCount,-1);
+      if(!isWeightOnlyShipment(t))applyStockBoxes(bucket,t.boxCount,-1);
     } else {
       let remaining = weight;
       const usedBuckets = [];
@@ -681,8 +688,10 @@ function calculate(transactions, options={}){
         fallback.stock -= remaining;
         usedBuckets.push(fallback);
       }
-      if(usedBuckets.length === 1 && remaining <= 0.01) applyStockBoxes(usedBuckets[0], t.boxCount, -1);
-      else usedBuckets.forEach(s=>{ s.stockBoxes = null; });
+      if(!isWeightOnlyShipment(t)){
+        if(usedBuckets.length === 1 && remaining <= 0.01) applyStockBoxes(usedBuckets[0], t.boxCount, -1);
+        else usedBuckets.forEach(s=>{ s.stockBoxes = null; });
+      }
     }
     for(const [bucket,before] of touched)allocateArrivals(arrivalGroups,before,bucket,t,day,selection);
     if(arrivingAt && !ids.length && packagesAt.size){

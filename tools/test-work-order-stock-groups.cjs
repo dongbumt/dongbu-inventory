@@ -52,7 +52,7 @@ function checkRawShipmentLedger(){
   assert.equal(unknownPiece.boxCount,null);
   assert.deepEqual(snapshot([unknown,sell(source,1,null)],source.stockRowId),[0,null,100]);
   const uncounted=sell(receipt,1,null);
-  assert.deepEqual(snapshot([receipt,uncounted],receipt.id),[100,null,100],'missing carton count must remain unknown');
+  assert.deepEqual(snapshot([receipt,uncounted],receipt.id),[100,1,100],'blank shipment count leaves known box stock intact');
   assert.deepEqual(snapshot([receipt,sell(receipt,1,0)],receipt.id),[100,1,100],'zero cartons leaves known box stock intact');
   console.log('PASS: raw shipment cent/box overdraft, zero-kg cartons, unrecorded vs zero boxes, same-day kg and carton count reconciliation');
 }
