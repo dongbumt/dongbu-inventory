@@ -67,7 +67,7 @@ const server=http.createServer((req,res)=>{
     var distributionProducts=[{...labelProducts[1],id:'dist-b',itemno:'QA-DIST-REPORT',origin:'미국산',grade:'수정 등급',shelfdays:37,useSpec:''},{...labelProducts[2],id:'dist-lamb'}];
     window.sbRpc=async(name)=>{if(name!=='dbmt_erp_get_distribution_products')throw Error('Unexpected RPC: '+name);return {ok:true,products:structuredClone(distributionProducts)}};
     const traceLookups=[];
-    window.sbFunctionRequest=(name,payload)=>new Promise(resolve=>traceLookups.push({name,payload,resolve}));
+    window.sbFunctionRequest=(name,payload)=>new Promise((resolve,reject)=>traceLookups.push({name,payload,resolve,reject}));
     const normalizeOriginName=v=>v||'',nationalPartNameForCode=()=>'',normalizeLabelProductTaxType=()=> '면세';
     const labelProductSearchText=p=>Object.values(p).join(' '),samePriceText=(a,b)=>a===b,sameOriginText=samePriceText;
     const priceKey=v=>String(v||'').trim().toLowerCase();
@@ -301,6 +301,67 @@ const server=http.createServer((req,res)=>{
   assert(await fatLot.isHidden());assert(await gradeField.isVisible());
   await preview.locator('.dl-grade-row').filter({hasText:'유통 전용 등급'}).waitFor();
   console.log('PASS: blend manual labels keep fat trace separate; guarded lookup, stale results, confirmation, matching print artwork, and catalog isolation');
+  await page.evaluate(()=>{
+    DBMTManualLabel.reset();
+    traceLookups.length=0;
+    for(const name of ['냉장지등심(작업)','냉장돈안심(작업)','냉장돈등심(작업)']){
+      labelProducts.push({id:name,name,kind:'제품',origin:'국내산',storage:'냉장',grade:'가상 돈육 등급',meattype:'돼지고기'});
+    }
+    DBMTManualLabel.selectProduct('냉장지등심(작업)');
+  });
+  const lot=page.locator('#lbl-lot');
+  assert(await gradeField.isHidden()&&await fatLot.isHidden()&&await slaughterhouse.isVisible());
+  await page.locator('#manual-label-print').click();
+  assert.match(await page.evaluate(()=>alerts.at(-1)),/돼지 이력번호/);
+  await lot.fill('L12603096675003');
+  await page.waitForFunction(()=>traceLookups.length===1);
+  assert.deepEqual(await page.evaluate(()=>traceLookups[0].payload),{
+    sessionToken:'session-a',traceNo:'L12603096675003',speciesHint:'pig',permissionAction:'create',purpose:'manual-label-slaughterhouse'
+  });
+  await lot.fill('1200-0000-0001');
+  await page.waitForFunction(()=>traceLookups.length===2);
+  assert.equal(await page.evaluate(()=>traceLookups[1].payload.traceNo),'120000000001');
+  await page.evaluate(()=>{
+    traceLookups[1].resolve({traceNo:'120000000001',slaughterHouses:['가상 돼지 도축장']});
+    traceLookups[0].resolve({slaughterHouses:['지난 도축장']});
+  });
+  await preview.locator('.dl-slaughterhouse-value').filter({hasText:'가상 돼지 도축장'}).waitFor();
+  const checkPorkPrint=async (name,traceNo,house)=>{
+    const record=await preview.locator('.dbmt-label-body').evaluate(node=>node.outerHTML);
+    for(const part of [name,traceNo,'도축장',house])assert(record.includes(part),part);
+    assert.doesNotMatch(record,/가상 돈육 등급|지난 도축장|성별및등급/);
+    const count=await page.evaluate(()=>__printRequests.length);
+    await page.locator('#manual-label-print').click();
+    await page.waitForFunction(n=>__printRequests.length===n+1&&!document.getElementById('manual-label-print').disabled,count);
+    assert.equal(await page.evaluate(()=>__printRequests.at(-1).artwork),record);
+  };
+  await checkPorkPrint('냉장지등심(작업)','1200-0000-0001','가상 돼지 도축장');
+  await page.locator('#lbl-size').selectOption('10x10');
+  await page.evaluate(()=>DBMTManualLabel.selectProduct('냉장돈안심(작업)'));
+  assert.equal(await slaughterhouse.inputValue(),'');
+  await page.waitForFunction(()=>traceLookups.length===3);
+  await page.evaluate(()=>traceLookups[2].reject(Error('가상 조회 오류')));
+  await page.locator('#lbl-slaughterhouse-status').filter({hasText:'가상 조회 오류'}).waitFor();
+  await lookup.click();
+  await page.evaluate(()=>traceLookups[3].resolve({slaughterHouses:['가상 도축장 A','가상 도축장 B']}));
+  await page.locator('#lbl-slaughterhouse-status').filter({hasText:'가상 도축장 B'}).waitFor();
+  assert.equal(await slaughterhouse.inputValue(),'');
+  await slaughterhouse.fill('가상 도축장 A / 가상 도축장 B');
+  await page.locator('#manual-label-print').click();
+  assert.match(await page.evaluate(()=>alerts.at(-1)),/도축장 한 곳/);
+  await slaughterhouse.fill('가상 도축장 B');
+  await preview.locator('.dl-slaughterhouse-value').filter({hasText:/^\s*가상 도축장 B\s*$/}).waitFor();
+  await checkPorkPrint('냉장돈안심(작업)','1200-0000-0001','가상 도축장 B');
+  await lot.fill('120000000002');
+  assert.equal(await slaughterhouse.inputValue(),'');
+  await page.waitForFunction(()=>traceLookups.length===5);
+  await slaughterhouse.fill('직접 확인 도축장');
+  await page.evaluate(()=>traceLookups[4].resolve({slaughterHouses:['늦은 응답']}));
+  assert.equal(await slaughterhouse.inputValue(),'직접 확인 도축장');
+  await page.evaluate(()=>DBMTManualLabel.selectProduct('냉장돈등심(작업)'));
+  assert(await slaughterhouse.isHidden()&&await gradeField.isVisible());
+  await preview.locator('.dl-grade-row').filter({hasText:'가상 돈육 등급'}).waitFor();
+  console.log('PASS: two pork products use the label LOT, auto-lookup, retry, manual confirmation, late-response isolation, and matching preview/print.');
   await page.evaluate(()=>DBMTManualLabel.reset());
   assert.equal(await maker.inputValue(),'default');assert.equal(await page.locator('#lbl-manufacturer').inputValue(),'주식회사 동부엠티');
   console.log('PASS: manufacturer-specific license/phone/address, MT report blocking, distribution custom reports, no HACCP, master-refresh isolation, both paper sizes and default restoration');

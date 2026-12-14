@@ -15,6 +15,88 @@ const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));
 });
 
+async function testPorkOrder(page){
+  const requests=[];
+  const lots=['L12612010000001','L12612010000002','L12612010000003'];
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route('**/functions/v1/livestock-trace-lookup',async route=>{
+    const payload=route.request().postDataJSON();
+    requests.push(payload);
+    if(payload.permissionAction==='update')await gate;
+    await route.fulfill({json:{ok:true,traceNo:payload.traceNo,slaughterHouses:['조회 도축장']}});
+  });
+  await page.evaluate(lots=>{
+    resetWorkOrderForm();
+    ['냉장지등심(작업)','냉장돈안심(작업)','냉장돈등심(작업)'].forEach((name,index)=>
+      labelProducts.push({id:'qa-pig-'+index,name,kind:'제품',origin:'국내산',meattype:'돼지고기',storage:'냉장',grade:'1'}));
+    window.transactions=[
+      {type:'입고',lot:lots[0],stockRowId:'pig-0',livestockSlaughterHouses:['입고 도축장']},
+      {type:'입고',lot:lots[2],stockRowId:'pig-2',livestockSlaughterHouses:['가 도축장 / 나 도축장']}
+    ];
+    selectWorkOrderLabelProduct('qa-pig-0');
+    lots.forEach((lot,i)=>{
+      const key='pig-'+i;
+      stocks.push({key,stockRowId:key,product:'냉장지등심',lot,origin:'국내산',stock:5,stockBoxes:1,stockLocation:'가공장',source:'입고'});
+      if(i)addWorkOrderSourceRow();
+      selectWorkOrderStock(key,workOrderSourceRows().at(-1).querySelector('.wo-stock-search'));
+    });
+  },lots);
+  const fields=page.locator('.wo-pork-field input');
+  assert(await page.locator('#wo-grade-field').isHidden());
+  assert.equal(await fields.count(),1);
+  assert.equal(await fields.first().inputValue(),'입고 도축장');
+  assert.equal(requests.length,0,'Only selected label LOTs need lookups, receipts are preferred');
+  await page.locator('#wo-output-lot-add').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.wo-pork-field input')[1]?.value==='조회 도축장');
+  assert.deepEqual(requests,[{sessionToken:'qa-personal-session',traceNo:lots[1],speciesHint:'pig',
+    purpose:'work-order-slaughterhouse',permissionAction:'create'}]);
+  await page.locator('#wo-output-lot-add').click();
+  assert.equal(await fields.last().inputValue(),'');
+  assert.equal(await page.locator('.wo-pork-field datalist option').count(),2);
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'Multiple candidates require manual confirmation');
+  await fields.last().fill('나 도축장');
+  await page.locator('[data-wo-output-default="1"]').check();
+  const expected={[lots[0]]:'입고 도축장',[lots[1]]:'조회 도축장',[lots[2]]:'나 도축장'};
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'입고 도축장');
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderForm()).slaughterhouseName),'조회 도축장');
+  await page.evaluate(async()=>{await saveWorkOrder();editWorkOrder('qa-workorder');});
+  assert.deepEqual(await page.evaluate(()=>collectWorkOrderForm().porkSlaughterhouses),expected);
+  assert.equal(requests.length,1,'Opening a saved work order should use confirmed LOT names');
+  await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'pork-work-order.png')});
+  try{
+    const call=page.waitForRequest(r=>r.url().endsWith('/livestock-trace-lookup'));
+    await page.locator('.wo-pork-field button').first().click();
+    assert.equal((await call).postDataJSON().permissionAction,'update');
+    await fields.first().fill('수기 도축장');
+    const response=page.waitForResponse(r=>r.url().endsWith('/livestock-trace-lookup'));
+    release();await (await response).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await fields.first().inputValue(),'수기 도축장','A late result cannot overwrite a manual confirmation');
+  }finally{release();}
+  await page.evaluate(()=>selectWorkOrderLabelProduct('qa-pig-1'));
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'수기 도축장');
+  await page.evaluate(()=>selectWorkOrderLabelProduct('qa-pig-2'));
+  assert(await page.locator('#wo-grade-field').isVisible());
+  assert.equal(await fields.count(),0);
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).grade),'1');
+  await page.evaluate(()=>setWorkOrderExtraProducts(['qa-pig-1']));
+  assert.equal(await fields.count(),3);
+  assert(await page.locator('#wo-grade-field').isVisible());
+  await page.locator('#wo-extra-products button').click();
+  assert.equal(await fields.count(),0);
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm().porkSlaughterhouses),undefined);
+  await page.evaluate(()=>{
+    resetWorkOrderForm();
+    selectWorkOrderLabelProduct('qa-pig-1');
+    selectWorkOrderStock('raw-1',workOrderSourceRows()[0].querySelector('.wo-stock-search'));
+  });
+  assert(await fields.first().isDisabled());
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null);
+  assert.match(await page.evaluate(()=>alerts.at(-1)),/돼지 이력번호/);
+  console.log('PASS: exact pork products, receipt/API/ambiguous LOTs, saved names, manual override, first/default previews, additional products.');
+}
+
 async function testBlendOrder(page){
   const product='우민찌(지방15%)';
   const firstFat='009999999991',secondFat='009999999992',chuckLot='QA-US-LOT';
@@ -274,6 +356,7 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.locator('#tpp-confirm').click();
     await page.locator('#wo-add-source:focus').waitFor();
     await testBlendOrder(page);
+    await testPorkOrder(page);
     assert.deepEqual(officeErrors,[]);
     await page.close();
 

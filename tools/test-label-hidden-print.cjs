@@ -16,9 +16,17 @@ const server=http.createServer((req,res)=>{
   try{
     const context=await browser.newContext({viewport:{width:1280,height:1024}});
     let saves=[],innerSaves=[],blendOrder=null,blendReads=0,blendWeightDuringRead=null,failBlendRead=false,failSave=false,failImage=false,imageDelay=0;
+    const traceRequests=[],products=[];
+    let porkOrder=null,traceHouses=[];
     await context.route('https://**/*',async route=>{
-      if(route.request().url().endsWith('/dbmt_label_print_get_data')&&blendOrder){
-        assert.equal(route.request().postDataJSON().p_work_order_id,blendOrder.id);
+      const order=porkOrder||blendOrder;
+      if(route.request().url().endsWith('/functions/v1/livestock-trace-lookup')){
+        const body=route.request().postDataJSON();
+        traceRequests.push({method:route.request().method(),...body});
+        await route.fulfill({json:{ok:true,traceNo:body.traceNo,slaughterHouses:traceHouses}});return;
+      }
+      if(route.request().url().endsWith('/dbmt_label_print_get_data')&&order){
+        assert.equal(route.request().postDataJSON().p_work_order_id,order.id);
         blendReads++;
         if(failBlendRead){await route.fulfill({status:503,contentType:'application/json',body:'{"message":"QA read failed"}'});return;}
         if(blendWeightDuringRead!==null){
@@ -27,10 +35,10 @@ const server=http.createServer((req,res)=>{
             DBMTLabelTouch.weight=()=>weight;
           },blendWeightDuringRead);
         }
-        const logs=await page.evaluate(id=>state.logs.filter(log=>log.workOrderId===id),blendOrder.id);
+        const logs=await page.evaluate(id=>state.logs.filter(log=>log.workOrderId===id),order.id);
         await route.fulfill({contentType:'application/json',body:JSON.stringify({
-          appData:{workOrders:[blendOrder],labelProducts:[],labelPrintLogs:logs},
-          logScope:{workOrderId:blendOrder.id},logSummaries:[],completions:[]
+          appData:{workOrders:[order],labelProducts:products,labelPrintLogs:logs},
+          logScope:{workOrderId:order.id},logSummaries:[],completions:[]
         })});return;
       }
       if(route.request().url().endsWith('/dbmt_label_save_inner_prints')){
@@ -44,8 +52,8 @@ const server=http.createServer((req,res)=>{
         if(failSave){await route.fulfill({status:500,contentType:'application/json',body:'{"message":"QA save failed"}'});return;}
         saves.push(route.request().postDataJSON());
         const logs=await page.evaluate(()=>state.logs);
-        const scope=blendOrder&&route.request().postDataJSON().p_work_order_id==='qa-blend'?
-          {logScope:{workOrderId:blendOrder.id},logSummaries:[]}:{};
+        const scope=order&&route.request().postDataJSON().p_work_order_id===order.id?
+          {logScope:{workOrderId:order.id},logSummaries:[]}:{};
         await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,logs,...scope})});return;
       }
       await route.abort();
@@ -250,5 +258,84 @@ const server=http.createServer((req,res)=>{
     assert.doesNotMatch(await page.evaluate(()=>__requests.at(-1).text),/변경된 도축장|성별및등급:/);
     assert.deepEqual(errors,[]);
     console.log('PASS: both blend previews and new prints refresh the slaughterhouse, history reprints retain the original name and barcode');
+
+    const lots=['120000000001','l126-1200 0000002'],traceB='L12612000000002';
+    const porkBase={product:'냉장지등심(작업)',origin:'국내산',grade:'1등급',date:'2026-12-14',inputWeight:10,
+      ingredients:'돼지고기 100%',temptype:'냉장',lot:lots[0],sourceStock:{lot:lots[0]}};
+    products.push({id:'tenderloin',name:'냉장돈안심(작업)',storage:'냉장',kind:'제품',meattype:'돼지고기'});
+    const loadOrder=async order=>{
+      porkOrder=order;
+      await page.evaluate(id=>{state.pin='0000';return selectOrder(id);},order.id);
+      await setOuter(page,2,1);
+    };
+    const checkLabel=(text,product,lot,house)=>{
+      for(const value of [product,lot,'도축장:'+house])assert(text.includes(value),value+' missing from '+text);
+      assert.doesNotMatch(text,/성별및등급:|1등급/);
+    };
+    const previewPork=async (kind,...expected)=>{
+      await page.locator(kind==='inner'?'#inner-preview-btn':'#preview-btn').click();
+      const label=page.frameLocator('#label-preview-frame').locator('.print-label');
+      await label.waitFor();
+      checkLabel(await label.textContent(),...expected);
+      await page.locator('#label-preview-close').click();
+    };
+    const printPork=async (kind,product,lot,traceNo,house)=>{
+      const inner=kind==='inner',before=inner?innerSaves.length:saves.length;
+      await page.locator(inner?'#inner-print-btn':'#print-btn').click();await page.waitForFunction(()=>!state.loading);
+      assert.equal(inner?innerSaves.length:saves.length,before+1,await page.locator('#status').textContent());
+      const log=inner?innerSaves.at(-1):saves.at(-1).p_logs[0];
+      assert.equal(log.workOrderSnapshot.lot,lot);
+      assert.equal(log.workOrderSnapshot.slaughterhouseLot,traceNo);
+      assert.equal(log.workOrderSnapshot.slaughterhouseName,house);
+      checkLabel(await page.evaluate(()=>__requests.at(-1).text),product,lot,house);
+      return log;
+    };
+    await loadOrder({...porkBase,id:'qa-pork',outputLotSelectionVersion:1,outputLots:lots,defaultOutputLot:lots[0],
+      sourceInputs:lots.map(lot=>({sourceStock:{lot},inputWeight:5})),
+      porkSlaughterhouses:{[lots[0]]:'가상 도축장 A',[traceB]:'가상 도축장 B'}});
+    await previewPork('inner',porkBase.product,lots[0],'가상 도축장 A');
+    await printPork('inner',porkBase.product,lots[0],lots[0],'가상 도축장 A');
+    await page.locator(`[data-output-lot="${lots[1]}"]`).click();
+    await previewPork('outer',porkBase.product,lots[1],'가상 도축장 B');
+    const porkPrint=await printPork('outer',porkBase.product,lots[1],traceB,'가상 도축장 B');
+    await page.evaluate(trace=>{selectedOrder().porkSlaughterhouses[trace]='수정 도축장';renderAll();},traceB);
+    await previewPork('outer',porkBase.product,lots[1],'수정 도축장');
+    await page.locator(`[data-output-lot="${lots[0]}"]`).click();
+    await page.evaluate(id=>reprintLog(id),porkPrint.id);
+    const porkReprint=saves.at(-1).p_logs[0];
+    assert.equal(porkReprint.reprintCount,1);
+    assert.equal(porkReprint.code,porkPrint.code);
+    assert.deepEqual(porkReprint.workOrderSnapshot,porkPrint.workOrderSnapshot);
+    checkLabel(await page.evaluate(()=>__requests.at(-1).text),porkBase.product,lots[1],'가상 도축장 B');
+    assert.deepEqual(traceRequests,[],'Confirmed LOTs and historical labels do not need new trace lookups');
+    console.log('PASS: pork labels use the selected LOT in both previews and print ledgers, unchanged on reprint after an edit');
+
+    const lookup=(id,traceNo)=>({method:'POST',purpose:'label-pork-slaughterhouse',workOrderId:id,pin:'0000',traceNo,speciesHint:'pig'});
+    await loadOrder({...porkBase,id:'qa-legacy'});
+    traceHouses=['기존 작업 도축장'];
+    await printPork('outer',porkBase.product,lots[0],lots[0],traceHouses[0]);
+    assert.deepEqual(traceRequests,[lookup('qa-legacy',lots[0])]);
+
+    await loadOrder({...porkBase,id:'qa-search',product:'냉장돈등심(작업)',lot:lots[1],sourceStock:{lot:lots[1]}});
+    await page.locator('#product-open').click();await page.locator('#product-search').fill('돈안심');
+    await page.locator('[data-product="tenderloin"]').click();await page.locator('#product-apply').click();
+    traceHouses=['후보 1','후보 2'];
+    const beforeAmbiguous=[saves.length,innerSaves.length,await page.evaluate(()=>__requests.length)];
+    await page.locator('#print-btn').click();await page.waitForFunction(()=>!state.loading);
+    assert.match(await page.locator('#status').textContent(),/도축장이 여러 곳/);
+    assert.deepEqual([saves.length,innerSaves.length,await page.evaluate(()=>__requests.length)],beforeAmbiguous);
+    traceHouses=['검색 품목 도축장'];
+    await previewPork('outer',products[0].name,lots[1],traceHouses[0]);
+    await printPork('inner',products[0].name,lots[1],traceB,traceHouses[0]);
+    assert.deepEqual(traceRequests.slice(1),[lookup('qa-search',traceB),lookup('qa-search',traceB)],'Only a confirmed lookup can be reused');
+    await page.locator('#output-product-select').selectOption('');
+    await page.locator('#print-btn').click();await page.waitForFunction(()=>!state.loading);
+    const normal=saves.at(-1).p_logs[0].workOrderSnapshot;
+    assert.equal(normal.product,'냉장돈등심(작업)');
+    assert(!Object.hasOwn(normal,'slaughterhouseName')&&!Object.hasOwn(normal,'slaughterhouseLot'));
+    assert.match(await page.evaluate(()=>__requests.at(-1).text),/성별및등급:1등급/);
+    assert.equal(traceRequests.length,3);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: legacy and searched products use kiosk trace lookup, ambiguous results block printing and unrelated pork retains its grade');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;server.close();});

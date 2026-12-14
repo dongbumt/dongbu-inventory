@@ -520,7 +520,7 @@
   <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1"></script>
   <script src="label-layout.js?v=20261209usespec1"></script>
   <script src="label-print-document.js?v=20261118hidden1"></script>
-  <script src="work-order-blend.js?v=20261124blend2"></script>
+  <script src="work-order-blend.js?v=20261214pork1"></script>
   <script src="company-master.js?v=20260813m01"></script>
   <script>
     const SUPABASE_URL = 'https://hdwjwtmbsxfjrlvicgnn.supabase.co';
@@ -1237,6 +1237,9 @@
         // Capture the measured weight before reading fresh order metadata from the server.
         row = await refreshBlendPrintOrder(row);
         if(!row || newLabelBlocked(row,kind)) return;
+      }else if(DBMTWorkOrderBlend.isPorkLabel(row.product)){
+        row = await resolvePorkPrintOrder(row);
+        if(!row || newLabelBlocked(row,kind)) return;
       }
       const printRow = {...row, weight, weightOmitted, labelSize:size};
       const batchId = `LPB-${compactDateTime()}-${hashText(`${row.id}-${Date.now()}`).slice(0, 5)}`;
@@ -1299,6 +1302,9 @@
       const size = $('print-size').value || row.labelSize || '7x10';
       if(blendLabelFields(row)){
         row = await refreshBlendPrintOrder(row);
+        if(!row) return;
+      }else if(DBMTWorkOrderBlend.isPorkLabel(row.product)){
+        row = await resolvePorkPrintOrder(row);
         if(!row) return;
       }
       const sample = makePrintLog({...row, weight, weightOmitted, labelSize:size}, 'PREVIEW', 1, kind);
@@ -1452,12 +1458,57 @@
       };
     }
 
+    // The selected output LOT can change independently of the product and the first input.
+    function porkLabelFields(row){
+      const slaughterhouseLot=DBMTWorkOrderBlend.normalizeTraceNo(row.lot||row.sourceStock?.lot);
+      const name=row.porkSlaughterhouses?.[slaughterhouseLot];
+      return {slaughterhouseLot,slaughterhouseName:typeof name==='string'?name.trim():''};
+    }
+
+    async function resolvePorkPrintOrder(row){
+      const {slaughterhouseLot:traceNo,slaughterhouseName}=porkLabelFields(row);
+      if(!/^[0-9A-Z]{12,30}$/.test(traceNo)){
+        setStatus('작업지시에서 돼지고기 이력번호를 확인해주세요.','warn');
+        return null;
+      }
+      if(slaughterhouseName) return row;
+      // Orders issued before this feature and products picked via search may have no saved name.
+      const pin=state.pin,order=selectedOrder();
+      setLoading(true);
+      setStatus('이력번호 '+traceNo+'의 도축장을 확인하는 중…','warn');
+      try{
+        const res=await fetch(SUPABASE_URL+'/functions/v1/livestock-trace-lookup',{
+          method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
+          body:JSON.stringify({purpose:'label-pork-slaughterhouse',pin,workOrderId:row.id,traceNo,speciesHint:'pig'}),
+          signal:AbortSignal.timeout(25000)
+        });
+        const result=await res.json();
+        const latest=window.DBMTLabelTouch?.printOrder() ?? selectedOrder();
+        if(state.pin!==pin||selectedOrder()!==order||!latest||latest.product!==row.product||latest.labelProductId!==row.labelProductId||
+           porkLabelFields(latest).slaughterhouseLot!==traceNo||window.DBMTLabelTouch?.productError()){
+          throw new Error('출력할 작업지시나 품목, 이력번호가 바뀌었습니다. 다시 선택해주세요.');
+        }
+        if(!res.ok||!result?.ok||result.traceNo!==traceNo) throw new Error(result?.error||'이력번호를 조회하지 못했습니다.');
+        const names=DBMTWorkOrderBlend.normalizeSlaughterhouses(result.slaughterHouses);
+        if(names.length!==1) throw new Error(names.length?'도축장이 여러 곳입니다.':'도축장 정보가 없습니다.');
+        // Keep the verified result only for the lifetime of this loaded order.
+        order.porkSlaughterhouses={...order.porkSlaughterhouses,[traceNo]:names[0]};
+        setStatus('도축장 확인 완료 · '+names[0],'ok');
+        return {...latest,porkSlaughterhouses:order.porkSlaughterhouses};
+      }catch(error){
+        setStatus((error.name==='TimeoutError'?'도축장 조회 시간이 초과되었습니다.':error.message)+' 작업지시에서 '+traceNo+'의 도축장명을 확인해 저장한 뒤 새로고침해주세요.','warn');
+        return null;
+      }finally{
+        setLoading(false);
+      }
+    }
+
     function snapshotOrder(row,kind='outer'){
       const product = row.labelProductId ? state.labelProducts.find(p=>String(p.id)===String(row.labelProductId)) : null;
       return {
         ...(row.productSelectionVersion===1?{productSelectionVersion:1}:{}),
         ...(row.outputLotSelectionVersion===1?{outputLotSelectionVersion:1,outputLots:row.outputLots,defaultOutputLot:row.defaultOutputLot}:{}),
-        ...blendLabelFields(row),
+        ...(DBMTWorkOrderBlend.isPorkLabel(row.product)?porkLabelFields(row):blendLabelFields(row)),
         id: row.id || '',
         date: row.date || '',
         title: row.title || '',

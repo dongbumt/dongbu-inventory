@@ -1,10 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 
-type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse"
+type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse" | "label-pork-slaughterhouse"
   | "welstory-stock-documents" | "inventory-stock-documents";
 
 interface LookupRequest {
   sessionToken?: string;
+  pin?: string;
+  workOrderId?: string;
   traceNo?: string;
   speciesHint?: "cattle" | "pig";
   permissionAction?: "create" | "update";
@@ -221,7 +223,7 @@ function domesticAnimalNo(traceNo: string) {
   return /^410\d{12}$/.test(traceNo) ? traceNo.slice(3) : traceNo;
 }
 
-async function bundleMembers(traceNo: string, key: string, signal: AbortSignal) {
+async function bundleMembers(traceNo: string, key: string, signal: AbortSignal, initialDetail?: OptionResult) {
   const poultry = !/^L[01]/.test(traceNo);
   const field = poultry ? "histNo" : traceNo.startsWith("L0") ? "cattleNo" : "pigNo";
   const option = poultry ? 3 : 9;
@@ -232,7 +234,7 @@ async function bundleMembers(traceNo: string, key: string, signal: AbortSignal) 
     return [...new Set(distinct(matching, [field]).map(value => domesticAnimalNo(cleanTraceNo(value)))
       .filter(value => /^\d{12}$/.test(value)))];
   };
-  const detail = await fetchOption(key, traceNo, option, signal);
+  const detail = initialDetail ?? await fetchOption(key, traceNo, option, signal);
   const needsCompany = !detail.ok && !providerAccessDenied(detail) && /사업자|corpNo/i.test(detail.message);
   const numbers = needsCompany ? [] : memberNumbers(checkedDocumentRows(detail));
   if (numbers.length || poultry) return numbers;
@@ -248,6 +250,44 @@ async function bundleMembers(traceNo: string, key: string, signal: AbortSignal) 
   }
   if (needsCompany) throw new Error("축산물품질평가원에서 묶음번호의 포장업체를 확인할 수 없습니다.");
   return [];
+}
+
+function porkHouseNames(rows: TraceRow[]) {
+  const names = distinct(rows, ["butcheryPlaceNm", "butchPlaceNm"])
+    .flatMap(name => name.split(/\s+\/\s+|[\r\n]+/))
+    .map(name => name.trim().replace(/\s+/g, " ")).filter(Boolean);
+  return [...new Set(names)];
+}
+
+async function porkSlaughterOptions(key: string, traceNo: string): Promise<OptionResult[]> {
+  const signal = AbortSignal.timeout(20000);
+  const slaughter = async (pigNo: string) => {
+    const result = await fetchOption(key, pigNo, 3, signal);
+    const rows = result.rows.filter(row => !row.pigNo || cleanTraceNo(row.pigNo) === pigNo);
+    return { ...result, rows, ok: rows.length > 0 };
+  };
+  if (!traceNo.startsWith("L")) return [await slaughter(traceNo)];
+  const detail = await fetchOption(key, traceNo, 9, signal);
+  const members = detail.rows.filter(row => (!row.lotNo || cleanTraceNo(row.lotNo) === traceNo)
+    && (!row.infoType || row.infoType === "9"));
+  if (members.length && members.every(row => porkHouseNames([row]).length)) {
+    return [{ ...detail, rows: members }];
+  }
+  // Some bundled shipments list just the pig numbers. Never auto-select a
+  // single house from a partial response while another member is unresolved.
+  const numbers = await bundleMembers(traceNo, key, signal, detail);
+  if (!numbers.length || members.some(row => !numbers.includes(cleanTraceNo(row.pigNo)))) {
+    throw new Error("묶음번호의 이력번호를 모두 확인하지 못했습니다.");
+  }
+  const results: OptionResult[] = [];
+  for (let i = 0; i < numbers.length; i += 4) {
+    const batch = await Promise.all(numbers.slice(i, i + 4).map(slaughter));
+    if (batch.some(result => !result.ok || !porkHouseNames(result.rows).length)) {
+      throw new Error("묶음번호의 도축장을 모두 확인하지 못했습니다.");
+    }
+    results.push(...batch);
+  }
+  return results;
 }
 
 function certificateResponse(number: string, key: string, signal: AbortSignal) {
@@ -300,7 +340,8 @@ Deno.serve(async (req) => {
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)
     || (payload.purpose !== undefined && payload.purpose !== "work-order-slaughterhouse"
-      && payload.purpose !== "manual-label-slaughterhouse" && !stockDocumentMenu(payload.purpose))) {
+      && payload.purpose !== "manual-label-slaughterhouse" && payload.purpose !== "label-pork-slaughterhouse"
+      && !stockDocumentMenu(payload.purpose))) {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
   }
 
@@ -308,9 +349,14 @@ Deno.serve(async (req) => {
   const stockMenu = stockDocumentMenu(purpose);
   const sessionToken = String(payload.sessionToken || "").trim();
   const traceNo = cleanTraceNo(payload.traceNo);
-  const speciesHint = purpose === "work-order-slaughterhouse" || purpose === "manual-label-slaughterhouse" ? "cattle" : payload.speciesHint;
+  const kiosk = purpose === "label-pork-slaughterhouse";
+  const workOrderId = String(payload.workOrderId || "").trim();
+  const pin = String(payload.pin || "").trim();
+  const speciesHint = kiosk ? "pig" : purpose && !stockMenu ? (payload.speciesHint || "cattle") : payload.speciesHint;
+  const porkLabel = !!purpose && !stockMenu && speciesHint === "pig";
   const permissionAction = purpose !== "manual-label-slaughterhouse" && payload.permissionAction === "update" ? "update" : "create";
-  if (!sessionToken) return json(req, 401, { error: "개인 사용자 로그인이 필요합니다." });
+  if (kiosk && (!pin || !workOrderId)) return json(req, 401, { error: "라벨전용 화면에서 작업지시를 선택해주세요." });
+  if (!kiosk && !sessionToken) return json(req, 401, { error: "개인 사용자 로그인이 필요합니다." });
   if (!/^[0-9A-Z]{12,30}$/.test(traceNo)) {
     return json(req, 400, { error: "국내산 소·돼지 이력번호 또는 묶음번호를 확인해주세요." });
   }
@@ -326,27 +372,32 @@ Deno.serve(async (req) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const traceServiceKey = String(Deno.env.get("EKAPE_TRACE_SERVICE_KEY") || "").trim();
   if (!supabaseUrl || !anonKey || (!stockMenu && !serviceRoleKey)) return json(req, 503, { error: "ERP 서버 설정을 확인해주세요." });
-  if (!stockMenu && !traceServiceKey) {
-    return json(req, 503, { error: "축산물이력제 공공데이터 서비스키가 설정되지 않았습니다." });
-  }
-
-  const publicClient = createClient(supabaseUrl, anonKey, {
+  const client = createClient(supabaseUrl, kiosk ? serviceRoleKey : anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: sessionData, error: sessionError } = await publicClient.rpc("dbmt_erp_session", {
-    p_token: sessionToken,
-  });
-  const session = (sessionData || {}) as ErpSession;
-  if (sessionError || session.ok !== true) {
-    return json(req, 401, { error: "개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요." });
-  }
-  if (!permissionGranted(session, permissionAction, purpose)) {
-    const error = purpose === "work-order-slaughterhouse" ? "작업지시를 등록하거나 수정할 권한이 없습니다."
-      : purpose === "manual-label-slaughterhouse" ? "라벨을 출력할 권한이 없습니다."
-      : stockMenu === "stock" ? "재고현황 조회 권한이 없습니다."
-      : stockMenu === "welstory_management" ? "삼성 거래처·품목 재고 조회 권한이 없습니다."
-      : "거래내역을 입력하거나 수정할 권한이 없습니다.";
-    return json(req, 403, { error });
+  let session: ErpSession = {};
+  if (kiosk) {
+    const {data, error} = await client.rpc("dbmt_label_pork_trace", {
+      p_pin: pin, p_work_order_id: workOrderId, p_trace_no: traceNo,
+    });
+    if (error || data?.ok !== true || !Array.isArray(data.slaughterHouses)) {
+      return json(req, 403, { error: "라벨전용 연결과 작업지시의 출력 이력번호를 확인해주세요." });
+    }
+    if (data.slaughterHouses.length) return json(req, 200, { ok: true, traceNo, slaughterHouses: data.slaughterHouses });
+  } else {
+    const {data, error} = await client.rpc("dbmt_erp_session", {p_token: sessionToken});
+    session = (data || {}) as ErpSession;
+    if (error || session.ok !== true) {
+      return json(req, 401, { error: "개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요." });
+    }
+    if (!permissionGranted(session, permissionAction, purpose)) {
+      const error = purpose === "work-order-slaughterhouse" ? "작업지시를 등록하거나 수정할 권한이 없습니다."
+        : purpose === "manual-label-slaughterhouse" ? "라벨을 출력할 권한이 없습니다."
+        : stockMenu === "stock" ? "재고현황 조회 권한이 없습니다."
+        : stockMenu === "welstory_management" ? "삼성 거래처·품목 재고 조회 권한이 없습니다."
+        : "거래내역을 입력하거나 수정할 권한이 없습니다.";
+      return json(req, 403, { error });
+    }
   }
 
   if (stockMenu) {
@@ -366,15 +417,21 @@ Deno.serve(async (req) => {
     }
   }
 
+  if (!traceServiceKey) return json(req, 503, { error: "축산물이력제 공공데이터 서비스키가 설정되지 않았습니다." });
+  if (porkLabel && !/^(?:\d{12}|L1\d{13})$/.test(traceNo)) {
+    return json(req, 400, { error: "국내산 돼지 이력번호 또는 묶음번호를 확인해주세요." });
+  }
   let optionResults: OptionResult[];
   try {
-    optionResults = await fetchOptions(traceServiceKey, traceNo, [1, 3, 4]);
-    if (!optionResults.some((result) => result.ok)) {
+    optionResults = porkLabel ? await porkSlaughterOptions(traceServiceKey, traceNo)
+      : await fetchOptions(traceServiceKey, traceNo, [1, 3, 4]);
+    if (!porkLabel && !optionResults.some((result) => result.ok)) {
       optionResults = optionResults.concat(await fetchOptions(traceServiceKey, traceNo, [8, 9]));
     }
   } catch (error) {
-    const message = error instanceof DOMException && error.name === "AbortError"
+    const message = error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name)
       ? "축산물이력제 조회 시간이 초과되었습니다."
+      : porkLabel && error instanceof Error && error.message.startsWith("묶음번호의") ? error.message
       : "축산물이력제 서버에 연결하지 못했습니다.";
     return json(req, 502, { error: message });
   }
@@ -393,7 +450,7 @@ Deno.serve(async (req) => {
 
   const slaughterDates = distinctDates(rows, ["butcheryYmd", "butchYmd"]);
   const processDates = distinctDates(rows, ["processYmd", "packYmd"]);
-  const slaughterHouses = distinct(rows, ["butcheryPlaceNm", "butchPlaceNm"]);
+  const slaughterHouses = porkLabel ? porkHouseNames(rows) : distinct(rows, ["butcheryPlaceNm", "butchPlaceNm"]);
   const processCompanies = distinct(rows, ["processPlaceNm", "packPlaceNm"]);
   const grades = distinct(rows, ["gradeNm", "qgrade", "gradeCd"]);
   const inspectionResults = distinct(rows, ["inspectPassYn", "butchPassYn"]);
@@ -420,7 +477,7 @@ Deno.serve(async (req) => {
     queriedAt,
   };
 
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
+  const serviceClient = kiosk ? client : createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const user = session.user || {};
@@ -438,7 +495,8 @@ Deno.serve(async (req) => {
       processDate: result.processDate,
       processEndDate: result.processEndDate,
       queriedAt,
-      authMode: "personal_session",
+      authMode: kiosk ? "label_pin" : "personal_session",
+      ...(kiosk ? {workOrderId} : {}),
       ...(purpose ? { purpose } : {}),
       userId: user.id || "",
       loginId: user.loginId || "",
@@ -448,5 +506,14 @@ Deno.serve(async (req) => {
   });
   if (auditError) console.error("Livestock trace lookup audit failed", auditError.message);
 
+  if (kiosk && slaughterHouses.length === 1) {
+    const {data, error} = await serviceClient.rpc("dbmt_record_label_pork_trace", {
+      p_work_order_id: workOrderId, p_trace_no: traceNo, p_slaughterhouse_name: slaughterHouses[0],
+    });
+    if (error || data?.ok !== true || !Array.isArray(data.slaughterHouses)) {
+      return json(req, 409, { error: "작업지시의 도축장을 확인할 수 없습니다. 새로고침해주세요." });
+    }
+    return json(req, 200, {ok: true, traceNo, slaughterHouses: data.slaughterHouses});
+  }
   return json(req, 200, purpose ? { ok: true, traceNo, slaughterHouses } : result);
 });

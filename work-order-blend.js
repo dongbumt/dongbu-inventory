@@ -12,6 +12,11 @@
     return compact(productName)==='우민찌(지방15%)' ? blendRecipe : null;
   }
 
+  function isPorkLabel(productName){
+    const name=compact(productName);
+    return name==='냉장지등심(작업)' || name==='냉장돈안심(작업)';
+  }
+
   function matchesStock(role,stock,labelProducts=[]){
     if(!stock || stock.factoryProductionDate || stock.source==='생산입고') return false;
     const productId=stock.labelProductId||stock.productId;
@@ -35,21 +40,22 @@
   }
 
   function normalizeSlaughterhouses(value){
-    const values=Array.isArray(value)?value:String(value??'').split(/\s+\/\s+|[\r\n]+/);
-    return [...new Set(values.filter(name=>typeof name==='string').map(name=>name.trim().replace(/\s+/g,' ')).filter(Boolean))];
+    const values=(Array.isArray(value)?value:[value]).flatMap(name=>typeof name==='string'?name.split(/\s+\/\s+|[\r\n]+/):[]);
+    return [...new Set(values.map(name=>name.trim().replace(/\s+/g,' ')).filter(Boolean))];
   }
 
-  function findSavedSlaughterhouses(stock,transactions=[]){
+  function findSavedSlaughterhouses(stock,transactions=[],species=''){
     const lot=normalizeTraceNo(stock?.lot);
     const members=stock?._workOrderStockRows||[stock];
     const ids=new Set(members.map(member=>String(member?.stockRowId||'')));
     if(!lot||ids.has('')) return [];
     const receipts=transactions.filter(txn=>txn.type==='입고'&&txn._pdaProvisional!==true&&
+      (!species||!txn.livestockSpecies||txn.livestockSpecies===species||(species==='pig'&&txn.livestockSpecies==='돼지'))&&
       normalizeTraceNo(txn.lot)===lot&&ids.has(String(txn.stockRowId||'')));
     const results=receipts.map(txn=>normalizeSlaughterhouses(txn.livestockSlaughterHouses));
     if(new Set(receipts.map(txn=>String(txn.stockRowId))).size!==ids.size || results.some(names=>!names.length)) return [];
     return normalizeSlaughterhouses(results.flat());
   }
 
-  root.DBMTWorkOrderBlend={recipe,matchesStock,targets,normalizeSlaughterhouses,findSavedSlaughterhouses,normalizeTraceNo};
+  root.DBMTWorkOrderBlend={recipe,isPorkLabel,matchesStock,targets,normalizeSlaughterhouses,findSavedSlaughterhouses,normalizeTraceNo};
 })(globalThis);

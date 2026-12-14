@@ -31,6 +31,11 @@
 #wo-editor .wo-output-lot-row input[type=radio]{width:15px;height:15px;min-height:15px;margin:0;accent-color:#343b43}
 .wo-output-lot-kg{text-align:right;font-variant-numeric:tabular-nums}
 .wo-output-lot-help{font-size:11px;color:#777;margin-top:4px}
+.wo-pork-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:3px 6px;border-top:1px solid #d7dde5;margin-top:6px;padding-top:6px}
+#wo-editor .wo-pork-field label{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:center;gap:6px;margin:0;overflow-wrap:anywhere}
+.wo-pork-field input{min-width:0;width:100%}
+.wo-pork-field small{grid-column:1/-1;font-size:11px;color:#555;overflow-wrap:anywhere}
+.wo-pork-field small:empty{display:none}
 #p-workorders #wo-list-wrap td,#p-workorders #wo-list-wrap th{padding:6px;font-size:12px}
 #p-workorders #wo-list-wrap .btn{padding:4px 6px;font-size:11px}
 @media(max-width:900px){#p-workorders .work-order-layout{grid-template-columns:minmax(0,1fr)}}

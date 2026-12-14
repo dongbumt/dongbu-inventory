@@ -2,7 +2,7 @@
 (function(global){
   'use strict';
   const el=id=>document.getElementById('lbl-'+id);
-  const state={initialized:false,barcode:'',token:'',timer:null,previewKey:'',printing:false,manufacturerKind:'default',slaughterhouseRequest:null};
+  const state={initialized:false,barcode:'',token:'',timer:null,previewKey:'',printing:false,manufacturerKind:'default',slaughterhouseRequest:null,lookupTimer:null};
   const distributionProfile={manufacturer:'(주)동부축산유통',licenseno:'2014-0209300',phone:'032-579-3920',address:'인천광역시 서해구 가좌로96번길 11'};
   const fields=['origin','grade','mfgdate','expdate','weight','itemno','lot','ingredients','temptype','licenseno','prodtype','packaging','manufacturer','phone','address'];
   const value=id=>el(id)?.value.trim()||'';
@@ -15,44 +15,65 @@
   function permitted(action='view'){
     return Boolean(global.DBMTAuth?.isPersonal()&&DBMTAuth.can('label',action));
   }
-  function isBlendProduct(row=selectedProduct()){
-    return !isDistributionCatalog()&&Boolean(global.DBMTWorkOrderBlend?.recipe(row?.name));
+  function slaughterhouseSpecies(row=selectedProduct()){
+    if(!row||isDistributionCatalog())return '';
+    if(global.DBMTWorkOrderBlend?.recipe(row.name))return 'cattle';
+    return global.DBMTWorkOrderBlend?.isPorkLabel(row.name)?'pig':'';
   }
-  function fatTraceNo(){
-    const traceNo=global.DBMTWorkOrderBlend?.normalizeTraceNo(value('fat-lot'))||'';
+  function slaughterhouseTraceNo(species){
+    if(!species)return '';
+    const traceNo=global.DBMTWorkOrderBlend.normalizeTraceNo(value(species==='pig'?'lot':'fat-lot'));
     return /^[0-9A-Z]{12,30}$/.test(traceNo)?traceNo:'';
   }
-  function clearSlaughterhouse(){
+  function cancelLookup(){
+    clearTimeout(state.lookupTimer);
+    state.lookupTimer=null;
     state.slaughterhouseRequest=null;
+  }
+  function clearSlaughterhouse(){
+    cancelLookup();
     el('slaughterhouse').value='';
     el('slaughterhouse-status').textContent='';
   }
-  function clearBlendDraft(){
+  function clearTraceDraft(){
     el('fat-lot').value='';
     clearSlaughterhouse();
   }
-  function syncBlendFields(active=isBlendProduct()){
-    el('grade-field').hidden=active;
-    el('fat-lot-field').hidden=!active;
-    el('slaughterhouse-field').hidden=!active;
-    el('slaughterhouse-lookup').disabled=!active||!permitted('create')||!fatTraceNo()||Boolean(state.slaughterhouseRequest);
+  function syncTraceFields(species=slaughterhouseSpecies()){
+    el('grade-field').hidden=!!species;
+    el('fat-lot-field').hidden=species!=='cattle';
+    el('slaughterhouse-field').hidden=!species;
+    el('slaughterhouse-field').classList.toggle('manual-label-full',species==='cattle');
+    el('slaughterhouse-lookup').disabled=!permitted('create')||!slaughterhouseTraceNo(species)||Boolean(state.slaughterhouseRequest);
     el('slaughterhouse-lookup').textContent=state.slaughterhouseRequest?'조회 중…':'조회';
   }
+  function schedulePorkLookup(){
+    clearSlaughterhouse();
+    if(!permitted('create'))return;
+    if(!slaughterhouseTraceNo('pig')){
+      el('slaughterhouse-status').textContent='이력번호를 입력하면 도축장을 자동 조회합니다.';
+      return;
+    }
+    state.lookupTimer=setTimeout(lookupSlaughterhouse,350);
+  }
   async function lookupSlaughterhouse(){
-    const traceNo=fatTraceNo(),sessionToken=global.DBMTAuth.getSessionToken();
-    if(!isBlendProduct()||!permitted('create')||!sessionToken||!traceNo||state.slaughterhouseRequest)return;
+    clearTimeout(state.lookupTimer);
+    state.lookupTimer=null;
+    const species=slaughterhouseSpecies(),traceNo=slaughterhouseTraceNo(species),sessionToken=global.DBMTAuth.getSessionToken();
+    if(!permitted('create')||!sessionToken||!traceNo||state.slaughterhouseRequest)return;
     const request={};
     state.slaughterhouseRequest=request;
     const current=()=>state.slaughterhouseRequest===request&&sessionToken===DBMTAuth.getSessionToken()&&
-      traceNo===fatTraceNo()&&isBlendProduct();
+      species===slaughterhouseSpecies()&&traceNo===slaughterhouseTraceNo(species);
     const status=el('slaughterhouse-status');
-    status.textContent='한우지방 도축장을 조회하고 있습니다.';
-    syncBlendFields(true);
+    status.textContent=species==='pig'?'돼지 도축장을 조회하고 있습니다.':'한우지방 도축장을 조회하고 있습니다.';
+    syncTraceFields(species);
     try{
       const result=await sbFunctionRequest('livestock-trace-lookup',{
-        sessionToken,traceNo,speciesHint:'cattle',permissionAction:'create',purpose:'manual-label-slaughterhouse'
+        sessionToken,traceNo,speciesHint:species,permissionAction:'create',purpose:'manual-label-slaughterhouse'
       });
       if(!current())return;
+      if(result?.traceNo&&global.DBMTWorkOrderBlend.normalizeTraceNo(result.traceNo)!==traceNo)throw Error('조회된 이력번호가 다릅니다.');
       const names=global.DBMTWorkOrderBlend.normalizeSlaughterhouses(result?.slaughterHouses);
       if(names.length===1){
         el('slaughterhouse').value=names[0];
@@ -78,7 +99,7 @@
   function clear(){
     clearTimeout(state.timer);state.initialized=false;state.barcode='';state.previewKey='';state.manufacturerKind='default';
     document.getElementById('manual-label-form').reset();el('product-id').value='';el('product').value='';
-    clearBlendDraft();syncBlendFields(false);
+    clearTraceDraft();syncTraceFields('');
     el('product-meta').textContent='품목관리에서 등록한 제품을 선택하세요.';
     el('preview-frame').removeAttribute('srcdoc');
     el('preview-frame').hidden=true;el('preview-empty').hidden=false;
@@ -93,7 +114,7 @@
       print.textContent=state.printing?'출력 중…':'라벨 출력';
       print.setAttribute('aria-busy',String(state.printing));
     }
-    syncBlendFields();
+    syncTraceFields();
   }
   function init(){
     applyPermissions();
@@ -127,13 +148,15 @@
     if(!permitted())return;
     const row=catalogProducts().find(item=>String(item.id)===String(id)&&item.isActive!==false);if(!row)return;
     if(!state.initialized)init();
-    if(value('product-id')!==String(row.id))clearBlendDraft();
+    const changed=value('product-id')!==String(row.id);
+    if(changed)clearTraceDraft();
     el('product-id').value=String(row.id);el('product').value=row.name||'';
     for(const key of ['origin','grade'])el(key).value=row[key]||'';
     el('itemno').value=row.itemno||'';
     el('temptype').value=row.storage==='냉장'?'냉장':'냉동';
     el('ingredients').value=DBMTLabelProducts.ingredients(row,inferLabelMeatType(row.name,'')+' 100%');
     el('product-meta').textContent=[row.productCode,row.brand&&'브랜드 '+row.brand,row.packunit&&'포장 '+row.packunit].filter(Boolean).join(' · ')||'등록 품목';
+    if(changed&&slaughterhouseSpecies(row)==='pig')schedulePorkLookup();
     setExpiry();updatePreview();
   }
   function setExpiry(){
@@ -145,12 +168,12 @@
   function collect(){
     syncManufacturerChoice();
     const row=selectedProduct();
-    const blend=isBlendProduct(row);
-    syncBlendFields(blend);
+    const species=slaughterhouseSpecies(row);
+    syncTraceFields(species);
     if(!row||value('product')!==String(row.name||''))return null;
     const data=Object.fromEntries(fields.map(key=>[key,value(key)]));
     const distribution=manufacturerKind()==='dongbu_distribution';
-    return {...data,...(blend?{slaughterhouseName:value('slaughterhouse')}:{}),
+    return {...data,...(species?{slaughterhouseName:value('slaughterhouse')}:{}),
       itemno:distribution&&isMasterItemNo(data.itemno)?'':data.itemno,showHaccp:!distribution,
       product:row.name,useSpec:row.useSpec||'',mfgdate:fmtLblDate(data.mfgdate),expdate:fmtLblDate(data.expdate),
       weight:DBMTLabelWeight.valid(data.weight)?Number(data.weight).toFixed(2):'',lotText:data.lot,
@@ -173,7 +196,7 @@
     if(kind!==state.manufacturerKind){
       if((kind==='dongbu_distribution')!==(state.manufacturerKind==='dongbu_distribution')){
         for(const key of ['product-id','product','itemno','origin','grade','ingredients'])el(key).value='';
-        clearBlendDraft();
+        clearTraceDraft();
         el('product-meta').textContent=kind==='dongbu_distribution'?'동부축산유통 품목관리에서 등록한 제품을 선택하세요.':'품목관리에서 등록한 제품을 선택하세요.';
       }
       if(kind!=='custom'){
@@ -225,9 +248,15 @@
     const data=collect();
     if(!data){alert('품목관리에 등록된 제품을 선택해주세요.');return;}
     if(!data.manufacturer){alert('제조판매원을 입력해주세요.');el('manufacturer').closest('details').open=true;el('manufacturer').focus();return;}
-    if(isBlendProduct()){
-      if(!fatTraceNo()){alert('한우지방 이력번호를 확인해주세요.');el('fat-lot').focus();return;}
-      if(!data.slaughterhouseName){alert('한우지방 도축장명을 조회하거나 원물 서류를 확인해 입력해주세요.');el('slaughterhouse').focus();return;}
+    const species=slaughterhouseSpecies();
+    if(species){
+      const pig=species==='pig';
+      if(!slaughterhouseTraceNo(species)){alert(pig?'돼지 이력번호를 확인해주세요.':'한우지방 이력번호를 확인해주세요.');el(pig?'lot':'fat-lot').focus();return;}
+      if(state.lookupTimer||state.slaughterhouseRequest){alert('도축장 조회가 끝나면 출력해주세요.');return;}
+      if(!data.slaughterhouseName){alert('도축장명을 조회하거나 원물 서류를 확인해 입력해주세요.');el('slaughterhouse').focus();return;}
+      if(pig&&(data.slaughterhouseName.length>100||global.DBMTWorkOrderBlend.normalizeSlaughterhouses(data.slaughterhouseName).length!==1)){
+        alert('해당 이력번호의 도축장 한 곳을 확인해 입력해주세요.');el('slaughterhouse').focus();return;
+      }
     }
     if(manufacturerKind()==='dongbu_distribution'&&isMasterItemNo(value('itemno'))){alert('동부엠티에 등록된 품목보고번호는 동부축산유통 라벨에 사용할 수 없습니다. 동부축산유통 품목관리에서 번호를 수정해주세요.');el('itemno').focus();return;}
     if(!DBMTLabelWeight.valid(value('weight'))){alert('중량을 0보다 큰 값으로 소수 둘째 자리까지 입력해주세요.');el('weight').focus();return;}
@@ -240,13 +269,16 @@
   }
   el('slaughterhouse-lookup').addEventListener('click',lookupSlaughterhouse);
   document.getElementById('manual-label-form').addEventListener('input',event=>{
-    if(event.target===el('fat-lot')){
+    if(event.target===el('lot')&&slaughterhouseSpecies()==='pig'){
+      schedulePorkLookup();
+      syncTraceFields();
+    }else if(event.target===el('fat-lot')){
       clearSlaughterhouse();
-      syncBlendFields();
+      syncTraceFields();
     }else if(event.target===el('slaughterhouse')){
-      state.slaughterhouseRequest=null;
+      cancelLookup();
       el('slaughterhouse-status').textContent='';
-      syncBlendFields();
+      syncTraceFields();
     }
     clearTimeout(state.timer);state.timer=setTimeout(updatePreview,80);
   });
