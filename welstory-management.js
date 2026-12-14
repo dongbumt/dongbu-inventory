@@ -60,6 +60,7 @@
     host.addEventListener('input',event=>{
       if(event.target===el('query'))renderRows();
       if(event.target===el('sku-query'))fillProducts();
+      if(event.target.matches('[data-ws-preset]')||event.target===el('aliases'))showSharedNotes();
     });
     host.addEventListener('change',event=>{
       if(event.target===el('rep')){syncFilterChoices();renderRows();}
@@ -138,13 +139,13 @@
   function visibleRows(){
     const rep=el('rep').value,q=model.key(el('query').value);
     return (state.report?.rows||[]).filter(({spec:s})=>(!rep||s.sales_rep===rep)&&isTraderSelected(text(s.trader).trim())&&
-      (!q||[s.trader,s.sales_rep,s.sales_product_name,s.material,s.brand,s.origin,s.preset,...(s.aliases||[]),s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].some(v=>model.key(v).includes(q))));
+      (!q||[s.trader,s.sales_rep,s.sales_product_name,s.material,s.brand,s.origin,...s.presets,...(s.aliases||[]),s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].some(v=>model.key(v).includes(q))));
   }
   function renderRows(){
     const rows=visibleRows();
     syncPrintButton(rows);
     el('count').textContent=rows.length+'개 스펙';
-    el('rows').innerHTML=rows.map(({spec:s,usage,stock,stockRows,wholeItemStock})=>{
+    el('rows').innerHTML=rows.map(({spec:s,usage,stock,stockRows,wholeItemStock,sharedStock})=>{
       const id='data-id="'+esc(s.id)+'"';
       const stockCell=!stockRows.length&&!s.sales_product_id?'—':'<button type="button" class="ws-qty" data-ws="stock" '+id+'>'+qty(stock)+' kg</button>';
       const usageCell=usage.monthly===null?'<span aria-label="출고 이력 없음" title="기준일까지 연결된 출고 이력이 없습니다.">—</span>':
@@ -157,8 +158,8 @@
         '<small>'+esc([s.brand,s.origin].filter(Boolean).join(' · '))+'</small></td><td>'+esc(s.cutting_spec||'—')+
         '<small>'+esc([s.inner_packaging_spec,s.outer_packaging_spec].filter(Boolean).join(' / '))+'</small></td><td class="ws-num">'+(price.join('<br>')||'—')+
         '</td><td class="ws-num">'+(s.monthly_usage==null?'—':number(s.monthly_usage)+' kg')+'</td><td class="ws-num">'+usageCell+
-        '</td><td class="ws-num">'+stockCell+(wholeItemStock?'<small>품목 전체 재고</small>':'')+'</td><td>'+ (can('update')?
-          btn('settings',s.sales_product_id?'설정':'연결',id):esc(s.sales_product_id?s.preset||'연결됨':'미연결'))+'</td></tr>';
+        '</td><td class="ws-num">'+stockCell+(wholeItemStock?'<small>품목 전체 재고</small>':sharedStock?'<small>공유 재고 포함</small>':'')+'</td><td>'+ (can('update')?
+          btn('settings',s.sales_product_id?'설정':'연결',id):esc(s.sales_product_id?s.presets.join(' / ')||'연결됨':'미연결'))+'</td></tr>';
     }).join('')||'<tr><td colspan="9" class="ws-empty">표시할 삼성웰스토리 제품스펙이 없습니다.</td></tr>';
     if(state.detail&&!rows.some(({spec})=>String(spec.id)===state.detail.id))state.detail=null;
     renderDetail();
@@ -256,9 +257,46 @@
   }
   function fillObserved(){
     const id=el('sku').value;
-    // Datalist suggestions are limited to notes from actual rows of this product.
-    const notes=distinct([...state.data.stocks,...state.data.sales].filter(e=>e.link.productId===id).map(e=>e.link.memo));
+    const registered=state.data.specs.filter(s=>s.sales_product_id===id).flatMap(s=>s.presets);
+    const observed=[...state.data.stocks,...state.data.sales].filter(e=>e.link.productId===id).map(e=>e.link.memo);
+    const notes=distinct([...registered,...observed]);
     el('observed').innerHTML=notes.map(note=>'<option value="'+esc(note)+'"></option>').join('');
+    showSharedNotes();
+  }
+  const presetInputs=()=>Array.from(el('presets').querySelectorAll('[data-ws-preset]'));
+  const presetValues=()=>presetInputs().map(input=>input.value.trim()).filter(Boolean);
+  const aliasValues=()=>el('aliases').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  function showSharedNotes(){
+    const keys=new Set([...presetValues(),...aliasValues()].map(model.key));
+    const traders=distinct(state.data.specs.filter(s=>s.sales_product_id===el('sku').value &&
+      String(s.id)!==state.editor.id && [...s.presets,...(s.aliases||[])].some(v=>keys.has(model.key(v)))).map(s=>s.trader));
+    const hint=el('shared');
+    hint.hidden=!traders.length;
+    hint.textContent=traders.length?'같은 비고를 사용하는 거래처 · '+traders.join(', '):'';
+  }
+  function addPreset(value=''){
+    const count=presetInputs().length;
+    if(count>=40)return;
+    const row=document.createElement('div');
+    row.className='ws-preset-row';
+    row.innerHTML='<input data-ws-preset list="ws-observed-notes" aria-label="표준 재고 비고" maxlength="160" placeholder="비고 입력 또는 선택">'+
+      btn('delete-preset','×','aria-label="표준 재고 비고 삭제"');
+    const input=row.querySelector('input');
+    input.value=value;
+    if(!count)input.dataset.wsEl='preset';
+    el('presets').append(row);
+    el('add-preset').disabled=count+1>=40;
+    return input;
+  }
+  function deletePreset(button){
+    const row=button.closest('.ws-preset-row');
+    if(presetInputs().length===1)row.querySelector('input').value='';
+    else row.remove();
+    const first=presetInputs()[0];
+    first.dataset.wsEl='preset';
+    first.focus();
+    el('add-preset').disabled=false;
+    showSharedNotes();
   }
   function openEditor(id,alias,mode='mapping'){
     if(!can('update')||state.saving||state.busy)return;
@@ -276,12 +314,15 @@
     box.innerHTML='<div class="ws-list-head"><strong>'+esc(specLabel(s))+'</strong>'+btn('close-editor','닫기')+'</div>'+
       '<div class="ws-edit-grid">'+label('납품 품목 검색','<input data-ws-el="sku-query" type="search" placeholder="품목명·품목코드·브랜드">')+
       label('납품 품목','<select data-ws-el="sku"></select>')+
-      label('표준 재고 비고 (선택)','<input data-ws-el="preset" list="ws-observed-notes" maxlength="160" value="'+esc(s.preset||'')+'" placeholder="비워 두면 품목 전체 재고"><datalist id="ws-observed-notes" data-ws-el="observed"></datalist>')+
-      label('기존 비고 별칭 (한 줄에 하나)','<textarea rows="2" maxlength="4000" data-ws-el="aliases" placeholder="예: 푸드박스제육">'+esc(aliases.join('\n'))+'</textarea>')+
-      '</div><p class="ws-rule-scope">표준 재고 비고를 비우면 선택한 품목의 모든 지점·이력번호 재고를 합산합니다. 입력하면 해당 비고가 포함된 재고를 집계합니다.</p>'+
+      '<div class="ws-presets"><span>표준 재고 비고 (선택)</span><div data-ws-el="presets"></div>'+
+      '<datalist id="ws-observed-notes" data-ws-el="observed"></datalist>'+btn('add-preset','+ 비고 추가','data-ws-el="add-preset"')+'</div>'+
+      label('기존 비고 별칭 (한 줄에 하나)','<textarea rows="2" maxlength="6440" data-ws-el="aliases" placeholder="예: 푸드박스제육">'+esc(aliases.join('\n'))+'</textarea>')+
+      '</div><p class="ws-rule-scope">표준 비고 중 하나라도 포함된 재고를 한 번씩 합산합니다. 같은 품목에 같은 비고를 등록한 거래처끼리 재고를 공유합니다. 모두 비우면 품목 전체 재고가 표시됩니다.</p>'+
+      '<p class="ws-rule-scope" data-ws-el="shared" hidden></p>'+
       (alias?'<p class="ws-rule-scope">이 별칭을 저장하면 선택한 납품 품목에서 같은 비고로 기록된 재고와 출고가 이 스펙에 연결됩니다.</p>':'')+
       '<div class="ws-actions">'+btn('save-map','품목·비고 연결 저장')+
       (s.sales_product_id?btn('remove-map','연결 해제'):'')+'</div>';
+    for(const value of s.presets.length?s.presets:[''])addPreset(value);
     fillProducts();fillObserved();
     box.scrollIntoView?.({block:'nearest'});(alias?el('aliases'):el('sku-query')).focus();
   }
@@ -292,7 +333,7 @@
     if(!state.editor)return true;
     const s=state.data.specs.find(row=>String(row.id)===state.editor.id);
     const dirty=state.editor.mode==='rep' ? el('rep-input').value!==text(s.sales_rep) :
-      el('sku').value!==text(s.sales_product_id)||el('preset').value!==text(s.preset)||el('aliases').value!==(s.aliases||[]).join('\n');
+      el('sku').value!==text(s.sales_product_id)||JSON.stringify(presetValues())!==JSON.stringify(s.presets)||el('aliases').value!==(s.aliases||[]).join('\n');
     return !dirty || root.confirm('저장하지 않은 변경을 닫을까요?');
   }
   function isCurrent(session,serial){return state.serial===serial && token()===session && can('view');}
@@ -320,14 +361,16 @@
     else{
       if(remove&&!root.confirm('이 스펙의 납품 품목과 비고 연결을 해제할까요?'))return;
       args.p_product_id=remove?'':el('sku').value;
-      args.p_preset=remove?'':el('preset').value.trim();
-      args.p_aliases=remove?[]:el('aliases').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+      args.p_presets=remove?[]:presetValues();
+      args.p_aliases=remove?[]:aliasValues();
+      const notes=[...args.p_presets,...args.p_aliases];
+      if(new Set(notes.map(model.key)).size!==notes.length){message('이 스펙의 표준 비고와 별칭에 중복된 값이 있습니다.',true);return;}
       args.p_revision=editor.mappingRevision;
       if(!remove && !args.p_product_id){message('납품 품목을 선택해주세요.',true);return;}
     }
     state.saving=true;el('print').disabled=true;el('editor').inert=true;message('저장 중…');
     try{
-      const result=await sbRpc(rep?'dbmt_erp_save_welstory_rep':'dbmt_erp_save_welstory_mapping',args);
+      const result=await sbRpc(rep?'dbmt_erp_save_welstory_rep':'dbmt_erp_save_welstory_mapping_v2',args);
       if(!isCurrent(session,serial))return;
       if(!result?.ok)throw Error(result?.message||'저장하지 못했습니다.');
       state.saving=false;
@@ -345,6 +388,8 @@
       case 'settings':openEditor(button.dataset.id);break;
       case 'edit-rep':openEditor(button.dataset.id,null,'rep');break;
       case 'close-editor':if(discardEditor())closeEditor();break;
+      case 'add-preset':addPreset()?.focus();break;
+      case 'delete-preset':deletePreset(button);break;
       case 'save-map':case 'save-rep':case 'remove-map':save(button.dataset.ws);break;
       case 'sales':case 'stock':
         state.detail={type:button.dataset.ws,id:button.dataset.id};renderDetail();el('detail').scrollIntoView?.({block:'nearest'});break;

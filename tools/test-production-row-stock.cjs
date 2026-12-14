@@ -713,14 +713,24 @@ async function testBrowser() {
         if(name!=='dbmt_erp_get_welstory_presets'||args.p_token!=='qa-production-only')throw new Error('Unexpected RPC');
         return {ok:true,presets:[
           {spec_id:'food-pork',sales_product_id:'qa-product',trader:'푸드박스',preset:'삼성웰스토리 / 3mm',aliases:['푸드박스(제육)']},
+          {spec_id:'food-pork',sales_product_id:'qa-product',trader:'푸드박스',preset:'공용 3mm',aliases:['푸드박스(제육)']},
+          {spec_id:'food-other',sales_product_id:'qa-product',trader:'다른거래처',preset:'공용 3mm',aliases:[]},
           {spec_id:'food-rib',sales_product_id:'qa-product',trader:'푸드박스',preset:'푸드박스(갈비)',aliases:[]},
           {spec_id:'other-product',sales_product_id:'another',trader:'푸드박스',preset:'잘못된 품목',aliases:[]}
         ]};
       };
     });
     await page.getByRole('button',{name:'생산품 1 납품 비고 검색'}).click();
+    assert.equal(await page.locator('#wel-note-results button').count(),4);
+    await page.locator('#wel-note-query').fill('공용 3mm');
     assert.equal(await page.locator('#wel-note-results button').count(),2);
+    await page.locator('#wel-note-results button').filter({hasText:'푸드박스'}).click();
+    assert.equal(await page.locator('#prod-out-note-1').inputValue(),'공용 3mm');
+    assert.equal(await page.evaluate(()=>DBMTWelstoryNotes.selectedId(document.getElementById('prod-out-note-1'),'qa-product')),'food-pork');
+    await page.getByRole('button',{name:'생산품 1 납품 비고 검색'}).click();
     await page.locator('#wel-note-query').fill('푸 드 박스(제육)');
+    assert.equal(await page.locator('#wel-note-results button').count(),2);
+    await page.locator('#wel-note-query').fill('삼성웰스토리 / 3mm');
     await page.locator('#wel-note-query').press('Enter');
     assert.equal(await page.locator('#prod-out-note-1').inputValue(),'삼성웰스토리 / 3mm');
     const originalIds = await page.locator('[id^="prod-out-stock-row-id-"]').evaluateAll(elements => elements.map(element => element.value));

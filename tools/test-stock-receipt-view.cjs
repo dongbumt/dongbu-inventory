@@ -63,9 +63,24 @@ assert.equal(rawMoved.proddate,receipts[0].proddate);
 assert.equal(rawMoved.factoryProductionDate,undefined);
 assert.equal(view.displayDate(rawMoved),'2026-10-22','The destination displays the date the stock arrived there');
 assert.equal(rawMoved.originalInboundDate,receiptDate);
+for(const raw of [laterRaw,{...laterRaw,stockRowId:''},made,legacyMade]){
+  const edited={...raw,_stockNoteEdited:true,stockNote:'신규',boxCount:2};
+  const moved=transfer(raw,{stockNote:'이전',date:'2026-10-24',proddate:raw.proddate||raw.date});
+  const historical={...moved,id:'qa-sold',stockLocation:'물류창고',date:'2026-10-25',stockNote:'출고 당시',type:'출고',weight:1,boxCount:0};
+  for(const memo of ['신규','']){
+    const balances=stock([{...edited,stockNote:memo},moved,historical]);
+    assert.equal(balances.length,2);
+    assert(balances.every(s=>s.stockNote===memo && s._stockNoteEdited===true),'Edited notes apply at every site');
+    if(!raw.stockRowId)assert(balances.every(s=>s.legacyReceiptId===raw.id));
+    assert.equal(historical.stockNote,'출고 당시');
+  }
+}
 const pooledRaw=stock([{...laterRaw,stockRowId:''},{...laterRaw,stockRowId:'',date:'2026-10-19'}]);
 assert.equal(pooledRaw.length,1);
 assert.equal(view.displayDate(pooledRaw[0]),'2026-10-19','Legacy pooled stock shows the earliest known receipt');
+const pool=['qa-first','qa-second'].map(id=>({...laterRaw,stockRowId:'',id,_stockNoteEdited:true,stockNote:'공통 재고'}));
+const poolRows=stock([...pool,transfer(pool[0],{date:'2026-10-25',weight:4,_stockNoteEdited:false,stockNote:'이전 비고'})]);
+assert(poolRows.every(row=>row.legacyReceiptIds?.length===2 && row.stockNote==='공통 재고'));
 const undatedRaw=stock([{...laterRaw,date:''}])[0];
 assert.equal(view.displayDate(undatedRaw),'','A missing receipt date does not fall back to the raw manufacturing date');
 vm.runInNewContext(fs.readFileSync(path.join(root,'stock-report.js'),'utf8'),pure);
@@ -97,21 +112,31 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await page.route('**/*',route=>route.abort());
     await page.setContent('<!doctype html><main></main>');
     await page.evaluate(markup=>{const template=document.createElement('template');template.innerHTML=markup;
-      for(const id of ['p-stock','stock-adjust-modal'])document.querySelector('main').append(template.content.querySelector('#'+id));
+      for(const id of ['p-stock','stock-adjust-modal','stock-note-modal'])document.querySelector('main').append(template.content.querySelector('#'+id));
       document.getElementById('p-stock').classList.add('active');
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-    for(const file of [...files,'stock-report.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
+    for(const file of [...files,'stock-report.js','stock-note-editor.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
     await page.addScriptTag({content:`
       let userTransactions=${JSON.stringify(receipts)},transactions=[...userTransactions],EXCEL_TRANSACTIONS=[],EXCEL_STOCK=[],labelProducts=[];
       let _stockMapCache=null,stockQuerySnapshot=null,stockSearchActivated=false,stockSearchDirty=true,stockRenderTimer=null,stockSortKey='product',stockSortDir='asc';
       let canEdit=true,canView=true,canSetBoxes=true,writes=[],messages=[],csvResult=null;
+      let transactionWritePending=0,productionWritePending=0,inventoryRefreshPromise=null,labelProductionRefreshPromise=null;
+      let _editTxnId=null,_editProdId=null,noteWrites=[],rejectNote=false;
       const STOCK_LOCATION_DEFAULT='가공장',DBMTAuth={isPersonal:()=>true,can:(section,action)=>section==='transactions'?canSetBoxes:action==='view'?canView:canEdit,getSessionToken:()=> 'fictional-session'};
       const toast=value=>messages.push(value),refreshStockLocationFilter=()=>{},activePageId=()=> 'p-stock';
       const normalizeLabelProductTaxType=value=>value,markLocalCoreChanged=()=>invalidateStockMap(),safeLocalStorageSet=()=>{};
       const makeAppId=prefix=>prefix+'-fictional-'+writes.length,downloadCSV=(rows,name)=>{csvResult={rows,name}},renderTransactions=()=>{};
       const saveTransactionRows=async record=>{writes.push(structuredClone(record));invalidateStockMap()};
-      const sbRpc=async(name,args)=>{if(name!=='dbmt_erp_save_stock_adjust')throw Error(name);writes.push(structuredClone(args.p_record));return {ok:true,transaction:args.p_record}};
+      const sbRpc=async(name,args)=>{
+        if(name==='dbmt_erp_save_stock_note'){
+          noteWrites.push(structuredClone(args));
+          if(rejectNote)throw Error('다른 사용자가 비고를 수정했습니다.');
+          return {ok:true,rows:args.p_sources.map(s=>({...userTransactions.find(t=>t.id===s.id),stockNote:args.p_note,_stockNoteEdited:true}))};
+        }
+        if(name!=='dbmt_erp_save_stock_adjust')throw Error(name);
+        writes.push(structuredClone(args.p_record));return {ok:true,transaction:args.p_record};
+      };
       ${functions}
       renderStock();
     `});
@@ -165,10 +190,12 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await page.evaluate(()=>{document.getElementById('stock-search').value='2026-07-23';renderStock()});assert.equal(await summaries.count(),1);
     await page.evaluate(()=>{document.getElementById('stock-search').value='';document.getElementById('stock-as-of-date').value='2026-10-20';renderStock()});
     assert.equal(await page.locator('#stock-body .stock-adjust-btn').count(),0,'Historical details are read only');
+    assert.equal(await page.locator('.stock-note-edit').count(),0);
     assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stock),2313.93,'As-of view excludes later adjustments');
     await page.getByRole('button',{name:'입고묶음 상세',exact:true}).click();assert(await first.isVisible());
     await page.evaluate(()=>{document.getElementById('stock-as-of-date').value='';canEdit=false;renderStock()});
     assert.equal(await page.locator('#stock-body .stock-adjust-btn').count(),0,'No adjustment controls without permission');
+    assert.equal(await page.locator('.stock-note-edit').count(),0);
     assert.equal(await page.getByRole('button',{name:'입고묶음 상세',exact:true}).count(),1);
     await page.evaluate(added=>{
       userTransactions.push(...added);invalidateStockMap();canEdit=true;renderStock();
@@ -208,6 +235,28 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     const baseline=await page.evaluate(()=>writes[2]);
     assert.equal(baseline.stockRowId,laterRaw.stockRowId);assert.equal(baseline.boxCountAfter,0);
     assert.match(await summaries.filter({hasText:laterRaw.product}).innerText(),/0 박스/);
+    const noteDialog=page.locator('#stock-note-modal'),noteField=noteDialog.locator('input');
+    const noteSave=noteDialog.getByRole('button',{name:'저장',exact:true});
+    const noteButton=product=>summaries.filter({hasText:product}).locator('.stock-note-edit');
+    await noteButton(receipts[0].product).click();
+    assert.match(await noteDialog.innerText(),/10건/);
+    await noteField.fill('공동 비고 <원료>');await noteField.press('Enter');
+    await noteDialog.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>noteWrites[0].p_sources.length),10);
+    assert.equal(await noteButton(receipts[0].product).innerText(),'공동 비고 <원료>');
+    assert.match(await summaries.filter({hasText:receipts[0].product}).innerText(),/2275\.60/);
+    await noteButton(made.product).click();await noteField.fill('큐브');
+    await page.evaluate(()=>rejectNote=true);await noteSave.click();
+    assert.match(await noteDialog.innerText(),/다른 사용자/);
+    assert.equal(await noteButton(made.product).innerText(),'비고 입력');
+    await page.evaluate(()=>rejectNote=false);await noteSave.click();
+    assert.equal(await noteButton(made.product).innerText(),'큐브');
+    await noteButton(made.product).click();await noteField.fill('');await noteSave.click();
+    assert.equal(await noteButton(made.product).innerText(),'비고 입력');
+    assert.equal(await page.evaluate(()=>noteWrites.at(-1).p_sources[0].stockNote),'큐브');
+    assert.equal(await page.evaluate(()=>noteWrites.at(-1).p_sources[0]._stockNoteEdited),true);
+    assert.equal(await page.evaluate(()=>userTransactions.filter(t=>t.type==='재고조정')[0].stockNote),'');
+    console.log('PASS: group, production, legacy, warehouse, escaped and cleared notes, stale update and current-only controls');
     assert.deepEqual(errors,[]);
     console.log('PASS: desktop one row/details, exact-source adjustment and box baseline, date search, historical/permission locks, grouped CSV');
   }finally{await browser.close()}

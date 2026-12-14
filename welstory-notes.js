@@ -45,7 +45,7 @@
     for(const choice of found){
       const button=document.createElement('button');
       button.type='button';button.className='btn btn-secondary';
-      button.textContent=choice.preset;
+      button.textContent=choice.trader ? choice.preset+' · '+choice.trader : choice.preset;
       button.addEventListener('click',()=>select(choice));
       list.append(button);
     }

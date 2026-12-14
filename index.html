@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261211arrival1"></script>
+<script src="stock-ledger.js?v=20261214shared1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
 <script src="transaction-bulk-date.js?v=20261208"></script>
@@ -14,6 +14,7 @@
 <script src="raw-outbound-form.js?v=20261211arrival1"></script>
 <script src="work-order-blend.js?v=20261124blend2"></script>
 <script src="stock-receipt-view.js?v=20261211arrival1"></script>
+<script src="stock-note-editor.js?v=20261214notes1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
 <script src="label-product-selection.js?v=20261209multispec1"></script>
 <script src="label-lots.js?v=20261029lots1"></script>
@@ -36,14 +37,14 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261208txndate">
+<link rel="stylesheet" href="styles/main.css?v=20261214notes1">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
 <link rel="stylesheet" href="styles/document-request-detail.css?v=20261020content1">
 <link rel="stylesheet" href="styles/production-schedule.css?v=20261020workorders1">
 <link rel="stylesheet" href="styles/product-specs.css?v=20261126stock1">
-<link rel="stylesheet" href="styles/welstory-management.css?v=20261204stockdocs">
+<link rel="stylesheet" href="styles/welstory-management.css?v=20261214shared1">
 <link rel="stylesheet" href="styles/welstory-deliveries.css?v=20261204">
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
@@ -1541,6 +1542,25 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     <tbody id="stock-documents-body"></tbody>
   </table>
   <p id="stock-documents-source" hidden style="margin-top:12px;font-size:12px;">자료 제공 · <a target="_blank" rel="noopener noreferrer"></a></p>
+</dialog>
+
+<dialog id="stock-note-modal" class="edit-modal" aria-labelledby="stock-note-title">
+  <form onsubmit="event.preventDefault(); DBMTStockNoteEditor.save()">
+    <h3 id="stock-note-title">재고 비고 수정</h3>
+    <p id="stock-note-context"></p>
+    <fieldset id="stock-note-controls">
+      <div class="form-group">
+        <label for="stock-note-value">재고 비고</label>
+        <input id="stock-note-value" maxlength="160" autocomplete="off" aria-describedby="stock-note-scope">
+      </div>
+      <p id="stock-note-scope"></p>
+      <p id="stock-note-error" role="alert"></p>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">취소</button>
+        <button type="submit" class="btn btn-primary">저장</button>
+      </div>
+    </fieldset>
+  </form>
 </dialog>
 
 <div id="stock-adjust-modal" class="edit-modal-bg hidden">
@@ -7520,6 +7540,7 @@ async function showPage(id, btn){
     return false;
   }
   if(id !== 'p-stock') document.getElementById('stock-documents-modal')?.close();
+  if(id !== 'p-stock') document.getElementById('stock-note-modal')?.close();
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
   document.getElementById(id).classList.add('active');
@@ -10072,12 +10093,13 @@ async function addTransaction(){
       if(selectedStock && (original.stockArrivalDate!==undefined || !sameBulkOutboundStockOption(selectedStock,stockOptionFromTransaction(original)))) t.stockArrivalDate=selectedStock.stockArrivalDate||'';
       else if(!selectedStock) delete t.stockArrivalDate;
       t.stockNote = selectedStock ? (selectedStock.stockNote || '') : (t.stockNote || '');
-      if(type==='출고' && original.type==='출고' && original.stockRowId && original.stockRowId===t.stockRowId && original.welstorySpecId){
+      if(type==='출고' && original.type==='출고' && selectedStock && sameBulkOutboundStockOption(selectedStock,stockOptionFromTransaction(original))){
         t.stockNote=original.stockNote || '';
-      }else if(type==='출고' && selectedStock?.welstorySpecId){
-        t.welstorySpecId=selectedStock.welstorySpecId;
       }else{
-        delete t.welstorySpecId;
+        if(type==='출고' && selectedStock?.welstorySpecId)t.welstorySpecId=selectedStock.welstorySpecId;
+        else delete t.welstorySpecId;
+        if(type==='출고' && selectedStock?._stockNoteEdited)t._stockNoteEdited=true;
+        else if(type!=='입고')delete t._stockNoteEdited;
       }
 
       savedTxn = t;
@@ -10120,6 +10142,7 @@ async function addTransaction(){
       stockRowId:selectedStock?.stockRowId || (type === '입고' ? makeAppId('stock') : ''),
       stockTrackingVersion:(selectedStock?.stockRowId || type === '입고') ? '1' : '',
       stockNote:selectedStock?.stockNote || '',
+      ...(type==='출고' && selectedStock?._stockNoteEdited ? {_stockNoteEdited:true} : {}),
       ...(type==='출고' && selectedStock?.welstorySpecId ? {welstorySpecId:selectedStock.welstorySpecId} : {}),
       _isUser:true
     };
@@ -10769,6 +10792,7 @@ function bulkOutboundStockOptions(){
       grouped[key] = {
         key,
         stockRowId:s.stockRowId || '', stockArrivalDate:s.stockArrivalDate || '', stockNote:s.stockNote || '',
+        ...(s._stockNoteEdited ? {_stockNoteEdited:true} : {}),
         ...(s.welstorySpecId ? {welstorySpecId:s.welstorySpecId} : {}),
         product,
         labelProductId:s.labelProductId || s.productId || '',
@@ -10903,6 +10927,7 @@ function stockOptionFromTransaction(t){
   return {
     key, transferSourceLedgerKey:ledgerKey,
     stockRowId:t.stockRowId || '', ...(t.stockArrivalDate!==undefined ? {stockArrivalDate:t.stockArrivalDate} : {}), stockNote:t.stockNote || '',
+    ...(t._stockNoteEdited ? {_stockNoteEdited:true} : {}),
     ...(t.welstorySpecId ? {welstorySpecId:t.welstorySpecId} : {}),
     product,
     packunit,
@@ -11231,6 +11256,7 @@ function buildBulkOutboundTransactions(staged,date,balances){
         weight:inputWeight, boxCount, price:row.price, amount, note:'', stockUnitPrice:parseAppNumber(s.price),
         stockProddate:s.proddate||'', stockLocation:s.stockLocation||STOCK_LOCATION_DEFAULT,
         sourceStockKey:s.key, stockRowId:s.stockRowId||'', stockArrivalDate:s.stockArrivalDate||'', stockNote:s.stockNote||'', ...(raw?{erpRawOutbound:true}:{}),
+        ...(s._stockNoteEdited ? {_stockNoteEdited:true} : {}),
         ...(s.welstorySpecId ? {welstorySpecId:s.welstorySpecId} : {}),
         _isUser:true, _isProdUse:false, _isProdOut:false, _prodId:''
       };
@@ -13601,7 +13627,9 @@ function renderStock(){
       <td style="text-align:right">${s.price?Number(s.price).toLocaleString():'-'}</td>
       <td style="text-align:right;font-weight:700;">${stockAmount?stockAmount.toLocaleString():'-'}</td>
       <td><span class="${cls}">${label}</span></td>
-      <td class="stock-col-note">${htmlEscape(s.stockNote||'')}</td>
+      <td class="stock-col-note">${canAdjustStock && canViewDocuments && (grouped || s.stockRowId || s.legacyReceiptId || s.legacyReceiptIds)
+        ? `<button type="button" class="stock-note-edit" aria-haspopup="dialog" aria-controls="stock-note-modal" title="재고 비고 수정" onclick="DBMTStockNoteEditor.open(${index})">${htmlEscape(s.stockNote||'비고 입력')}</button>`
+        : htmlEscape(s.stockNote||'')}</td>
       ${showManagement ? `<td class="stock-col-manage"><span class="stock-row-actions">${lookupButton}${adjustButton}</span></td>` : ''}
     </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,showManagement):''}`;
   }).join('');
@@ -13639,6 +13667,8 @@ function applyStockPermissionState(){
   if(head) head.style.display = stockPersonalCan('view') || canAdjust ? '' : 'none';
   const dialog = document.getElementById('stock-documents-modal');
   if(dialog?.open && !dialog.lookupIsCurrent?.()) dialog.close();
+  const editor=document.getElementById('stock-note-modal');
+  if(editor?.open && (!canAdjust || !stockPersonalCan('view') || !editor.noteIsCurrent?.()))editor.close();
   if(!canAdjust) closeStockAdjust();
   else if(document.getElementById('stock-adjust-modal')?.classList.contains('hidden') === false){
     showStockAdjustMode(document.getElementById('stock-box-panel').hidden ? 'weight' : 'box');
@@ -24340,16 +24370,16 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="driver-place-label.js?v=20261105place1"></script>
 <script src="production-schedule.js?v=20261020workorders1"></script>
 <script src="product-specs.js?v=20261202welstory"></script>
-<script src="welstory-model.js?v=20261203usage1"></script>
-<script src="welstory-print.js?v=20261203print"></script>
+<script src="welstory-model.js?v=20261214shared1"></script>
+<script src="welstory-print.js?v=20261214shared1"></script>
 <script src="welstory-stock-documents.js?v=20261204inventorydocs"></script>
-<script src="welstory-management.js?v=20261211arrival1"></script>
+<script src="welstory-management.js?v=20261214shared1"></script>
 <script src="welstory-delivery-model.js?v=20261204weekend"></script>
 <script src="welstory-deliveries.js?v=20261204weekend"></script>
 <script src="expense-stores.js?v=20261013store1"></script>
 <script src="shiplog-print.js?v=20261015fit2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
-<script src="welstory-notes.js?v=20261202"></script>
+<script src="welstory-notes.js?v=20261214shared1"></script>
 <script src="work-orders-sync.js?v=20261020manual1"></script>
 <script src="product-catalog-sync.js?v=20261106catalog1"></script>
 <script src="work-order-output-lots.js?v=20261029lots1"></script>

@@ -10,23 +10,28 @@
   const cents=value=>Math.round(Number(value||0)*100);
 
   function prepare(snapshot){
-    const specs=snapshot.specs, byId=new Map(specs.map(s=>[String(s.id),s])),byProduct=new Map();
+    const specs=snapshot.specs.map(s=>({...s,presets:(s.presets||[s.preset]).filter(v=>key(v))}));
+    const byId=new Map(specs.map(s=>[String(s.id),s])),byProduct=new Map();
+    const rules=new Map();
     for(const spec of specs){
       const id=text(spec.sales_product_id);
       if(!id)continue;
       if(!byProduct.has(id))byProduct.set(id,[]);
       byProduct.get(id).push(spec);
+      const standard=spec.presets.map(key);
+      rules.set(spec,{standard,exact:new Set([...standard,...(spec.aliases||[]).map(key)])});
     }
     const ledger=root.DBMTLedgerModel;
     const ctx=ledger.prepare({products:snapshot.products,transactions:snapshot.ledger.filter(t=>!t.deleted_at && !t._pdaProvisional)});
     // Resolve the raw posting identity below, before any product-master display enrichment.
     const stockLedger=root.DBMTStockLedger,stockMap=stockLedger.calculate(ctx.transactions);
-    const receiptRows=new Map(),legacyReceipts=new Map(),legacyLots=new Map(),sourceMatches=new Map();
+    const receiptRows=new Map(),legacyReceipts=new Map(),legacyLots=new Map(),legacyById=new Map(),sourceMatches=new Map();
     const legacyKey=row=>JSON.stringify([key(row.product),text(row.lot)]);
     const mappedNames=new Set(ctx.products.filter(p=>byProduct.has(text(p.id))).map(p=>key(p.name)));
     for(const row of ctx.transactions){
       if(!['입고','생산입고'].includes(row.type))continue;
       if(!row.stockRowId){
+        legacyById.set(row.id,row);
         const bucket=stockLedger.receiptKey(row),lot=legacyKey(row);
         if(!legacyReceipts.has(bucket))legacyReceipts.set(bucket,[]);
         legacyReceipts.get(bucket).push(row);
@@ -47,43 +52,49 @@
       const options=byProduct.get(productId)||[];
       const memo=text(note);
       const memoKey=key(memo);
-      let matches=[];
-      let overlappingPresets=false;
-      if(explicit){
-        matches=[byId.get(explicit)].filter(Boolean);
-      }else if(memoKey){
-        matches=options.filter(spec=>key(spec.preset)===memoKey || spec.aliases?.some(alias=>key(alias)===memoKey));
-        if(!matches.length){
-          matches=options.filter(spec=>{
-            const presetKey=key(spec.preset);
-            return presetKey && memoKey.includes(presetKey);
-          });
-          overlappingPresets=matches.length>1;
-        }
-      }
-      return {spec:matches.length===1?matches[0]:null,productId,productName:product?.name||row.product||'',memo,
-        options:overlappingPresets?matches:options,explicit,ambiguous:matches.length>1,overlappingPresets};
+      const chosen=byId.get(explicit);
+      const exact=memoKey ? options.filter(s=>rules.get(s).exact.has(memoKey)) : [];
+      const matches=exact.length || !memoKey ? exact :
+        options.filter(s=>rules.get(s).standard.some(term=>memoKey.includes(term)));
+      // Sharing requires a common registered term. Two unrelated partial matches
+      // in one long memo still need review, even if they belong to different customers.
+      const shared=matches.length>1 && (exact.length>0 || rules.get(matches[0]).standard.some(term=>
+        memoKey.includes(term) && matches.every(s=>rules.get(s).standard.includes(term))));
+      const overlappingPresets=!explicit && matches.length>1 && !shared;
+      const spec=explicit ? chosen : matches.length===1 ? matches[0] : null;
+      const stockSpecs=shared && (!explicit || matches.includes(chosen)) ? matches : spec ? [spec] : [];
+      return {spec,stockSpecs,productId,productName:product?.name||row.product||'',memo,
+        options:overlappingPresets||shared?matches:options,explicit,ambiguous:!explicit&&matches.length>1,overlappingPresets};
     }
-    function matchReceipts(originals){
-      const possible=originals.map(t=>match(t,t.stockNote||t.note,false));
+    function matchReceipts(originals,beforeEdit=false){
+      const possible=originals.map(t=>{
+        if(!t._stockNoteEdited)return match(t,t.stockNote||t.note,false);
+        if(beforeEdit)return match({...t,welstorySpecId:t._welstorySpecIdBeforeEdit},t._stockNoteBeforeEdit||t.note,false);
+        return match(t,t.stockNote,false);
+      });
       let linked=possible[0];
       if(linked&&possible.some(item=>item.productId!==linked.productId || item.spec?.id!==linked.spec?.id ||
-        (!linked.spec && key(item.memo)!==key(linked.memo)))){
+        item.stockSpecs.length!==linked.stockSpecs.length || item.stockSpecs.some(s=>!linked.stockSpecs.includes(s)) ||
+        (!linked.stockSpecs.length && key(item.memo)!==key(linked.memo)))){
         const mixedProducts=possible.some(item=>item.productId!==linked.productId);
-        linked={...linked,spec:null,memo:'',ambiguous:true,overlappingPresets:false,mixedProducts};
+        linked={...linked,spec:null,stockSpecs:[],memo:'',ambiguous:true,overlappingPresets:false,mixedProducts};
       }
       return linked;
     }
-    function sourceMatch(source){
-      if(sourceMatches.has(source))return sourceMatches.get(source);
-      const linked=matchReceipts(receiptRows.get(source)||[]);
-      sourceMatches.set(source,linked);
+    const previousMatches=new Map();
+    function sourceMatch(source,beforeEdit=false){
+      const cache=beforeEdit?previousMatches:sourceMatches;
+      if(cache.has(source))return cache.get(source);
+      const linked=matchReceipts(receiptRows.get(source)||[],beforeEdit);
+      cache.set(source,linked);
       return linked;
     }
     const stocks=[],sales=[];
     for(const [bucket,stock] of Object.entries(stockMap)){
       if(cents(stock.stock)===0 && !Number(stock.stockBoxes))continue;
-      let originals=legacyReceipts.get(bucket);
+      const legacyIds=stock.legacyReceiptIds||[stock.legacyReceiptId];
+      const legacy=legacyIds.map(id=>legacyById.get(id)).filter(Boolean);
+      let originals=legacy.length?legacy:legacyReceipts.get(bucket);
       if(!stock.stockRowId&&!originals&&stock.source==='재고이동'&&!stock.stockNote){
         const id=text(stock.labelProductId||stock.productId);
         originals=legacyLots.get(legacyKey(stock))?.filter(row=>!id||text(ledger.productFor(row,ctx)?.id)===id);
@@ -97,15 +108,23 @@
     }
     for(const t of ctx.transactions){
       if(t.type!=='출고'||t._isProdUse||t._isProdOut||t._prodId||!t.date)continue;
-      const origin=sourceMatch(text(t.stockRowId));
+      const origin=sourceMatch(text(t.stockRowId),!t._stockNoteEdited);
       // A recorded outbound selection or memo is a snapshot. A later edit to the
       // source memo must not reassign a completed shipment with its own snapshot.
-      let linked=t.welstorySpecId ? match(t,t.stockNote||origin?.memo) :
+      let linked=t._stockNoteEdited ? match(t,t.stockNote) :
+        t.welstorySpecId ? match(t,t.stockNote||origin?.memo) :
         origin?.explicit && (!t.stockNote || key(t.stockNote)===key(origin.memo)) ? origin :
         text(t.stockNote) ? match(t,t.stockNote) : origin||match(t,'');
       // Conflicting explicit SKU identities on a sale and its source are not evidence of a delivery.
       const postedSku=text(t.labelProductId||t.productId);
-      if(postedSku && origin?.productId && postedSku!==origin.productId)linked={...linked,spec:null,ambiguous:true,overlappingPresets:false};
+      if(postedSku && origin?.productId && postedSku!==origin.productId){
+        linked={...linked,spec:null,ambiguous:true,overlappingPresets:false};
+      }else if(linked.stockSpecs.length>1 && !isCenter(t.trader)){
+        // A direct delivery names its customer. A center-only sale needs a
+        // unique link or a saved selection, otherwise it stays under review.
+        const direct=linked.stockSpecs.filter(s=>key(s.trader)===key(t.trader));
+        if(direct.length===1)linked={...linked,spec:direct[0],ambiguous:false};
+      }
       if(isCenter(t.trader) || (linked.spec && key(linked.spec.trader)===key(t.trader))){
         sales.push({row:t,link:linked});
       }
@@ -138,9 +157,9 @@
     const period=usagePeriod(month,today),actualMonth=period.end.slice(0,7);
     const bySpec=new Map(),wholeByProduct=new Map();
     for(const spec of data.specs){
-      const id=text(spec.sales_product_id),wholeItemStock=Boolean(id&&!key(spec.preset));
+      const id=text(spec.sales_product_id),wholeItemStock=Boolean(id&&!spec.presets.length);
       const usage={monthly:null,mode:'none',start:'',end:period.end,days:0,total:0,rows:[]};
-      const line={spec,wholeItemStock,stock:0,sales:0,stockRows:[],saleRows:[],usage};
+      const line={spec,wholeItemStock,sharedStock:false,stock:0,sales:0,stockRows:[],saleRows:[],usage};
       bySpec.set(String(spec.id),line);
       if(wholeItemStock){
         if(!wholeByProduct.has(id))wholeByProduct.set(id,[]);
@@ -155,10 +174,12 @@
     }
     for(const {row,link} of data.stocks){
       const whole=wholeByProduct.get(link.productId)||[],targets=[...whole];
-      const matched=bySpec.get(text(link.spec?.id));
-      if(matched){
+      for(const spec of link.stockSpecs){
+        const matched=bySpec.get(text(spec.id));
         if(!matched.wholeItemStock)targets.push(matched);
-      }else if(!whole.length || link.options.some(s=>key(s.preset))){
+        if(link.stockSpecs.length>1)matched.sharedStock=true;
+      }
+      if(!link.stockSpecs.length && (!whole.length || link.options.some(s=>s.presets.length))){
         targets.push(issueFor(link));
       }
       for(const target of targets){target.stock+=cents(row.stock);target.stockRows.push(row);}

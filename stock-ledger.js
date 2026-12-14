@@ -313,6 +313,29 @@ function calculate(transactions, options={}){
   if(cutoff && EXCEL_STOCK.length) throw new Error('기초재고의 기준일 정보가 없어 날짜별 재고를 계산할 수 없습니다.');
   const map={};
   const arrivalGroups=new Map();
+  // Track the source receipts of each legacy balance separately from quantity
+  // allocation. A move spanning unrelated sources has no single editable origin.
+  const legacyOrigins=new Map();
+  function trackLegacyOrigin(bucket,arrival,sources){
+    if(!legacyOrigins.has(bucket))legacyOrigins.set(bucket,new Map());
+    const origins=legacyOrigins.get(bucket);
+    if(!origins.has(arrival))origins.set(arrival,new Set());
+    const previous=origins.get(arrival);
+    if(!previous || !sources){origins.set(arrival,null);return;}
+    for(const source of sources)previous.add(source);
+  }
+  function legacyOrigin(bucket,arrival){
+    const origins=legacyOrigins.get(bucket);
+    if(!origins)return null;
+    if(arrival!==undefined)return origins.get(arrival);
+    if(origins.size===1)return origins.values().next().value;
+    const distinct=new Set();
+    for(const set of origins.values()){
+      if(!set)return null;
+      for(const item of set)distinct.add(item);
+    }
+    return distinct.size===1 ? distinct : null;
+  }
   const touched=new Map();
   let arrivingAt='';
   const touch=bucket=>{
@@ -517,6 +540,7 @@ function calculate(transactions, options={}){
       if(!bucket.source) bucket.source = '재고조정';
     } else if(t.type==='입고' || t.type==='생산입고'){
       const bucket = ensureBucket(product, lot, t.origin, unitPrice, packunit, stockProddate, stockLocation, stockRowId);
+      if(!stockRowId)trackLegacyOrigin(bucket,'',[t]);
       applyBucketProductMeta(bucket, t);
       bucket.total_in += weight;
       bucket.stock += weight;
@@ -587,6 +611,7 @@ function calculate(transactions, options={}){
       const moveBoxesKnown = hasOrigin && movedBuckets[0].stockBoxes !== null && recordedBoxes !== null;
       movedBuckets.forEach(s=>{ if(moveBoxesKnown) applyStockBoxes(s, t.boxCount, -1); else s.stockBoxes = null; });
       const dest = ensureBucket(product, lot, origin, movePrice, packunit, stockProddate, toLocation, stockRowId);
+      if(!stockRowId)trackLegacyOrigin(dest,day,hasOrigin ? legacyOrigin(movedBuckets[0],selection) : null);
       applyBucketProductMeta(dest, t);
       const receiptDates = [dest.inboundDate,...movedBuckets.map(s=>s.inboundDate)].filter(Boolean).sort();
       if(receiptDates.length) dest.inboundDate = receiptDates[0];
@@ -672,9 +697,13 @@ function calculate(transactions, options={}){
     }
   });
   const productionOrigins = new Map();
+  const editedReceipts = new Map();
   const inboundPrices = new Map();
   const inboundDates = new Map();
   stockTxns.forEach(({t})=>{
+    if(isReceipt(t) && t.stockRowId && t._stockNoteEdited && !t._pdaProvisional){
+      editedReceipts.set(String(t.stockRowId),t);
+    }
     if(t.type === '생산입고' && t.stockRowId){
       productionOrigins.set(String(t.stockRowId), {
         note:String(t.stockNote || ''),
@@ -716,17 +745,36 @@ function calculate(transactions, options={}){
     if(bucket.brand===undefined) bucket.brand='';
     if(bucket.grade===undefined) bucket.grade='';
   });
+  function applySourceNote(bucket,row,arrival){
+    let receipt=editedReceipts.get(bucket.stockRowId);
+    if(!bucket.stockRowId){
+      const sources=Array.from(legacyOrigin(bucket,arrival)||[]);
+      if(sources.length===1 && sources[0].id)row.legacyReceiptId=sources[0].id;
+      else if(sources.length>1 && sources.every(t=>t.id) && new Set(sources.map(receiptKey)).size===1){
+        row.legacyReceiptIds=sources.map(t=>t.id);
+      }
+      if(sources.every(t=>t._stockNoteEdited && t.stockNote===sources[0].stockNote))receipt=sources[0];
+    }
+    if(receipt?._stockNoteEdited){
+      row.stockNote=String(receipt.stockNote || '');
+      row._stockNoteEdited=true;
+      if(!receipt.welstorySpecId)delete row.welstorySpecId;
+    }
+  }
   for(const [baseKey,bucket] of Object.entries(map)){
     const slices=arrivalGroups.get(bucket);
     if(!slices){
       bucket.stockArrivalDate='';
+      applySourceNote(bucket,bucket,'');
       continue;
     }
     delete map[baseKey];
     for(const [arrival,quantities] of slices){
-      map[arrivalKey(baseKey,arrival)]={...bucket,...quantities,stockArrivalDate:arrival,
+      const row={...bucket,...quantities,stockArrivalDate:arrival,
         stock:Math.abs(quantities.stock)<0.000001 ? 0 : quantities.stock,
         inboundDate:arrival || bucket.originalInboundDate || bucket.inboundDate || ''};
+      applySourceNote(bucket,row,arrival);
+      map[arrivalKey(baseKey,arrival)]=row;
     }
   }
   return map;

@@ -96,6 +96,38 @@ checkMemo(mixedMemo,'rib',{rules:[specs[0],{...specs[1],aliases:[mixedMemo]}]});
 checkMemo('가상급식(갈비)','rib',{rules:[{...specs[0],preset:'가상급식'},specs[1]]});
 console.log('PASS: normalized standard memo substring, exact aliases, overlapping rules, explicit selection, SKU scoping, remaining stock and monthly center deliveries.');
 
+const sharedSnapshot={...snapshot,specs:[
+  {...spec('pasta','큐브'),trader:'파스타119',preset:'큐브',presets:['큐브','공용 절단'],aliases:['구규격']},
+  {...spec('bean','큐브'),trader:'빈쿨룸',preset:'빈쿨룸',presets:['빈쿨룸','큐 브','공용 절단'],aliases:['구규격']},
+  {...spec('other','큐브'),trader:'다른 거래처',sales_product_id:'p2',preset:'큐브'}
+],ledger:[
+  tx('a','생산입고','a',50,'큐브',{welstorySpecId:'pasta'}),
+  tx('b','생산입고','b',20,'20mm 큐브 공용절단 추가'),
+  tx('c','생산입고','c',14,'빈쿨룸'),
+  tx('d','입고','d',2,'구규격'),
+  sale('a-out','a',8,'큐브',{welstorySpecId:'pasta'}),
+  sale('b-out','b',3,'20mm 큐브 공용절단 추가',{trader:'빈쿨룸'}),
+  sale('b-center','b',1,'20mm 큐브 공용절단 추가'),
+  tx('move-a','재고이동','a',10,'',{date:'2026-12-02',fromLocation:'가공장',toLocation:'물류창고'})
+]};
+const shared=calculate(sharedSnapshot);
+assert.deepEqual(shared.report.issues.map(i=>[i.stock,i.sales]),[[0,100]],'A shared memo alone cannot identify a center shipment customer');
+assert.deepEqual([shared.line('pasta').stock,shared.line('bean').stock,shared.line('other').stock],[6000,7400,0]);
+assert.deepEqual([shared.line('pasta').sales,shared.line('bean').sales],[800,300]);
+assert.deepEqual([shared.line('pasta').usage.total,shared.line('bean').usage.total],[800,300]);
+assert.equal(shared.line('pasta').stockRows.length,4,'Both locations once, plus one partial match and one exact alias');
+assert(shared.line('bean').sharedStock && shared.line('pasta').sharedStock);
+const editedSnapshot={...sharedSnapshot,ledger:[
+  tx('e','생산입고','e',30,'빈쿨룸',{_stockNoteEdited:true,_stockNoteBeforeEdit:'큐브',_welstorySpecIdBeforeEdit:'pasta'}),
+  sale('old','e',5,''),sale('new','e',2,'빈쿨룸',{_stockNoteEdited:true})
+]};
+const edited=calculate(editedSnapshot);
+assert.deepEqual([edited.line('pasta').stock,edited.line('bean').stock],[0,2300]);
+assert.deepEqual([edited.line('pasta').sales,edited.line('bean').sales],[500,200]);
+const cleared=calculate({...sharedSnapshot,ledger:[tx('clear','입고','clear',1,'',{_stockNoteEdited:true,note:'큐브'})]});
+assert.deepEqual([cleared.line('pasta').stock,cleared.line('bean').stock],[0,0]);
+console.log('PASS: shared memo and alias, multiple matches per receipt, original production selection, separate sales, edits and cleared notes.');
+
 const wholeSku=structuredClone(snapshot);
 wholeSku.products.push({...product,id:'raw',kind:'원료육'});
 wholeSku.specs.push({...spec('all','전체재고'),preset:'',aliases:['가상급식제육']},
@@ -308,9 +340,9 @@ async function browserCheck(){
         window.calls.push({name,args});
         if(name==='dbmt_erp_get_welstory_management')return structuredClone(window.remote);
         const s=window.remote.specs.find(s=>s.id===args.p_spec_id);
-        if(name==='dbmt_erp_save_welstory_mapping'){
+        if(name==='dbmt_erp_save_welstory_mapping_v2'){
           if(args.p_revision!==s.mapping_revision)throw Error('충돌');
-          Object.assign(s,{preset:args.p_preset,aliases:args.p_aliases,sales_product_id:args.p_product_id,mapping_revision:s.mapping_revision+1});
+          Object.assign(s,{preset:args.p_presets[0]||'',presets:args.p_presets,aliases:args.p_aliases,sales_product_id:args.p_product_id,mapping_revision:s.mapping_revision+1});
         }else if(name==='dbmt_erp_save_welstory_rep'){
           window.remote.specs.filter(o=>o.trader===s.trader).forEach(o=>{o.sales_rep=args.p_rep;o.rep_revision++});
         }else throw Error('Unexpected RPC');
@@ -324,6 +356,33 @@ async function browserCheck(){
     const el=name=>page.locator('[data-ws-el="'+name+'"]');
     await checkStockDocuments(page,button,el);
     await checkDeliverySelection(page,button,el);
+    const initial=structuredClone(sharedSnapshot);
+    initial.specs[1].presets=['빈쿨룸'];
+    initial.specs[1].aliases=[];
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},initial);
+    await button('settings','bean').click();
+    await button('add-preset').click();
+    const presets=page.locator('[data-ws-preset]');
+    await presets.nth(1).fill('빈 쿨룸');
+    await button('save-map').click();
+    assert.match(await el('message').innerText(),/중복/);
+    await presets.nth(1).fill('큐브');
+    assert.match(await el('shared').innerText(),/파스타119/);
+    await button('add-preset').click();
+    await presets.nth(2).fill('공용 절단');
+    await el('aliases').fill('구규격');
+    await button('save-map').click();
+    assert.equal(await button('stock','bean').textContent(),'74 kg');
+    assert.equal(await button('stock','pasta').textContent(),'60 kg');
+    await el('query').fill('공용절단');
+    assert.equal(await el('rows').locator('tr').count(),2);
+    await el('query').fill('');
+    await button('settings','bean').click();
+    assert.deepEqual(await presets.evaluateAll(fields=>fields.map(f=>f.value)),['빈쿨룸','큐브','공용 절단']);
+    await button('delete-preset').first().click();
+    await button('save-map').click();
+    assert.equal(await button('stock','bean').textContent(),'60 kg');
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
     assert.equal(await button('stock','spicy').textContent(),'65 kg');
     await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);
     assert.equal(await button('stock','rib').textContent(),'46 kg');

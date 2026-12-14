@@ -200,6 +200,14 @@
   #stock-table .stock-location-badge{display:inline-block;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;font-size:9px;color:#4f5965;border:1px solid #d7dce2;border-radius:4px;padding:1px 4px;background:#f6f7f8;}
   #stock-table .stock-col-note{width:100px;max-width:120px;white-space:normal;overflow-wrap:anywhere;}
   #stock-table td.stock-col-note{color:#444;}
+  #stock-table .stock-note-edit{display:block;width:100%;min-height:24px;padding:2px 0;border:0;background:none;text-align:left;white-space:normal;overflow-wrap:anywhere;font:inherit;color:#275b85;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer;}
+  #stock-table .stock-note-edit:hover,#stock-table .stock-note-edit:focus-visible{text-decoration-style:solid;}
+  #stock-note-modal{margin:auto;border:0;max-width:460px;}
+  #stock-note-modal::backdrop{background:rgba(0,0,0,.4);}
+  #stock-note-controls{border:0;padding:0;margin:0;min-width:0;}
+  #stock-note-modal p{font-size:12px;line-height:1.6;color:#525c69;overflow-wrap:anywhere;margin:10px 0;}
+  #stock-note-modal #stock-note-error{color:#b32020;}
+  #stock-note-error:empty{display:none;}
   #stock-table .stock-col-manage{width:1%;padding-left:4px;padding-right:4px;text-align:center;white-space:nowrap;position:sticky;right:0;z-index:1;background:#fff;}
   #stock-table th.stock-col-manage{z-index:11;background:var(--gray-lt);}
   #stock-table .stock-row-actions{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;}

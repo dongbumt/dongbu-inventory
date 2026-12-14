@@ -12,7 +12,7 @@
       (detail ? '<small>' + escape(detail) + '</small>' : '') + '</td>';
   }
 
-  function renderRow({spec, usage, stock, stockRows, wholeItemStock}){
+  function renderRow({spec, usage, stock, stockRows, wholeItemStock, sharedStock}){
     const prices = [];
     if(spec.price_kg != null) prices.push(numberWithUnit(spec.price_kg, '원/kg'));
     if(spec.price_box != null) prices.push(numberWithUnit(spec.price_box, '원/BOX'));
@@ -25,7 +25,7 @@
       cell(prices.join('\n'), '', true) +
       cell(numberWithUnit(spec.monthly_usage, ' kg'), '', true) +
       cell(monthly, usage.mode === 'projected' ? '30일 환산' : '', true) +
-      cell(reserve, wholeItemStock ? '품목 전체 재고' : '', true) + '</tr>';
+      cell(reserve, wholeItemStock ? '품목 전체 재고' : sharedStock ? '공유 재고 포함' : '', true) + '</tr>';
   }
 
   function printDocument(rows, {asOf, period}){

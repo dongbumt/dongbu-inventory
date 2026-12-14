@@ -63,8 +63,11 @@ def check(conn):
                         dict(id=sku+'other',name=product_name,kind='부자재')]),))
     def write(item, preset, aliases, revision=0, product=sku):
         return rpc('save_welstory_mapping',token,item,product,preset,aliases,revision)
+    def write_many(item, presets, aliases, revision=0, product=sku):
+        return rpc('save_welstory_mapping_v2',token,item,product,presets,aliases,revision)
     rep = lambda item,name,rev: rpc('save_welstory_rep',token,item,name,rev)
     assert write(first,'푸드박스(갈비)',[])['code']=='permission_denied'
+    assert write_many(first,['푸드박스(갈비)'],[])['code']=='permission_denied'
     conn.execute("update public.erp_role_permissions set can_view=false where menu_code='production' and role_id=%s", (role,))
     conn.execute("update public.erp_role_permissions set can_update=true where menu_code='welstory_management' and role_id=%s", (role,))
     reject(lambda:write(third,'푸드박스',[]),'삼성웰스토리 제품스펙')
@@ -103,6 +106,9 @@ def check(conn):
         movement('_raw_in','입고',30,product_name,'원물 매입처',productId=sku+'raw',stockRowId=source+'raw',stockNote='푸드박스(갈비) 입고'),
         movement('_raw_out','출고',12,product_name,'삼성(평택센터)',productId=sku+'raw',stockRowId=source+'raw')]
     hidden=movement('_secret','출고',7,'비공개 제품','다른 거래처')
+    edited=movement('_edited','입고',8,product_name,'원물 매입처',productId=sku,stockRowId=source+'edited',
+                    stockNote='새 비고',_stockNoteEdited=True,_stockNoteBeforeEdit='',_welstorySpecIdBeforeEdit=str(first))
+    conn.execute("update public.transactions set note='기존 입고 비고' where id=%s",(edited,))
     start=time.monotonic()
     snapshot=rpc('get_welstory_management',token)
     elapsed=time.monotonic()-start
@@ -114,6 +120,9 @@ def check(conn):
     records={r['id']:r for r in snapshot['ledger']}
     assert all(i in records for i in collect) and hidden not in records
     assert records[collect[0]]['welstorySpecId']==str(first) and records[collect[0]]['stockNote']=='푸드박스(갈비)'
+    assert records[edited]['_stockNoteEdited'] is True and records[edited]['_stockNoteBeforeEdit']==''
+    assert records[edited]['stockNote']=='새 비고' and records[edited]['note']=='기존 입고 비고'
+    assert records[edited]['_welstorySpecIdBeforeEdit']==str(first)
     assert records[collect[1]]['trader']=='삼성(평택센터)' and 'trader' not in records[collect[2]]
     assert spec_map[str(raw_spec)]['sales_product_id']==sku+'raw'
     assert records[collect[4]]['stockNote']=='푸드박스(갈비) 입고'
@@ -124,6 +133,33 @@ def check(conn):
     assert catalog[sku]['kind']=='제품' and catalog[sku+'raw']['brand']=='원물브랜드'
     assert all(catalog[sku+s]['kind']=='원료육' for s in ('raw','legacy','blank','inactive'))
     assert catalog[sku+'inactive']['isActive'] is False and sku+'other' not in catalog
+    assert spec_map[str(first)]['presets']==['푸드박스(갈비)']
+    with conn.transaction(force_rollback=True):
+        other = spec(customer+'B','목전지(갈비)','삼성웰스토리')
+        duplicate = spec(customer+' B','목전지(갈비) 2','삼성웰스토리')
+        memos = ['푸드박스(갈비)','제육 큐브','세절, 5kg']
+        assert write_many(other,memos,['푸드박스갈비'])['mapping_revision']==1
+        reject(lambda:write_many(other,['제육','제 육'],[],1),'중복')
+        reject(lambda:write_many(other,memos,['세절,5kg'],1),'중복')
+        reject(lambda:write_many(other,[' '],[],1),'160자')
+        reject(lambda:write_many(other,['x'*161],[],1),'160자')
+        reject(lambda:write_many(other,[str(i) for i in range(41)],[],1),'40개')
+        reject(lambda:write_many(other,[],[],0),'다른 사용자')
+        reject(lambda:write_many(duplicate,['제육큐브'],[]),'이미 사용')
+        reject(lambda:write(duplicate,'세절,5kg',[]),'이미 사용')
+        reject(lambda:write(other,'단일 비고',[],1),'새로고침')
+        saved = next(s for s in rpc('get_welstory_management',token)['specs'] if s['id']==str(other))
+        assert saved['presets']==memos and saved['preset']==memos[0] and saved['aliases']==['푸드박스갈비']
+        choices = [s for s in rpc('get_welstory_presets',token)['presets'] if s['spec_id']==str(other)]
+        assert [s['preset'] for s in choices]==memos
+        assert write_many(other,memos[1:],[],1)['mapping_revision']==2
+        assert write_many(other,[],[],2,product='')['mapping_revision']==3
+        assert not any(p['spec_id']==str(other) for p in rpc('get_welstory_presets',token)['presets'])
+        assert write_many(other,memos,[],3)['mapping_revision']==4
+        conn.execute("update public.product_specs set distribution='직납' where id=%s",(other,))
+        conn.execute("update public.product_specs set distribution='삼성웰스토리' where id=%s",(other,))
+        reset=next(s for s in rpc('get_welstory_management',token)['specs'] if s['id']==str(other))
+        assert reset['presets']==[] and reset['sales_product_id']==''
     with conn.transaction(force_rollback=True):
         shared = spec(customer,'재고 전체 조회','삼성웰스토리')
         reject(lambda:write(shared,'',[],product=sku+'unknown'),'납품 품목')
@@ -156,7 +192,7 @@ def check(conn):
     assert not any(p['spec_id']==str(second) for p in rpc('get_welstory_presets',token)['presets'])
     for name in ['welstory_private.spec_links','welstory_private.account_reps']:
         assert conn.execute("select has_table_privilege('anon',%s,'select') or has_table_privilege('authenticated',%s,'update')",(name,name)).fetchone()[0] is False
-    print(f'PASS: shared whole-item stock, empty preset normalization, production choices, aliases, unlink, historical IDs, raw/finished items, permissions and revisions. {len(snapshot["ledger"])} ledger rows, {elapsed:.2f}s.')
+    print(f'PASS: shared cross-customer presets, multiple notes, whole-item stock, production choices, aliases, unlink, historical IDs, raw/finished items, permissions and revisions. {len(snapshot["ledger"])} ledger rows, {elapsed:.2f}s.')
 
 
 if __name__=='__main__':
@@ -170,10 +206,10 @@ if __name__=='__main__':
             conn.execute("set local lock_timeout='5s'")
             if not args.deployed:
                 if not conn.execute("select to_regprocedure('welstory_private.snapshot(text,boolean)')").fetchone()[0]:
-                    for name in ['*_welstory_spec_management.sql','*_welstory_snapshot_mode_validation.sql']:
+                    for name in ['*_welstory_spec_management.sql','*_welstory_snapshot_mode_validation.sql','*_welstory_whole_item_stock.sql']:
                         conn.execute(next(migrations.glob(name)).read_text(encoding='utf-8'))
-                conn.execute(next(migrations.glob('*_welstory_raw_delivery_items.sql')).read_text(encoding='utf-8'))
-                conn.execute(next(migrations.glob('*_welstory_whole_item_stock.sql')).read_text(encoding='utf-8'))
+                if not conn.execute("select to_regprocedure('public.dbmt_erp_save_welstory_mapping_v2(text,uuid,text,jsonb,jsonb,integer)')").fetchone()[0]:
+                    conn.execute(next(migrations.glob('*_welstory_shared_stock_presets.sql')).read_text(encoding='utf-8'))
             check(conn)
         finally:
             conn.rollback()
