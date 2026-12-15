@@ -34,10 +34,16 @@
 .ws-card .ws-empty{padding:20px 10px;text-align:center;color:#64748b}
 .ws-qty{font:inherit;color:#25587b;text-decoration:underline;text-underline-offset:3px;background:none;border:none;cursor:pointer;padding:4px}
 .ws-panel{border:1px solid var(--border);background:#fafafa;border-radius:7px;padding:12px;margin:12px 0}
-.ws-edit-grid{grid-template-columns:.9fr 1.4fr 1fr 1fr;align-items:start}
+.ws-edit-grid{grid-template-columns:minmax(0,2.4fr) repeat(2,minmax(0,1fr));align-items:start}
+.ws-sku-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 30px;gap:5px}
+.ws-sku-row button{font-size:15px;padding:3px}
+.ws-stock-totals{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 10px;font-size:12px}
+.ws-stock-totals span{border:1px solid var(--border);background:white;border-radius:5px;padding:6px 8px;overflow-wrap:anywhere}
+.ws-stock-totals b{white-space:nowrap;margin-left:5px}
+.ws-stock-totals span:last-child{background:#eff1f3}
 .ws-presets{display:grid;gap:5px;min-width:0;font-size:12px;color:#475569;font-weight:600}
 .ws-presets>button{justify-self:start}
-.ws-presets [data-ws-el="presets"]{display:grid;gap:5px;max-height:215px;overflow:auto}
+.ws-presets [data-ws-el="presets"],.ws-presets [data-ws-el="skus"]{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;max-height:215px;overflow:auto}
 .ws-preset-row{display:flex;gap:4px;min-width:0}
 .ws-preset-row button{flex:none;min-width:30px;font-size:15px}
 .ws-actions{margin-top:9px}
@@ -46,4 +52,6 @@
 .ws-message{min-height:18px;margin:6px 0;color:#55626c;font-size:12px}
 .ws-message.error{color:#a12626}
 .ws-table-wrap td select{max-width:260px}
-@media(max-width:800px){.ws-filters,.ws-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-filters>label:last-child{grid-column:1/-1}.ws-panel{padding:8px}.ws-table-wrap td select{max-width:160px}}
+@media(max-width:1000px){.ws-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-products{grid-column:1/-1}}
+@media(max-width:800px){.ws-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-filters>label:last-child{grid-column:1/-1}.ws-panel{padding:8px}.ws-table-wrap td select{max-width:160px}}
+@media(max-width:560px){.ws-sku-row{grid-template-columns:minmax(0,1fr) 30px}.ws-sku-row input{grid-column:1/-1}.ws-sku-row+.ws-sku-row{padding-top:6px;border-top:1px solid var(--border)}.ws-edit-grid{grid-template-columns:minmax(0,1fr)}}

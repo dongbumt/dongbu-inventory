@@ -25,7 +25,8 @@
       cell(prices.join('\n'), '', true) +
       cell(numberWithUnit(spec.monthly_usage, ' kg'), '', true) +
       cell(monthly, usage.mode === 'projected' ? '30일 환산' : '', true) +
-      cell(reserve, wholeItemStock ? '품목 전체 재고' : sharedStock ? '공유 재고 포함' : '', true) + '</tr>';
+      cell(reserve, [spec.sales_products?.length>1 ? spec.sales_products.length+'개 품목 합계' : wholeItemStock ? '품목 전체 재고' : '',
+        sharedStock ? '공유 재고 포함' : ''].filter(Boolean).join('\n'), true) + '</tr>';
   }
 
   function printDocument(rows, {asOf, period}){

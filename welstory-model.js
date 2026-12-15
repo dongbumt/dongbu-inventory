@@ -9,15 +9,28 @@
   const isCenter=name=>centers.has(key(name))||key(name)==='삼성웰스토리';
   const cents=value=>Math.round(Number(value||0)*100);
 
+  function normalizeSpec(spec){
+    const saved=Array.isArray(spec.sales_products) ? spec.sales_products :
+      [{id:spec.sales_product_id,name:spec.sales_product_name}];
+    const products=new Map();
+    for(const product of saved){
+      const id=text(product?.id);
+      if(id && !products.has(id))products.set(id,{id,name:text(product.name)});
+    }
+    const sales_products=[...products.values()];
+    return {...spec,sales_products,sales_product_id:sales_products[0]?.id||'',sales_product_name:sales_products[0]?.name||'',
+      presets:(spec.presets||[spec.preset]).filter(v=>key(v))};
+  }
+
   function prepare(snapshot){
-    const specs=snapshot.specs.map(s=>({...s,presets:(s.presets||[s.preset]).filter(v=>key(v))}));
+    const specs=snapshot.specs.map(normalizeSpec);
     const byId=new Map(specs.map(s=>[String(s.id),s])),byProduct=new Map();
     const rules=new Map();
     for(const spec of specs){
-      const id=text(spec.sales_product_id);
-      if(!id)continue;
-      if(!byProduct.has(id))byProduct.set(id,[]);
-      byProduct.get(id).push(spec);
+      for(const {id} of spec.sales_products){
+        if(!byProduct.has(id))byProduct.set(id,[]);
+        byProduct.get(id).push(spec);
+      }
       const standard=spec.presets.map(key);
       rules.set(spec,{standard,exact:new Set([...standard,...(spec.aliases||[]).map(key)])});
     }
@@ -47,8 +60,9 @@
       const source=text(row.stockRowId);
       // Use original transaction metadata. The stock display can infer similar product names.
       const originals=receiptRows.get(source);
-      const product=ledger.productFor(guessFromSource&&originals?.length===1 ? originals[0] : row,ctx);
-      const productId=text(product?.id);
+      const posting=guessFromSource&&originals?.length===1 ? originals[0] : row;
+      const product=ledger.productFor(posting,ctx);
+      const productId=text(product?.id || posting.labelProductId || posting.productId);
       const options=byProduct.get(productId)||[];
       const memo=text(note);
       const memoKey=key(memo);
@@ -62,7 +76,8 @@
         memoKey.includes(term) && matches.every(s=>rules.get(s).standard.includes(term))));
       const overlappingPresets=!explicit && matches.length>1 && !shared;
       const spec=explicit ? chosen : matches.length===1 ? matches[0] : null;
-      const stockSpecs=shared && (!explicit || matches.includes(chosen)) ? matches : spec ? [spec] : [];
+      // Keep explicit shipment history, but a removed SKU no longer contributes live stock.
+      const stockSpecs=shared && (!explicit || matches.includes(chosen)) ? matches : spec && options.includes(spec) ? [spec] : [];
       return {spec,stockSpecs,productId,productName:product?.name||row.product||'',memo,
         options:overlappingPresets||shared?matches:options,explicit,ambiguous:!explicit&&matches.length>1,overlappingPresets};
     }
@@ -101,8 +116,8 @@
       }
       let linked=sourceMatch(text(stock.stockRowId))|| (originals?.length?matchReceipts(originals):null) || match(stock,stock.stockNote);
       if(linked.mixedProducts)linked={...linked,productId:'',options:[]};
-      if(linked.spec || linked.options.length || (!linked.productId&&mappedNames.has(key(stock.product)))){
-        const row=!stock.stockNote&&linked.memo?{...stock,stockNote:linked.memo}:stock;
+      if(linked.options.length || (!linked.productId&&mappedNames.has(key(stock.product)))){
+        const row={...stock,labelProductId:linked.productId,stockNote:stock.stockNote||linked.memo};
         stocks.push({row,link:linked});
       }
     }
@@ -157,11 +172,11 @@
     const period=usagePeriod(month,today),actualMonth=period.end.slice(0,7);
     const bySpec=new Map(),wholeByProduct=new Map();
     for(const spec of data.specs){
-      const id=text(spec.sales_product_id),wholeItemStock=Boolean(id&&!spec.presets.length);
+      const wholeItemStock=Boolean(spec.sales_products.length&&!spec.presets.length);
       const usage={monthly:null,mode:'none',start:'',end:period.end,days:0,total:0,rows:[]};
       const line={spec,wholeItemStock,sharedStock:false,stock:0,sales:0,stockRows:[],saleRows:[],usage};
       bySpec.set(String(spec.id),line);
-      if(wholeItemStock){
+      if(wholeItemStock)for(const {id} of spec.sales_products){
         if(!wholeByProduct.has(id))wholeByProduct.set(id,[]);
         wholeByProduct.get(id).push(line);
       }
@@ -173,14 +188,14 @@
       return issues.get(id);
     }
     for(const {row,link} of data.stocks){
-      const whole=wholeByProduct.get(link.productId)||[],targets=[...whole];
+      const whole=wholeByProduct.get(link.productId)||[],targets=new Set(whole);
       for(const spec of link.stockSpecs){
         const matched=bySpec.get(text(spec.id));
-        if(!matched.wholeItemStock)targets.push(matched);
+        targets.add(matched);
         if(link.stockSpecs.length>1)matched.sharedStock=true;
       }
       if(!link.stockSpecs.length && (!whole.length || link.options.some(s=>s.presets.length))){
-        targets.push(issueFor(link));
+        targets.add(issueFor(link));
       }
       for(const target of targets){target.stock+=cents(row.stock);target.stockRows.push(row);}
     }

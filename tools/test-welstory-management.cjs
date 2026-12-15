@@ -340,9 +340,11 @@ async function browserCheck(){
         window.calls.push({name,args});
         if(name==='dbmt_erp_get_welstory_management')return structuredClone(window.remote);
         const s=window.remote.specs.find(s=>s.id===args.p_spec_id);
-        if(name==='dbmt_erp_save_welstory_mapping_v2'){
+        if(name==='dbmt_erp_save_welstory_mapping_v3'){
           if(args.p_revision!==s.mapping_revision)throw Error('충돌');
-          Object.assign(s,{preset:args.p_presets[0]||'',presets:args.p_presets,aliases:args.p_aliases,sales_product_id:args.p_product_id,mapping_revision:s.mapping_revision+1});
+          const products=args.p_product_ids.map(id=>({id,name:window.remote.products.find(p=>p.id===id).name}));
+          Object.assign(s,{preset:args.p_presets[0]||'',presets:args.p_presets,aliases:args.p_aliases,
+            sales_products:products,sales_product_id:products[0]?.id||'',sales_product_name:products[0]?.name||'',mapping_revision:s.mapping_revision+1});
         }else if(name==='dbmt_erp_save_welstory_rep'){
           window.remote.specs.filter(o=>o.trader===s.trader).forEach(o=>{o.sales_rep=args.p_rep;o.rep_revision++});
         }else throw Error('Unexpected RPC');
@@ -437,6 +439,57 @@ async function browserCheck(){
     assert.equal(await button('sales','rawSpec').textContent(),'330 kg/월');
     assert.equal(await button('stock','rib').textContent(),'6 kg');
     assert.equal(await button('sales','rib').textContent(),'60 kg/월');
+    const multi=structuredClone(rawSnapshot);
+    multi.specs=[multi.specs[1]];
+    multi.products[1].name='가공 돈등심';
+    multi.specs[0].sales_product_name=multi.products[1].name;
+    multi.products[0].name='원물 돈등심';
+    multi.ledger.push(tx('extra','입고','extra-raw',1.25,'다른 용도',{product:raw.name,labelProductId:raw.id}));
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},multi);
+    await button('settings','rib').click();
+    const fields=page.locator('[data-ws-sku]');
+    const choices=()=>fields.evaluateAll(selects=>selects.map(s=>s.value));
+    await button('add-product').click();
+    assert.deepEqual(await choices(),['finished','']);
+    await button('save-map').click();assert.match(await el('message').textContent(),/빈 행/);
+    assert.equal(await fields.nth(1).locator('option[value="finished"]').count(),0,'Do not offer an already selected SKU twice');
+    await page.locator('[data-ws-sku-query]').nth(1).fill('QA-RAW');
+    await fields.nth(1).selectOption(raw.id);
+    assert.equal(await fields.first().locator('option[value="raw"]').count(),0);
+    assert.deepEqual(await choices(),['finished','raw']);
+    for(const width of [390,1440]){
+      await page.setViewportSize({width,height:870});
+      assert(await el('editor').evaluate(box=>box.scrollWidth<=box.clientWidth+1));
+      if(process.env.WS_ARTIFACTS)await el('editor').screenshot({path:path.join(process.env.WS_ARTIFACTS,'products-'+width+'.png')});
+    }
+    await button('save-map').click();
+    assert.equal(await button('stock','rib').textContent(),'84 kg');
+    assert.match(await el('rows').textContent(),/2개 품목 합계/);
+    await el('query').fill('원물 돈등심');assert.equal(await button('stock','rib').count(),1);
+    const [preview]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
+    try{
+      await preview.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
+      assert.equal(await preview.locator('tbody tr').count(),1);
+      assert.match(await preview.locator('tbody td').last().innerText(),/84 kg\s+2개 품목 합계/);
+    }finally{await preview.close();}
+    await el('query').fill('');
+    await button('stock','rib').click();
+    const totals=el('detail').locator('.ws-stock-totals');
+    assert.match(await totals.textContent(),/QA-FIN.*6 kg.*QA-RAW.*78 kg.*합계 84 kg/);
+    assert.equal(await el('detail').locator('tbody tr').count(),2);
+    assert.match(await el('detail').locator('thead').textContent(),/납품 품목/);
+    await button('settings','rib').click();
+    assert.deepEqual(await choices(),['finished','raw']);
+    await el('preset').fill('');await button('save-map').click();
+    assert.equal(await button('stock','rib').textContent(),'85.25 kg','Blank memo includes all connected inventory');
+    await button('settings','rib').click();await button('delete-product').first().click();
+    assert.deepEqual(await choices(),['raw']);
+    assert.equal(await el('sku').inputValue(),'raw');
+    await button('save-map').click();
+    assert.equal(await button('stock','rib').textContent(),'79.25 kg');
+    await button('settings','rib').click();await button('remove-map').click();
+    assert.equal(await button('stock','rib').count(),0);
+    console.log('PASS: add, save, reload, duplicate exclusion, combined reserve, per-item detail, remove and unlink.');
     const beforeBlank=structuredClone(wholeSku);
     beforeBlank.specs.find(s=>s.id==='all').preset='가상급식(전체재고)';
     await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},beforeBlank);
