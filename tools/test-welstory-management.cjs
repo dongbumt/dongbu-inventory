@@ -195,7 +195,9 @@ console.log('PASS: rolling two calendar months, inclusive first-day projections,
 
 async function checkDeliverySelection(page,button,el){
   const first='가상급식',second='다른가상업체',third='서부 & <납품처>';
-  const data={...snapshot,specs:[...specs,{...spec('west','얇은 제육'),trader:third,sales_rep:'서부담당'}]};
+  const data={...snapshot,specs:[{...specs[0],brand:'가상브랜드',origin:'미국산',sales_product_name:'변경 전 이름'},
+    ...specs.slice(1),{...spec('west','얇은 제육'),trader:third,sales_rep:'서부담당',
+      sales_product_id:'legacy',sales_product_name:'기존 <제육> & 갈비'}]};
   await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},data);
   const clients=()=>el('rows').locator('tr td:first-child:not([colspan])').allTextContents();
   const openChoices=async()=>{
@@ -235,16 +237,22 @@ async function checkDeliverySelection(page,button,el){
   const [printPage]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
   try{
     await printPage.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
+    assert.deepEqual((await el('rows').locator('..').locator('thead th').allTextContents()).slice(0,3),
+      ['거래처','영업담당','품목']);
     assert.deepEqual(await printPage.locator('thead th').allTextContents(),
-      (await el('rows').locator('..').locator('thead th').allTextContents()).slice(0,-1));
+      ['거래처','원재료','제품명','세절·포장 스펙','단가','예상월사용량','평균 월사용량','현재 비축재고']);
+    assert.doesNotMatch(await printPage.locator('body').innerText(),/가상담당|서부담당|변경 전 이름/);
     const printed=await printPage.locator('tbody tr').evaluateAll(rows=>rows.map(row=>
       Array.from(row.cells,cell=>cell.innerText)));
     assert.equal(printed.length,screenRows.length);
     screenRows.forEach(([client,item],index)=>{
       assert.equal(printed[index][0],client,'client text, including markup characters, prints literally');
-      assert(printed[index][2].includes(item),'item and order match the filtered overview');
+      assert(printed[index][1].includes(item),'material and order match the filtered overview');
     });
     const spicy=printed.find(row=>row[0]===first);
+    assert.match(spicy[1],/가상브랜드 · 미국산/);
+    assert.equal(spicy[2],product.name,'use the current product name');
+    assert.equal(printed.find(row=>row[0]===third)[2],'기존 <제육> & 갈비','retain the saved name for a missing product');
     assert.match(spicy[4],/6,000/);assert.match(spicy[4],/60,000/);
     assert.match(spicy[5],/100/);assert.match(spicy[6],/225/);assert.match(spicy[7],/65/);
     assert.match(spicy[6],/30일 환산/);
@@ -254,6 +262,13 @@ async function checkDeliverySelection(page,button,el){
   await el('query').fill('없는납품품목');assert(await button('print').isDisabled());
   await openChoices();await button('traders-all').click();await closeChoices();await el('query').fill('');
   assert.deepEqual((await clients()).sort(),[first,first,second,third].sort());
+  await el('query').fill('큐브');
+  const [unlinked]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
+  try{
+    await unlinked.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
+    assert.equal(await unlinked.locator('tbody td:nth-child(3)').innerText(),'—');
+  }finally{await unlinked.close();}
+  await el('query').fill('');
   await el('rep').selectOption('서부담당');await openChoices();await button('traders-none').click();
   await closeChoices();await el('rep').selectOption('');
   assert.deepEqual((await clients()).sort(),[first,first,second].sort(),'bulk changes under one rep leave other clients selected');
@@ -470,6 +485,7 @@ async function browserCheck(){
     try{
       await preview.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
       assert.equal(await preview.locator('tbody tr').count(),1);
+      assert.equal(await preview.locator('tbody td:nth-child(3)').innerText(),'가공 돈등심\n원물 돈등심');
       assert.match(await preview.locator('tbody td').last().innerText(),/84 kg\s+2개 품목 합계/);
     }finally{await preview.close();}
     await el('query').fill('');

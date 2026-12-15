@@ -175,7 +175,7 @@
     const rows=visibleRows();
     if(!rows.length)return;
     try{
-      await root.DBMTWelstoryPrint.print(rows,{asOf:state.report.period.end,period:el('period').textContent});
+      await root.DBMTWelstoryPrint.print(rows,{asOf:state.report.period.end,period:el('period').textContent,products:state.data.products});
     }catch(error){if(isCurrent(session,serial))message(error.message||'납품현황을 인쇄하지 못했습니다.',true);}
   }
   async function fillStockDocuments(tr,stock,defaultOrigin,session){
