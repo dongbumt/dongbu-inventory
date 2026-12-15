@@ -38,6 +38,7 @@
       el('stock-adjust-modal')?.classList.contains('hidden')===false;
   }
   function refreshDraftBalances(){
+    global.DBMTOutboundEdit?.refreshBalances();
     // These fields describe the selection. Never set an entered amount, price, or quantity.
     const single=el('t-stock-search'),key=el('t-stock-key')?.value;
     if(key && single && !_editTxnId && single!==document.activeElement){
@@ -202,7 +203,7 @@
   global.addEventListener('online',retry);
   global.addEventListener('offline',()=>{if(running){cancel();display('error');}});
   document.addEventListener('visibilitychange',retry);
-  global.DBMTInventorySync={start,stop,check,beforeSave,watchEdit,state:()=>status,
+  global.DBMTInventorySync={start,stop,check,beforeSave,watchEdit,fingerprint,state:()=>status,
     current:()=>!running?undefined:renderedRevision===localCoreRevision && status==='ready'?revision:false,
     enter:id=>{if(inventoryPages[id])void check();},
     conflict:()=>{if(running){display('pending');setTimeout(retry,0);}}};

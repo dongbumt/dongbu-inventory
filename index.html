@@ -8,7 +8,8 @@
 <script src="stock-ledger.js?v=20261214outbound1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
-<script src="transaction-bulk-date.js?v=20261208"></script>
+<script src="transaction-bulk-date.js?v=20261215selection1"></script>
+<script src="transaction-outbound-edit.js?v=20261215selection1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
@@ -37,7 +38,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261215sync1">
+<link rel="stylesheet" href="styles/main.css?v=20261215selection1">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
@@ -1057,15 +1058,15 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     <div class="section-header" style="margin-bottom:10px;">
       <div class="card-title" style="margin:0;">
         <div class="ct-bar" style="background:var(--orange);"></div>
-        📤 출고 일괄 입력
-        <span style="font-size:11px;font-weight:400;color:#666;margin-left:6px;">출고일 기준 재고 · 박스수 공란 시 중량만 차감</span>
+        <span id="bulk-out-title">📤 출고 일괄 입력</span>
+        <span id="bulk-out-help" style="font-size:11px;font-weight:400;color:#666;margin-left:6px;">출고일 기준 재고 · 박스수 공란 시 중량만 차감</span>
       </div>
       <button id="bulk-outbound-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('outbound')" aria-expanded="false">펼치기</button>
     </div>
     <div id="bulk-outbound-body" style="display:none;">
       <div class="form-row" style="margin-bottom:10px;">
         <div class="form-group" style="max-width:160px;">
-          <label>출고일자 (공통)</label>
+          <label for="bulk-out-date">출고일자 (공통)</label>
           <input type="date" id="bulk-out-date" onchange="onOutboundDateChange(true)">
         </div>
         <div class="form-group" style="max-width:260px;">
@@ -1075,14 +1076,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
               <input id="bulk-out-trader-common" class="bulk-out-trader" placeholder="거래처 검색" autocomplete="off" aria-autocomplete="list" aria-expanded="false" oninput="onBulkTraderSearch(this,true)" onfocus="onBulkTraderSearch(this,false)" onblur="hideBulkTraderResults(this)" onkeydown="handleBulkTraderSearchKeydown(event,this)" style="width:100%;">
               <div class="txn-trader-results bulk-trader-results" role="listbox" style="display:none;"></div>
             </div>
-            <button class="btn btn-sm btn-secondary" onclick="applyBulkOutboundTrader()" title="비어있는 모든 행에 거래처 채우기" style="white-space:nowrap;">↓ 적용</button>
+            <button id="bulk-out-apply-trader" class="btn btn-sm btn-secondary" onclick="applyBulkOutboundTrader()" title="비어있는 모든 행에 거래처 채우기" style="white-space:nowrap;">↓ 적용</button>
           </div>
         </div>
       </div>
       <div class="tbl-wrap" style="max-height:none;overflow:visible;">
         <table style="font-size:12px;">
           <thead><tr>
-            <th style="min-width:220px;">재고 품목 선택</th>
+            <th id="bulk-out-product-heading" style="min-width:220px;">재고 품목 선택</th>
             <th style="min-width:70px;text-align:center;">원산지</th>
             <th style="min-width:112px;text-align:center;">이력번호</th>
             <th style="min-width:86px;text-align:right;">출고일 재고</th>
@@ -1091,17 +1092,22 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
             <th style="min-width:88px;text-align:right;">출고중량(KG)</th>
             <th style="min-width:78px;text-align:right;">단가</th>
             <th style="min-width:88px;text-align:right;">금액</th>
-            <th style="width:34px;"></th>
+            <th id="bulk-out-last-heading" style="width:34px;"></th>
           </tr></thead>
           <tbody id="bulk-outbound-tbody"></tbody>
         </table>
       </div>
-      <div class="btn-row">
+      <div class="btn-row" id="bulk-out-create-actions">
         <button class="btn btn-secondary" onclick="addBulkOutboundRow()">+ 행 추가</button>
         <button class="btn btn-secondary" onclick="addBulkOutboundRows(5)">+ 5행</button>
         <button class="btn btn-secondary" onclick="clearBulkOutbound()">전체 비우기</button>
         <button id="bulk-out-save-price-btn" type="button" class="btn btn-secondary" onclick="saveOutboundPrices('bulk')" title="입력된 품목·원산지·거래처별 출고 단가를 단가표에 저장">단가표에 일괄 저장</button>
         <button id="bulk-out-save-btn" class="btn btn-primary" onclick="saveBulkOutbound()" style="margin-left:auto;">💾 출고 일괄 저장</button>
+      </div>
+      <div class="btn-row" id="bulk-out-edit-actions" hidden>
+        <span id="bulk-out-edit-status" role="status"></span>
+        <button id="bulk-out-edit-cancel" type="button" class="btn btn-secondary" onclick="DBMTOutboundEdit.cancel()" style="margin-left:auto;">수정 취소</button>
+        <button id="bulk-out-edit-save" type="button" class="btn btn-primary" onclick="DBMTOutboundEdit.save()">출고 수정 저장</button>
       </div>
       <div id="bulk-out-price-save-status" role="status" style="font-size:12px;color:#555;margin-top:8px;" hidden></div>
     </div>
@@ -1188,6 +1194,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <label for="txn-bulk-date">변경할 거래일</label>
       <input type="date" id="txn-bulk-date" min="0001-01-01" max="9999-12-31" oninput="DBMTTransactionDateSelection.changed()">
       <button type="button" id="txn-bulk-date-save" class="btn btn-secondary btn-sm" onclick="DBMTTransactionDateSelection.submit()" disabled>날짜 일괄 수정</button>
+      <button type="button" id="txn-bulk-edit" class="btn btn-primary btn-sm" onclick="DBMTTransactionDateSelection.edit()" disabled>선택 수정</button>
+      <button type="button" id="txn-bulk-delete" class="btn btn-danger btn-sm" onclick="DBMTTransactionDateSelection.removeSelected()" disabled>선택 삭제</button>
+      <span id="txn-bulk-hint" role="status"></span>
     </div>
     <div class="tbl-wrap">
       <table id="t-table">
@@ -11340,6 +11349,7 @@ function addBulkOutboundRow(){
     <td style="text-align:center;"><button class="btn btn-danger btn-sm" onclick="removeBulkOutboundRow(this)" style="padding:2px 6px;font-size:11px;">✕</button></td>
   `;
   tbody.appendChild(tr);
+  return tr;
 }
 
 function addBulkOutboundRows(n){
@@ -11400,10 +11410,12 @@ function updateBulkOutboundAmount(tr){
 function applyBulkOutboundTrader(){
   const common = (document.getElementById('bulk-out-trader-common')?.value || '').trim();
   if(!common){ toast('공통 거래처를 입력하세요.'); return; }
+  const editing = globalThis.DBMTOutboundEdit?.active();
+  if(editing && !confirm('수정 중인 모든 행의 거래처를 ‘'+common+'’(으)로 변경할까요? 기존 출고 단가는 유지됩니다.')) return;
   let cnt = 0;
   document.querySelectorAll('#bulk-outbound-tbody tr').forEach(tr=>{
     const inp = tr.querySelector('.bulk-out-trader');
-    if(inp && !inp.value.trim()){
+    if(inp && (editing || !inp.value.trim())){
       inp.value = common;
       cnt++;
       refreshBulkOutboundPrice(tr);
@@ -11451,6 +11463,7 @@ function buildBulkOutboundTransactions(staged,date,balances){
 }
 
 async function saveBulkOutbound(){
+  if(globalThis.DBMTOutboundEdit?.active()) return;
   const saveButton=document.getElementById('bulk-out-save-btn');
   if(saveButton?.disabled) return;
   if(globalThis.DBMTRawOutboundSave?.pending('bulk') && await DBMTRawOutboundForm.recover('bulk')) return;
@@ -17815,6 +17828,7 @@ window.startAuthenticatedErp = function(){
 };
 
 window.lockErpForLogin = function(reload=false){
+  globalThis.DBMTOutboundEdit?.reset();
   authenticatedErpStartPromise = null;
   transactionListQueryActive = false;
   transactionAppliedFilters = null;
@@ -24639,7 +24653,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer-save.js?v=20261211arrival1"></script>
 <script src="erp-raw-outbound-save.js?v=20261215sync1"></script>
 <script src="bulk-transfer.js?v=20261215sync1"></script>
-<script src="inventory-sync.js?v=20261215sync1"></script>
+<script src="inventory-sync.js?v=20261215selection1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="m02-auth.js?v=20261215dispatch1"></script>
 </body>

@@ -165,6 +165,14 @@
   #txn-bulk-date-toolbar:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;}
   #txn-bulk-date-count{font-weight:700;}
   #txn-bulk-date{width:140px;padding:5px 8px;font-size:12px;}
+  #txn-bulk-date-toolbar [hidden],#bulk-outbound-card [hidden]{display:none!important;}
+  #txn-bulk-hint,#bulk-out-edit-status{font-size:12px;color:#555;}
+  #bulk-out-edit-status{max-width:65%;}
+  #bulk-out-edit-status[data-error]{color:#a32720;}
+  #bulk-out-last-heading.edit-note{min-width:130px;}
+  #bulk-outbound-tbody .bulk-out-edit-note{width:100%;font-size:12px;padding:5px 6px;}
+  #bulk-outbound-tbody .bulk-out-edit-product{font-size:12px;overflow-wrap:anywhere;}
+  #bulk-outbound-tbody .bulk-out-edit-product small{display:block;color:#666;}
   #t-table .txn-col-type{width:58px;}
   #t-table .txn-col-trader{width:9%;}
   #t-table .txn-col-product{width:11%;}
