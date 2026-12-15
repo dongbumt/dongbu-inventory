@@ -37,6 +37,7 @@
     'nav-quotation':'quotation',
     'nav-welstory-management':'welstory_management',
     'nav-welstory-deliveries':'welstory_management',
+    'nav-welstory-catalog':'welstory_management',
     'nav-invoice':'invoice',
     'nav-incheck':'inbound_inspection',
     'nav-shiplog':'shipment_log',
@@ -210,6 +211,8 @@
   });
 
   const SELECTOR_POLICIES = Object.freeze([
+    ['#p-welstory-catalog [data-action="close"]','welstory_management','view'],
+    ['#p-welstory-catalog [data-action="remove-memo"]','welstory_management','update'],
     ['#p-customer-ledger [data-ledger-choose],#p-customer-ledger .ledger-row-button','customer_ledger','view'],
     ['#p-product-ledger [data-ledger-choose],#p-product-ledger .ledger-row-button','product_ledger','view'],
     ['#doc-request-email-btn','document_check','apiSend'],
@@ -317,6 +320,7 @@
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
     window.DBMTWelstoryManagement?.applyPermissions();
     window.DBMTWelstoryDeliveries?.applyPermissions();
+    window.DBMTWelstoryCatalog?.applyPermissions();
     window.DBMTWelstoryNotes?.permissionChanged();
     if(window.DBMTProductCatalog) window.DBMTProductCatalog.applyPermissions();
     if(window.DBMTExpenseStores) window.DBMTExpenseStores.applyPermissions();
