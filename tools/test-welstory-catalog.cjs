@@ -19,7 +19,7 @@ const chrome=process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Applic
     page.on('pageerror',error=>failed.push(error.message));
     await page.setContent('<html lang="ko"><body><main class="main"><div class="tab-panel active" id="p-welstory-catalog"></div></main></body></html>');
     for(const style of ['main','welstory-management','welstory-catalog'])await page.addStyleTag({path:path.join(repo,'styles',style+'.css')});
-    for(const js of ['ledger-model','stock-ledger','welstory-model','welstory-catalog-model','welstory-catalog']){
+    for(const js of ['ledger-model','stock-ledger','welstory-model','welstory-catalog-model','welstory-catalog-match','welstory-catalog-review','welstory-catalog']){
       assert(index.includes('src="'+js+'.js?'));
       await page.addScriptTag({path:path.join(repo,js+'.js')});
     }
@@ -118,12 +118,109 @@ const chrome=process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Applic
     await field('save').click();
     await field('filter').selectOption('no');
     assert.equal(await rows.count(),78);
+    // The matching sheet is separate from normal editing. Applying a draft must
+    // never post the single-item RPC or check the row on the operator's behalf.
+    await page.evaluate(()=>{
+      const previous=window.sbRpc;
+      const item=(code,name,links=[])=>({code,name,spec:'2KG*5PAC/BOX',unit:'BOX',revision:1,links});
+      const link={product_id:'a',memos:['가상']};
+      const spec=(id,cut,preset)=>({id,trader:'가상',material:'삼겹살(작업)',origin:'국내산',cutting_spec:cut,inner_packaging_spec:'2KG 진공',outer_packaging_spec:'2KG*5PAC/BOX',sales_products:[{id:'a',name:'삼겹살(작업)'}],presets:[preset]});
+      qa.items=[item('001','(가상)삼겹살(제육용),국내산,30*60*3MM'),item('002','(가상)삼겹살,국내산,20MM큐브'),item('003','(가상)삼겹살,국내산,2MM슬라이스'),
+        item('004','(미등록)다른품목'),item('005','(가상)삼겹살(제육),국내산',[link])];
+      qa.batch=[];qa.writes=[];
+      window.sbRpc=async (name,body)=>{
+        if(name==='dbmt_erp_get_welstory_catalog_candidates'){
+          const {items,products}=await previous('dbmt_erp_get_welstory_catalog',{p_product_ids:[]});
+          return {ok:true,items,products,specs:[spec('s1','3*30*60mm 제육','가상(제육)'),spec('s2','20mm큐브','가상(큐브)'),spec('s3','3mm슬라이스','가상(슬라이스)')]};
+        }
+        if(name==='dbmt_erp_save_welstory_catalog_links'){
+          qa.batch.push(body);
+          if(qa.fail)throw Error('저장 오류 예시');
+          const result={ok:true,saved:[],skipped:[]};
+          for(const r of body.p_rows){
+            const i=qa.items.find(i=>i.code===r.code);
+            if(i.links.length||i.revision!==r.revision)result.skipped.push(r.code);
+            else{i.links=r.links;i.revision++;result.saved.push(r.code);}
+          }
+          return result;
+        }
+        return previous(name,body);
+      };
+      return DBMTWelstoryCatalog.open();
+    });
+    const review=k=>page.locator('[data-review="'+k+'"]'),choice=code=>page.locator('[data-check="'+code+'"]');
+    const adjust=code=>page.locator('[data-adjust="'+code+'"]');
+    await field('suggest').click();
+    assert.equal(await review('rows').locator('[data-match]').count(),4);
+    assert.equal(await choice('005').count(),0);
+    assert.equal(await review('rows').locator(':checked[type=checkbox]').count(),0);
+    assert(await choice('004').isDisabled());
+    assert(await review('save').isDisabled());
+    assert.match(await page.locator('[data-match="001"]').innerText(),/가상\(제육\)/);
+    assert.match(await page.locator('[data-match="003"]').innerText(),/확인 필요/);
+    await shot('review');
+    await review('filter').selectOption('none');
+    await adjust('004').click();
+    await field('search').fill('원물');await btn('add').click();await field('save').click();
+    assert.equal(await choice('004').isChecked(),false);
+    assert.match(await page.locator('[data-match="004"]').innerText(),/전체 재고/);
+    await adjust('001').click();
+    assert.equal(await memo.inputValue(),'가상(제육)');
+    await btn('unlink').click();
+    await field('search').fill('B2');await btn('add').click();
+    await memo.fill('제육');await field('save').click();
+    assert.equal(await choice('001').isChecked(),false);
+    assert.match(await page.locator('[data-match="001"]').innerText(),/B2/);
+    assert.deepEqual(await page.evaluate(()=>[qa.batch.length,qa.writes.length]),[0,0]);
+    await review('query').fill('B2');
+    await review('all').check();
+    assert(await choice('004').isChecked());assert(await choice('001').isChecked());
+    await choice('004').uncheck();
+    await review('query').fill('큐브');
+    await choice('002').check();
+    assert.match(await review('selection').innerText(),/선택 2건.*숨김 1건/);
+    await review('filter').selectOption('checked');await review('query').fill('');
+    assert.equal(await review('rows').locator('tr').count(),2);
+    page.once('dialog',d=>d.dismiss());await review('save').click();
+    assert.equal(await page.evaluate(()=>qa.batch.length),0);
+    await page.evaluate(()=>{qa.fail=true;});
+    page.once('dialog',d=>d.accept());await review('save').click();
+    assert.match(await review('message').innerText(),/저장 오류/);
+    assert(await choice('001').isChecked());
+    await page.evaluate(()=>{qa.fail=false;qa.items[1].links=[{product_id:'b',memos:['다른 사용자']}];});
+    page.once('dialog',d=>d.accept());await review('save').click();
+    assert.match(await review('message').innerText(),/1건 저장 완료.*1건 제외.*002/);
+    const submitted=await page.evaluate(()=>qa.batch[1].p_rows);
+    assert.deepEqual(submitted.map(r=>r.code),['001','002']);
+    assert.deepEqual(submitted[0],{code:'001',revision:1,links:[{product_id:'b',memos:['제육']}]});
+    assert.deepEqual(await page.evaluate(()=>qa.items.map(i=>i.links[0]?.memos[0]||'')),['제육','다른 사용자','','','가상']);
+    page.once('dialog',d=>d.accept());await review('close').click();
+    await btn('reset').click();
+    assert.equal(await page.locator('[data-action=stock]').count(),3);
+    await field('suggest').click();
+    assert.equal(await review('rows').locator('[data-match]').count(),2);
+    const alternate=page.locator('[data-choice="003"]');
+    const alternateIndex=await alternate.locator('option').evaluateAll(nodes=>nodes.findIndex(n=>n.textContent.includes('큐브')));
+    assert(alternateIndex>0);
+    await alternate.selectOption(String(alternateIndex));
+    assert.match(await page.locator('[data-match="003"]').innerText(),/가상\(큐브\)/);
+    assert.equal(await choice('003').isChecked(),false);
+    await choice('003').check();
+    await review('clear').click();
+    assert(await review('save').isDisabled());
+    await adjust('003').click();
+    assert.equal(await memo.inputValue(),'가상(큐브)');
     await page.evaluate(()=>{qa.edit=false;DBMTWelstoryCatalog.applyPermissions();});
+    assert(await field('suggest').isHidden());
+    assert(await field('dialog').isHidden());
+    assert.equal(await page.evaluate(()=>qa.batch.length),2);
+    assert(await review('rows').isHidden());
+    assert.equal(await review('rows').locator('tr').count(),0);
     assert(await field('create').isHidden());assert.equal(await btn('edit').count(),0);
     await page.evaluate(()=>{qa.hold=true;DBMTWelstoryCatalog.open();});
     await page.evaluate(()=>{qa.session='';DBMTWelstoryCatalog.applyPermissions();qa.release();});
     assert.equal(await rows.count(),0);
     assert.deepEqual(failed,[]);
-    console.log('PASS catalog filters, mapping, preview, retry, duplicate prevention, unlink, creation, permissions and late responses');
+    console.log('PASS catalog filters, mapping, preview, permissions and late responses. Review drafts, checked-only batch, retries and concurrent links.');
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

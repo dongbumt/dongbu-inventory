@@ -41,3 +41,35 @@
   .wc-link>button{justify-self:start}
   .wc-list{max-height:62dvh}
 }
+.wc-review[open]{display:flex;flex-direction:column;width:min(1370px,97vw);max-width:97vw;height:min(920px,93dvh);font-size:12px}
+.wc-review .section-header{margin-bottom:10px}
+.wc-review [data-review="count"]{color:#536274}
+.wc-review-tools{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) 160px auto}
+.wc-review-list{flex:1;min-height:145px;max-height:none;overscroll-behavior:contain;border:1px solid var(--border);border-radius:6px}
+.wc-review-list table{min-width:940px;table-layout:fixed}
+.wc-review-list th:first-child{width:36px}
+.wc-review-list :is(th,td):first-child,.wc-review-list :is(th,td):last-child{text-align:center}
+.wc-review-list th:nth-child(3){width:15%}
+.wc-review-list th:nth-child(4){width:18%}
+.wc-review-list th:nth-child(5){width:20%}
+.wc-review-list th:nth-child(6){width:16%}
+.wc-review-list th:last-child{width:86px}
+.wc-review-list .btn{white-space:nowrap;padding:5px 8px}
+.wc-review-list td{line-height:1.55;overflow-wrap:anywhere}
+.wc-review-list input[type="checkbox"]{width:16px;height:16px;padding:0;vertical-align:middle;cursor:pointer;accent-color:var(--blue)}
+.wc-review-list input:disabled{cursor:default}
+.wc-review-list select{padding:4px 5px;margin-bottom:3px;font-size:11px}
+.wc-review-list tr:hover,.wc-review-list .wc-checked{background:#f5f7f9}
+.wc-review-list .wc-checked td:first-child{box-shadow:inset 3px 0 var(--blue)}
+.wc-review-link+.wc-review-link{border-top:1px dashed var(--border);margin-top:5px;padding-top:5px}
+.wc-review-link div{font-size:11px;margin-top:3px}
+.wc-mark{display:inline-block;border:1px solid var(--border);padding:0 5px;border-radius:4px;font-size:11px;margin-bottom:3px}
+.wc-mark-review{color:#914401}
+.wc-mark-edited{color:#1e6090}
+.wc-mark-none{color:#64748b}
+.wc-review .wc-footer .ws-message{flex:1;max-height:64px;overflow:auto}
+@media(max-width:650px){
+  .wc-review-tools{grid-template-columns:1fr auto}
+  .wc-review-tools input{grid-column:1/-1}
+  .wc-review .wc-footer .ws-message{flex-basis:100%}
+}

@@ -11,7 +11,9 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const button=(action,label,attr='')=>'<button type="button" class="btn btn-sm btn-secondary" data-action="'+action+'" '+attr+'>'+label+'</button>';
   const description=p=>[p.productCode,p.brand,p.origin,p.grade,p.packunit,p.isActive===false?'중지':''].filter(Boolean).join(' · ');
-  const product=id=>state.data.products.find(p=>String(p.id)===id);
+  let review;
+  const products=()=>state.editor?.draft?.products||state.data.products;
+  const product=id=>products().find(p=>String(p.id)===id);
   const productName=link=>product(link.product_id)?.name||link.product_name||link.product_id;
   const words=query=>query.trim().split(/\s+/).map(model.key);
   function status(msg='',error=false){
@@ -26,6 +28,7 @@
         <div class="section-header">
           <div class="card-title"><div class="ct-bar"></div>납품품목정보</div>
           <div class="wc-actions">${button('refresh','새로고침')}
+            ${button('suggest','자동 매칭','data-wc="suggest" hidden')}
             <button type="button" class="btn btn-primary btn-sm" data-wc="create" data-action="create" hidden>+ 품목 등록</button></div>
         </div>
         <div class="wc-filters">
@@ -46,6 +49,7 @@
           ${button('close','닫기')}<button type="button" class="btn btn-primary btn-sm" data-wc="save" data-action="save">저장</button>
         </div>
       </dialog>`;
+    review=root.DBMTWelstoryCatalogReview.create({host:host(),edit,reload:load,can,token,esc,description,words});
     host().addEventListener('click',handleClick);
     field('query').addEventListener('input',render);
     field('filter').addEventListener('change',render);
@@ -112,9 +116,9 @@
     field('body').replaceChildren();
     field('dialog').inert=false;
   }
-  function edit(item){
-    const editor=state.editor={item,data:state.data,requests:0};
-    dialog(item?'납품품목정보 수정 및 재고 연결':'납품 품목 등록',`
+  function edit(item,draft=null){
+    const editor=state.editor={item,draft,data:state.data,requests:0};
+    dialog(draft?'자동 매칭 수정':item?'납품품목정보 수정 및 재고 연결':'납품 품목 등록',`
       <div class="wc-info">
         <label>품목코드<input data-wc="code" maxlength="64" ${item?'readonly':''} value="${esc(item?.code)}"></label>
         <label>품목명<textarea data-wc="name" maxlength="240" rows="2">${esc(item?.name)}</textarea></label>
@@ -133,7 +137,13 @@
         <div data-wc="links"></div>
       </section>
       <div data-wc="preview" aria-live="polite"></div>`,true);
-    for(const link of item?.links||[])addLink(link);
+    field('save').textContent=draft?'검토 목록에 적용':'저장';
+    if(draft){
+      field('body').querySelectorAll('.wc-info input,.wc-info textarea').forEach(el=>el.readOnly=true);
+      field('body').querySelector('.wc-info').insertAdjacentHTML('afterend',
+        '<div class="ws-rule-scope">품목을 바꾸려면 기존 연결을 해제하고 새 품목을 추가하세요. 변경 내용은 검토 목록에서 체크한 뒤 일괄 저장할 때만 반영됩니다.</div>');
+    }
+    for(const link of draft?.links||item?.links||[])addLink(link);
     editor.initial=JSON.stringify(values());
     fillChoices();refreshLinks();
     field(item?'search':'code').focus();
@@ -148,7 +158,7 @@
   }
   function fillChoices(){
     const terms=words(field('search').value),used=new Set(linkNodes().map(row=>row.dataset.sku));
-    const choices=state.data.products.filter(p=>{
+    const choices=products().filter(p=>{
       if(p.isActive===false||used.has(String(p.id)))return false;
       const label=model.key([p.kind,p.kind==='원료육'?'원물':'',p.name,description(p)].join(' '));
       return terms.every(term=>label.includes(term));
@@ -225,6 +235,7 @@
     if(!host()||!field('rows'))return;
     if(!can('view')||token()!==state.session){
       close(true);
+      review.close(true);
       Object.assign(state,{session:token(),serial:state.serial+1,busy:false,data:null,revision:null});
       field('rows').replaceChildren();
       field('count').textContent='';
@@ -236,13 +247,15 @@
     if(state.editable!==editable){
       state.editable=editable;
       if(state.editor)close(true);
+      if(!editable)review.close(true);
       render();
     }
     field('create').hidden=!editable;
+    field('suggest').hidden=!editable;
   }
   async function load(saved=''){
     applyPermissions();
-    if(!can('view')||field('dialog').open)return;
+    if(!can('view')||field('dialog').open||review.isOpen())return;
     const serial=++state.serial,rev=revision();
     const current=()=>serial===state.serial && token()===state.session && can('view');
     state.busy=true;
@@ -270,6 +283,12 @@
     if(!item&&state.data.items.some(i=>i.code===code))return status('이미 등록된 품목코드입니다.',true);
     if(field('choice').value||field('search').value.trim())return status('검색한 ERP 품목을 추가하거나 검색과 선택을 비워주세요.',true);
     if(links.some(l=>new Set(l.memos.map(model.key)).size!==l.memos.length))return status('같은 ERP 품목에 중복된 비고가 있습니다.',true);
+    if(editor.draft){
+      if(!links.length)return status('연결할 ERP 품목을 추가해주세요.',true);
+      close(true);
+      editor.draft.apply(links);
+      return;
+    }
     if(item?.links.length&&!links.length&&!root.confirm('이 품목의 모든 재고 연결을 해제할까요?'))return;
     const serial=++state.serial;
     const current=()=>editor===state.editor && serial===state.serial && token()===state.session && can('update');
@@ -305,6 +324,7 @@
     if(action==='stock'&&item)return dialog('연결 재고 상세',
       '<strong>'+esc(item.code)+' · '+esc(item.name)+'</strong><div>'+esc(item.spec)+' · '+esc(item.unit)+'</div>'+stockHtml(state.data,item.links),false);
     if(!can('update'))return;
+    if(action==='suggest')return review.open();
     if(action==='create'||action==='edit')return edit(item);
     if(!state.editor)return;
     const row=btn.closest('.wc-link');
