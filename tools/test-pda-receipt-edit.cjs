@@ -49,9 +49,9 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
       ${functions}
       loadTxnToForm(seed.id);
     `});
-    for(const id of ['t-date','t-product-managed','t-lot','t-box-count'])assert(await page.locator('#'+id).evaluate(el=>el.readOnly));
+    for(const id of ['t-product-managed','t-proddate','t-box-count'])assert(await page.locator('#'+id).evaluate(el=>el.readOnly),id);
     for(const id of ['t-type','t-stock-location'])assert(await page.locator('#'+id).isDisabled());
-    for(const id of ['t-trader','t-price','t-weight','t-note'])assert(await page.locator('#'+id).isEditable());
+    for(const id of ['t-date','t-lot','t-trader','t-price','t-weight','t-note'])assert(await page.locator('#'+id).isEditable(),id);
     await page.locator('#t-price').fill('4441');await page.locator('#t-trader').fill('변경 입고처');await page.locator('#t-weight').fill('340');await page.locator('#t-note').fill('실중량 정정');
     assert.equal(await page.locator('#t-amount-preview').inputValue(),'1,509,940 원');assert.equal(await page.locator('#t-price').inputValue(),'4441');
     await page.locator('#p-transactions .card').first().screenshot({path:path.join(artifacts,'receipt-edit.png')});

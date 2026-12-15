@@ -233,10 +233,145 @@ async function testCommonTrader(page){
   assert.deepEqual(await page.evaluate(()=>qaBalance()),[[0,restored]]);
 }
 
+async function seedPdaReceipts(page){
+  const seed=require('./pda-raw-receipt-fixture.cjs');
+  const receipts=[seed[0],seed[1],seed[5]].map((row,i)=>({...row,
+    lot:i===2?'990000000002':'990000000001',note:'소비기한: 2028-06-10',meatwatchExpiryDate:'2028-06-10'
+  }));
+  await page.evaluate(async rows=>{
+    const originalRpc=window.sbRpc;
+    qa.rows.push(...rows);
+    qa.revision++;
+    window.sbRpc=async(name,args)=>{
+      const batch=name==='dbmt_erp_update_transaction_dates';
+      if(!batch && name!=='dbmt_erp_save_transactions_checked')return originalRpc(name,args);
+      qa.requests.push(structuredClone(args));
+      if(!batch && args.p_revision!==String(qa.revision))throw Error('Missing checked revision');
+      if(qa.fail)return {ok:false,message:'가상 후속 거래가 있어 변경할 수 없습니다.'};
+      const corrected=args.p_rows.map(data=>{
+        const source=qa.rows.find(row=>row.id===data.id);
+        if(!source)throw Error('Only original IDs can be saved');
+        const row=batch?{...source,date:args.p_date}:structuredClone(data);
+        if(source._pdaRawRequestId)row._pdaRawEditRevision=source._pdaRawEditRevision+1;
+        return row;
+      });
+      qa.rows=qa.rows.map(row=>corrected.find(next=>next.id===row.id)||row);
+      qa.revision++;
+      return batch?{ok:true,transactions:corrected,updatedCount:corrected.length}:{ok:true,updatedRawReceipts:corrected};
+    };
+    await DBMTInventorySync.check();
+    renderTransactions();
+  },receipts);
+  return receipts;
+}
+
+const pdaRow=(page,lot)=>page.locator('#t-body tr').filter({has:page.getByText(lot,{exact:true})});
+
+async function testPdaCorrections(page){
+  const [first,second,single]=await seedPdaReceipts(page);
+  const date=page.locator('#t-date'),lot=page.locator('#t-lot'),save=page.locator('#t-add-btn');
+  const edit=row=>pdaRow(page,row.lot).getByRole('button',{name:'수정',exact:true}).click();
+  const correctedLot='990000000003',correctedDate='2026-10-21';
+  await edit(single);
+  assert(await date.isEditable() && await lot.isEditable());
+  await date.fill('');
+  await save.click();
+  await date.fill(correctedDate);
+  await lot.fill('   ');
+  await save.click();
+  assert.equal(await page.evaluate(()=>qa.requests.length),0,'Empty date or LOT must not write');
+  await lot.fill(' '+correctedLot+' ');
+  assert.equal(await page.locator('#t-box-count').inputValue(),'1');
+  assert.equal(await page.locator('#t-note').inputValue(),single.note);
+  await page.evaluate(()=>{qa.accept=false;});
+  await save.click();
+  const prompt=await page.evaluate(()=>qa.confirmations.at(-1));
+  for(const text of [single.date,correctedDate,single.lot,correctedLot,'바코드'])assert(prompt.includes(text));
+  assert.equal(await page.evaluate(()=>qa.requests.length),0,'Cancelling an identity correction leaves the original intact');
+  await page.evaluate(()=>{qa.accept=true;});
+  await save.click();
+  await page.waitForFunction(()=>_editTxnId===null);
+  assert.deepEqual(await page.evaluate(()=>qa.requests[0].p_rows),[{...single,date:correctedDate,lot:correctedLot}]);
+  assert.match(await pdaRow(page,correctedLot).innerText(),/2026-10-21/);
+  await edit(first);
+  assert.equal(await page.locator('#t-box-count').inputValue(),String(first.boxCount+second.boxCount));
+  const groupedLot='990000000004';
+  await lot.fill(groupedLot);
+  await save.click();
+  await page.waitForFunction(()=>_editTxnId===null);
+  const submitted=await page.evaluate(()=>qa.requests[1].p_rows);
+  assert.deepEqual(submitted.sort((a,b)=>a.id.localeCompare(b.id)),[first,second].map(row=>({...row,lot:groupedLot})),
+    'A LOT-only edit changes every original once and keeps package IDs, barcodes, kg, costs and dates');
+  assert.equal(await pdaRow(page,first.lot).count(),0);
+  await pdaRow(page,groupedLot).getByRole('button',{name:'박스별',exact:true}).click();
+  assert.match(await page.locator('#txn-pda-detail-summary').innerText(),/990000000004/);
+  assert.deepEqual((await page.locator('#txn-pda-detail-body tr td:first-child').allTextContents()).sort(),
+    [first,second].flatMap(row=>row._pdaRawBoxes.map(box=>box.barcode)).sort());
+  const stock=await page.evaluate(()=>Object.values(getStockMap()).filter(s=>s.stockRowId?.startsWith('qa-raw-source-')));
+  for(const source of [first,second,single]){
+    const entry=stock.find(s=>s.stockRowId===source.stockRowId);
+    const merged=source!==single;
+    assert.deepEqual([entry.lot,entry.inboundDate,entry.stock,entry.stockBoxes],
+      [merged?groupedLot:correctedLot,merged?source.date:correctedDate,source.weight,source.boxCount]);
+  }
+  await page.getByRole('button',{name:'입고별',exact:true}).click();
+  await page.locator('#txn-pda-detail-body tr').filter({hasText:first.proddate})
+    .getByRole('button',{name:'수정',exact:true}).click();
+  await date.fill(correctedDate);
+  await save.click();
+  await page.waitForFunction(()=>_editTxnId===null);
+  assert.deepEqual(await page.evaluate(()=>qa.requests[2].p_rows),[
+    {...first,date:correctedDate,lot:groupedLot,_pdaRawEditRevision:1}
+  ],'A date edit via 입고별 must leave the other original receipt alone');
+  assert.equal(await pdaRow(page,groupedLot).count(),2);
+  await edit({lot:correctedLot});
+  await lot.fill('990000000005');
+  await externalChange(page,single.id);
+  await save.click();
+  assert.equal(await page.evaluate(()=>qa.requests.length),3,'A stale correction must not overwrite another user’s changes');
+}
+
+async function testPdaBulkDate(page){
+  const receipts=await seedPdaReceipts(page);
+  await permissions(page,'delete');
+  assert.equal(await pdaRow(page,receipts[0].lot).locator('.txn-date-select-row').count(),0,
+    'PDA date checkboxes require update permission');
+  await permissions(page,'update','delete');
+  await pdaRow(page,receipts[0].lot).locator('.txn-date-select-row').check();
+  await pdaRow(page,receipts[2].lot).locator('.txn-date-select-row').check();
+  await checked(page,'receipt').check();
+  assert.equal(await selected(page).count(),3);
+  for(const button of ['#txn-bulk-delete','#txn-bulk-edit'])assert(!await usable(page.locator(button)));
+  await page.evaluate(()=>DBMTTransactionDateSelection.removeSelected());
+  assert.equal(await page.evaluate(()=>qa.requests.length),0,'Selecting a PDA receipt must not allow mass deletion');
+  const date='2026-10-22',save=page.locator('#txn-bulk-date-save');
+  await page.locator('#txn-bulk-date').fill(date);
+  await page.evaluate(()=>{qa.fail=true;});
+  await save.click();
+  await page.waitForFunction(()=>qa.requests.length===1 && !transactionWritePending);
+  assert.deepEqual(await page.evaluate(()=>userTransactions.filter(row=>row._pdaRawRequestId)),receipts);
+  assert.equal(await selected(page).count(),3);
+  await page.evaluate(()=>{qa.fail=false;});
+  await save.click();
+  await page.waitForFunction(()=>qa.requests.length===2 && !transactionWritePending);
+  const request=await page.evaluate(()=>qa.requests[1]);
+  assert.equal(request.p_date,date);
+  assert.deepEqual(request.p_rows.map(row=>row.id).sort(),[...receipts.map(row=>row.id),'receipt'].sort());
+  for(const row of request.p_rows)if(row.id!=='receipt')assert.equal(row.revision,0);
+  assert.equal(await selected(page).count(),0);
+  assert.deepEqual(await page.evaluate(()=>userTransactions.filter(row=>row._pdaRawRequestId)),
+    receipts.map(row=>({...row,date,_pdaRawEditRevision:1})));
+  const before=await page.evaluate(()=>Object.values(DBMTStockLedger.calculate(userTransactions,{asOfDate:'2026-10-21'}))
+    .filter(s=>s.stockRowId?.startsWith('qa-raw-source-')));
+  assert.equal(before.length,0,'Moving the date must remove the old receipt from the earlier stock snapshot');
+  assert.deepEqual(await page.evaluate(()=>userTransactions.filter(row=>row.type==='출고').map(row=>row.date)),
+    ['2026-12-15','2026-12-15','2026-12-14'],'Unselected shipments must retain their original dates');
+}
+
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
-    for(const test of [testDelete,testEdit,testCommonTrader]){
+    for(const test of [testDelete,testEdit,testCommonTrader,testPdaCorrections,testPdaBulkDate]){
       const page=await browser.newPage({viewport:{width:1400,height:960},timezoneId:'Asia/Seoul',serviceWorkers:'block'});
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));

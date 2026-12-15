@@ -8,7 +8,7 @@
 <script src="stock-ledger.js?v=20261214outbound1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="pda-transaction-summary.js?v=20261116receipt1"></script>
-<script src="transaction-bulk-date.js?v=20261215selection1"></script>
+<script src="transaction-bulk-date.js?v=20261215receipt1"></script>
 <script src="transaction-outbound-edit.js?v=20261215selection1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
@@ -826,7 +826,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       새 거래내역 입력
     </div>
     <div class="form-row" id="t-primary-row">
-      <div class="form-group"><label>날짜</label><input type="date" id="t-date" onchange="onOutboundDateChange(false)"></div>
+      <div class="form-group"><label>날짜</label><input type="date" id="t-date" onchange="if(document.getElementById('t-type').value==='출고')onOutboundDateChange(false)"></div>
       <div class="form-group"><label>구분</label>
         <select id="t-type" onchange="clearMeatwatchLookupResult({removeNote:true});updateTransactionForm()">
           <option value="입고">입고</option>
@@ -919,7 +919,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       </div>
       <div class="form-group"><label>이력번호</label>
         <div style="display:flex;gap:5px;align-items:center;">
-          <input id="t-lot" placeholder="LOT번호 (출고 시 아래 목록 선택)" oninput="clearTxnStockSelection();clearMeatwatchLookupResult({removeNote:true});updateMeatwatchLookupState()" style="min-width:0;flex:1;">
+          <input id="t-lot" placeholder="LOT번호 (출고 시 아래 목록 선택)" oninput="if(!this.hasAttribute('data-pda-receipt'))clearTxnStockSelection();window.clearMeatwatchLookupResult?.({removeNote:!this.hasAttribute('data-pda-receipt')});window.updateMeatwatchLookupState?.()" style="min-width:0;flex:1;">
           <button type="button" id="t-meatwatch-lookup-btn" class="btn btn-secondary btn-sm" onclick="lookupImportedMeatExpiry()" style="display:none;white-space:nowrap;padding:6px 8px;">가공일 조회</button>
         </div>
         <input type="hidden" id="t-meatwatch-process-begin">
@@ -6521,22 +6521,29 @@ async function saveBulkTransactionDate(expectedRows, newDate){
   if(!Array.isArray(expectedRows) || !expectedRows.length || expectedRows.length > 500){
     throw new Error('날짜를 변경할 거래를 1~500건 선택해주세요.');
   }
-  const requested = expectedRows.map(row=>({id:String(row.id),date:row.date}));
+  const requested = expectedRows.map(row=>({id:String(row.id),date:row.date,
+    ...(window.DBMTTransactionDateSelection?.isReceipt(row)?{revision:Number(row._pdaRawEditRevision||0)}:{})}));
   const ids = new Set(requested.map(row=>row.id));
   if(ids.size !== requested.length) throw new Error('같은 거래가 중복 선택되었습니다.');
   if(transactionWritePending || productionWritePending || inventoryRefreshPromise
-      || ids.has(String(_editTxnId)) || requested.some(row=>transactionPricePendingIds.has(row.id))){
+      || ids.has(String(_editTxnId)) || requested.some(row=>transactionPricePendingIds.has(row.id))
+      || (typeof pdaRawReceiptEditRows!=='undefined' && pdaRawReceiptEditRows.some(row=>ids.has(String(row.id))))){
     throw new Error('진행 중인 조회나 수정을 마친 뒤 날짜를 변경해주세요.');
   }
   const byId = new Map(userTransactions.map(row=>[String(row.id),row]));
-  const selected = requested.map(({id,date})=>{
+  const selected = requested.map(({id,date,revision})=>{
     const row = byId.get(id);
-    if(!isBulkDateEditableTransaction(row) || (row.date !== date && row.date !== newDate)){
+    const eligible = revision===undefined ? isBulkDateEditableTransaction(row)
+      : window.DBMTTransactionDateSelection.isReceipt(row) && Number(row._pdaRawEditRevision||0)===revision;
+    if(!eligible || (row.date !== date && row.date !== newDate)){
       throw new Error('선택한 거래가 변경되었습니다. 다시 조회해주세요.');
     }
     return row;
   });
   const online = localStorage.getItem(SUPABASE_ENABLED_KEY) === '1';
+  if(!online && requested.some(row=>row.revision!==undefined)){
+    throw new Error('PDA 입고는 서버에 연결한 뒤 날짜를 변경해주세요.');
+  }
   if(!online && selected.some(row=>row.erpRawOutbound || row._erpRawOutbound || row._erpRawOutboundRevision)){
     throw new Error('박스가 연결된 출고는 서버에 연결한 뒤 날짜를 변경해주세요.');
   }
@@ -10074,14 +10081,17 @@ function totalRecordedBoxes(rows){
 
 async function addTransaction(){
   if(globalThis.DBMTRawOutboundSave?.pending('single') && await DBMTRawOutboundForm.recover('single')) return;
-  if(typeof pdaRawReceiptEditRows!=='undefined'&&pdaRawReceiptEditRows.length)return savePdaRawReceiptFromForm();
   if(typeof pdaShipmentEditRows!=='undefined'&&pdaShipmentEditRows.length)return savePdaShipmentFromForm();
-  const inventoryRevision=await globalThis.DBMTInventorySync?.beforeSave('single');
-  if(inventoryRevision===false)return;
+  const editingId=_editTxnId;
+  const groupedReceipt=typeof pdaRawReceiptEditRows!=='undefined'&&pdaRawReceiptEditRows.length>0;
+  // A grouped receipt has a display-only ID; check the actual row snapshots below.
+  const inventoryRevision=await globalThis.DBMTInventorySync?.beforeSave(groupedReceipt?'pda-receipt':'single');
+  if(inventoryRevision===false || editingId!==_editTxnId)return;
+  if(groupedReceipt)return savePdaRawReceiptFromForm(null,inventoryRevision);
   const linkedProductionTxn = _editTxnId ? userTransactions.find(txn=>String(txn.id)===String(_editTxnId)) : null;
   if(linkedProductionTxn?.stockRowId && linkedProductionTxn?._prodId){ alert('생산일보에서 생성된 재고입니다. 해당 생산일보에서 수정해주세요.'); return; }
   if(linkedProductionTxn?.type==='입고'&&linkedProductionTxn?._pdaRawRequestId&&linkedProductionTxn?._pdaAction==='receive'){
-    return savePdaRawReceiptFromForm(linkedProductionTxn);
+    return savePdaRawReceiptFromForm(linkedProductionTxn,inventoryRevision);
   }
   const date=document.getElementById('t-date').value;
   const type=document.getElementById('t-type').value;
@@ -10398,19 +10408,27 @@ function allocatePdaRawReceiptWeights(rows,weight){
   return parts.map(part=>part.cents/100);
 }
 
-async function savePdaRawReceiptFromForm(receipt){
+async function savePdaRawReceiptFromForm(receipt,inventoryRevision){
   if(localStorage.getItem(SUPABASE_ENABLED_KEY)!=='1'){toast('PDA 입고 수정은 서버에 연결한 상태에서만 가능합니다.');return;}
   if(!DBMTAuth.can('transactions','update')){toast('거래내역 수정 권한이 없습니다.');return;}
   const grouped=typeof pdaRawReceiptEditRows!=='undefined'&&pdaRawReceiptEditRows.length>0;
   const snapshots=grouped?pdaRawReceiptEditRows:[receipt],ids=snapshots.filter(Boolean).map(row=>String(row.id));
   if(!ids.length||ids.length>500||new Set(ids).size!==ids.length){toast('원본 입고 내역을 확인해주세요. 한 번에 500건까지 수정할 수 있습니다.');return;}
   if(ids.some(id=>transactionPricePendingIds.has(id))){toast('입고 저장 중입니다. 잠시 후 다시 수정해주세요.');return;}
-  const checkedFields=['type','stockRowId','weight','price','trader','traderId','note','_pdaRawEditRevision','_pdaRawRequestId','_pdaAction'];
+  const checkedFields=['type','stockRowId','date','lot','weight','price','trader','traderId','note','_pdaRawEditRevision','_pdaRawRequestId','_pdaAction'];
   if(snapshots.some(snapshot=>{
     const current=userTransactions.find(row=>String(row.id)===String(snapshot.id));
     return !current||current.type!=='입고'||!current._pdaRawRequestId||current._pdaAction!=='receive'
       ||checkedFields.some(key=>current[key]!==snapshot[key]);
   })){toast('입고 내역이 변경되었습니다. 목록에서 다시 수정해주세요.');return;}
+  const date=document.getElementById('t-date').value;
+  const lot=document.getElementById('t-lot').value.trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date.startsWith('0000')||!document.getElementById('t-date').validity.valid){
+    alert('올바른 입고일을 선택해주세요.');return;
+  }
+  if(!lot||Array.from(lot).length>100||/[\u0000-\u001f\u007f-\u009f]/.test(lot)){
+    alert('이력번호는 제어문자 없이 1~100자로 입력해주세요.');return;
+  }
   const weightInput=document.getElementById('t-weight'),price=parseTransactionUnitPrice(document.getElementById('t-price'));
   const weight=Number(weightInput.value),trader=document.getElementById('t-trader').value.trim();
   if(weightInput.validity.badInput||!Number.isFinite(weight)||weight<=0||Math.abs(weight*100-Math.round(weight*100))>0.000001){
@@ -10421,20 +10439,27 @@ async function savePdaRawReceiptFromForm(receipt){
   const note=document.getElementById('t-note').value.trim();
   let weights;
   try{weights=allocatePdaRawReceiptWeights(snapshots,weight);}catch(error){alert(error.message);return;}
-  const rows=snapshots.map((row,index)=>({...row,trader,weight:weights[index],price,amount:Math.round(weights[index]*price),
+  const rows=snapshots.map((row,index)=>({...row,date,lot,trader,weight:weights[index],price,amount:Math.round(weights[index]*price),
     note:grouped&&note===pdaRawReceiptEditNote?row.note:note}));
   if(rows.some(row=>String(row.note||'').length>500)){alert('비고는 500자 이내로 입력해주세요.');return;}
-  if(rows.every((row,index)=>['trader','weight','price','note'].every(key=>row[key]===snapshots[index][key]))){toast('변경된 내용이 없습니다.');return;}
+  if(rows.every((row,index)=>['date','lot','trader','weight','price','note'].every(key=>row[key]===snapshots[index][key]))){toast('변경된 내용이 없습니다.');return;}
   const oldWeight=snapshots.reduce((sum,row)=>sum+Math.round(Number(row.weight)*100),0)/100;
-  if(weight!==oldWeight&&!confirm(`입고 합계중량을 ${oldWeight.toFixed(2)}KG에서 ${weight.toFixed(2)}KG로 정정할까요?\n${grouped?'원본 입고 중량 비율대로 배분하여 장부 재고에 반영합니다.\n':''}제조일과 박스별 바코드·스캔 중량은 그대로 보존됩니다.`))return;
+  const changes=[];
+  if(date!==snapshots[0].date)changes.push(`입고일 ${snapshots[0].date} → ${date}`);
+  if(lot!==snapshots[0].lot)changes.push(`이력번호 ${snapshots[0].lot||'없음'} → ${lot}`);
+  if(weight!==oldWeight){
+    changes.push(`합계중량 ${oldWeight.toFixed(2)}KG → ${weight.toFixed(2)}KG`);
+    if(grouped)changes.push('원본 입고 중량 비율대로 배분하여 장부 재고에 반영합니다.');
+  }
+  if(changes.length&&!confirm(`PDA 입고 ${snapshots.length}건과 연결된 박스 및 재고를 수정할까요?\n${changes.join('\n')}\n제조일과 기존 바코드·스캔 중량은 그대로 유지됩니다.`))return;
   const button=document.getElementById('t-add-btn'),editingId=_editTxnId;
   ids.forEach(id=>transactionPricePendingIds.add(id));if(button)button.disabled=true;
   try{
-    await saveTransactionRows(grouped?rows:rows[0],null,null,{action:'수정'});
+    await saveTransactionRows(grouped?rows:rows[0],null,null,{action:'수정',inventoryRevision});
     if(_editTxnId===editingId)clearTransactionForm({resetType:true});
     renderTransactions();updateOutProductList();
     if(typeof renderPdaTransactionDetails==='function')renderPdaTransactionDetails();
-    showTransactionSaveStatus(`입고 수정 완료 — ${snapshots[0].product} · ${weight.toFixed(2)}KG · ${price.toLocaleString()}원/KG`);
+    showTransactionSaveStatus(`입고 수정 완료 — ${date} · ${snapshots[0].product} · 이력번호 ${lot} · ${weight.toFixed(2)}KG · ${price.toLocaleString()}원/KG`);
     toast('PDA 입고 수정 완료');
   }catch(error){
     showTransactionSaveStatus(`거래내역 저장 실패 — ${String(error?.message||error)}`,true);
@@ -10466,13 +10491,15 @@ async function savePdaShipmentFromForm(){
 }
 
 function setPdaRawReceiptEditControls(locked,shipment=false){
+  // A trace correction must not clear the locked box count or the saved receipt note.
+  document.getElementById('t-lot').toggleAttribute('data-pda-receipt',locked&&!shipment);
   const selectors=['#t-date','#t-type','#t-product-input','#t-product-managed','#t-product-managed-wrap button',
     '#t-origin-managed','#t-storage-managed','#t-lot','#t-proddate','#t-box-count','#t-stock-location',
     '#t-product-select','#t-stock-search','#t-stock-search-wrap button','#t-weight'];
   for(const selector of selectors){
     const el=document.querySelector(selector);if(!el)continue;
     if(locked){
-      if(selector==='#t-weight'&&!shipment)continue;
+      if(!shipment&&['#t-weight','#t-date','#t-lot'].includes(selector))continue;
       if(el.dataset.pdaRawLock!==undefined)continue;
       el.dataset.pdaRawLock=JSON.stringify({disabled:el.disabled,readOnly:el.readOnly});
       if(el.tagName==='SELECT'||el.tagName==='BUTTON')el.disabled=true;else el.readOnly=true;
@@ -12016,8 +12043,9 @@ function loadTxnToForm(id){
   const banner=document.getElementById('t-edit-banner');
   if(banner){
     banner.textContent=pdaRawReceiptEditRows.length
-      ? `묶음 입고 수정 · 원본 ${pdaRawReceiptEditRows.length}건 · ${t.boxCount}박스`
-      : '수정 모드';
+      ? `묶음 입고 수정 · 원본 ${pdaRawReceiptEditRows.length}건 · ${t.boxCount}박스 · 날짜와 이력번호는 묶음 전체에 적용됩니다.`
+      : t.type==='입고'&&t._pdaRawRequestId&&t._pdaAction==='receive'
+        ? 'PDA 입고 수정 · 날짜와 이력번호를 변경해도 기존 바코드는 유지됩니다.' : '수정 모드';
     banner.style.display='block';
   }
   const addBtn=document.getElementById('t-add-btn');

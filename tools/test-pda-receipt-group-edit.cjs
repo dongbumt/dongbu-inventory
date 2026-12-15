@@ -76,9 +76,9 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
     assert.match(await page.locator('#t-edit-banner').textContent(),/10건.*101박스/);
     assert.equal(await page.locator('#t-proddate').inputValue(),'','Mixed manufacturing dates must not show the first source date');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'t-weight');
-    for(const id of ['t-date','t-product-managed','t-lot','t-proddate','t-box-count'])assert(await page.locator('#'+id).evaluate(el=>el.readOnly),id);
+    for(const id of ['t-product-managed','t-proddate','t-box-count'])assert(await page.locator('#'+id).evaluate(el=>el.readOnly),id);
     for(const id of ['t-type','t-stock-location'])assert(await page.locator('#'+id).isDisabled(),id);
-    for(const id of ['t-trader','t-price','t-weight','t-note'])assert(await page.locator('#'+id).isEditable(),id);
+    for(const id of ['t-date','t-lot','t-trader','t-price','t-weight','t-note'])assert(await page.locator('#'+id).isEditable(),id);
     await page.locator('#t-weight').fill('2300');await page.locator('#t-price').fill('5300');await page.locator('#t-trader').fill('변경 입고처');await page.locator('#t-note').fill('합계중량 정정');
     const expected=allocate(seed,2300),expectedAmount=expected.reduce((sum,n)=>sum+Math.round(n*5300),0);
     assert.equal(await page.locator('#t-amount-preview').inputValue(),expectedAmount.toLocaleString('ko-KR')+' 원');

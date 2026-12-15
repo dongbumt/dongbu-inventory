@@ -16,8 +16,17 @@
     return Array.from(document.querySelectorAll('#t-body .txn-date-select-row:checked'), input=>visible.get(input.value)).filter(Boolean);
   }
 
+  function isReceipt(row){
+    return !!(row?._isUser && row.stockRowId && global.DBMTPdaTransactionSummary?.isRawReceipt(row));
+  }
+
+  function sourceRows(row){
+    return row._pdaReceiptSummary ? row._pdaSummaryRows : [row];
+  }
+
   function editHint(rows){
     if(global.DBMTOutboundEdit?.active()) return '출고 일괄 입력에서 수정을 마치거나 취소해주세요.';
+    if(rows.some(isReceipt)) return 'PDA 입고는 날짜만 일괄 수정할 수 있습니다. 이력번호는 행의 수정에서 변경하세요.';
     if(rows.some(row=>row.type!=='출고')) return '선택 수정은 출고만 가능합니다.';
     if(rows.some(row=>row.date!==rows[0].date)) return '같은 날짜의 출고만 함께 수정할 수 있습니다.';
     return '';
@@ -27,7 +36,8 @@
     const count = rows.length;
     const update = can('update');
     const busy = saving || !!global.DBMTOutboundEdit?.active();
-    const disabled = busy || !count || count > limit;
+    const total = rows.reduce((n,row)=>n+sourceRows(row).length,0);
+    const disabled = busy || !count || total > limit;
     const all = document.getElementById('txn-date-select-all');
     const date = document.getElementById('txn-bulk-date');
     const available = visible.size > 0;
@@ -37,7 +47,8 @@
     all.disabled = saving;
     all.checked = available && count === visible.size;
     all.indeterminate = count > 0 && count < visible.size;
-    document.getElementById('txn-bulk-date-count').textContent = String(count) + '건 선택' + (count > limit ? ' (한 번에 500건까지)' : '');
+    document.getElementById('txn-bulk-date-count').textContent = String(count) + '건 선택'
+      + (total!==count ? ' (원본 '+total+'건)' : '') + (total > limit ? ' (한 번에 500건까지)' : '');
     date.hidden = date.labels[0].hidden = el('txn-bulk-date-save').hidden = el('txn-bulk-edit').hidden = !update;
     date.disabled = !update || busy || !count;
     el('txn-bulk-date-save').disabled = !update || disabled || !date.value || !date.validity.valid;
@@ -45,14 +56,14 @@
     el('txn-bulk-hint').textContent = hint;
     el('txn-bulk-edit').disabled = !update || disabled || !!hint;
     el('txn-bulk-delete').hidden = !can('delete');
-    el('txn-bulk-delete').disabled = el('txn-bulk-delete').hidden || disabled;
+    el('txn-bulk-delete').disabled = el('txn-bulk-delete').hidden || disabled || rows.some(isReceipt);
   }
 
   function render(rows){
     visible.clear();
     if(can('update') || can('delete')){
       for(const row of rows){
-        if(isBulkDateEditableTransaction(row)){
+        if(isBulkDateEditableTransaction(row) || (can('update') && isReceipt(row) && sourceRows(row).every(isReceipt))){
           visible.set(String(row.id),row);
         }
       }
@@ -84,22 +95,25 @@
 
   async function submit(){
     if(saving || !can('update') || global.DBMTOutboundEdit?.active()) return;
-    const rows = checkedRows();
+    const selected = checkedRows();
+    const rows = selected.flatMap(sourceRows);
     const input = document.getElementById('txn-bulk-date');
     const date = input.value;
     if(!rows.length || rows.length > limit || !date || !input.validity.valid) return;
     const changedCount = rows.filter(row=>row.date !== date).length;
     if(!changedCount){toast('선택한 거래의 날짜가 모두 같습니다.');return;}
-    if(inventoryRefreshPromise || transactionWritePending || rows.some(row=>String(_editTxnId) === String(row.id) || transactionPricePendingIds.has(String(row.id)))){
+    if(inventoryRefreshPromise || transactionWritePending || selected.some(row=>String(_editTxnId)===String(row.id))
+        || rows.some(row=>String(_editTxnId) === String(row.id) || transactionPricePendingIds.has(String(row.id)))){
       toast('진행 중인 조회나 거래 수정을 마친 뒤 날짜를 변경해주세요.');
       return;
     }
-    if(!confirm(`선택한 ${rows.length}건 중 ${changedCount}건의 거래일을 ${date}로 변경할까요?`)) return;
+    const detail = rows.some(isReceipt) ? '\nPDA 입고는 연결된 박스와 재고의 입고일도 함께 변경됩니다.' : '';
+    if(!confirm(`선택한 ${rows.length}건 중 ${changedCount}건의 거래일을 ${date}로 변경할까요?${detail}`)) return;
     const table = document.getElementById('t-table');
     const token = DBMTAuth.getSessionToken();
     saving = true;
     table.inert = true;
-    updateControls(rows);
+    updateControls(selected);
     try{
       const count = await saveBulkTransactionDate(rows,date);
       if(DBMTAuth.getSessionToken() !== token) return;
@@ -212,5 +226,5 @@
     }
   }
 
-  global.DBMTTransactionDateSelection = {render,checkbox,changed,selectAll,clear,submit,edit,removeSelected};
+  global.DBMTTransactionDateSelection = {render,checkbox,changed,selectAll,clear,submit,edit,removeSelected,isReceipt};
 })(window);
