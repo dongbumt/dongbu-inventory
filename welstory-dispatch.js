@@ -50,7 +50,32 @@
       if(!allowed()){clearInterval(state.timer);state.timer=0;status('조회 권한이 없습니다.',true);}
     }
   }
-  const cells=r=>[r.name,r.allocations,r.pack,number(r.qty)+' '+(units[r.unit]||r.unit),r.unit==='BOX'?number(r.boxKg):'—',kg(r.kg)];
+  function renderAllocations(td,value){
+    // The last number belongs to the unit, even when the center has no gate number.
+    for(const part of String(value??'').split(/\s*\/\s*/)){
+      if(td.hasChildNodes())td.append(' / ');
+      const match=part.trim().match(/^(.+?)\s+([\d,]+(?:\.\d+)?)\s*(BOX|KG|PAC)$/i);
+      if(!match){td.append(part);continue;}
+      const [,center,qty,unit]=match;
+      const group=td.ownerDocument.createElement('span');
+      group.style.whiteSpace='nowrap';
+      const amount=td.ownerDocument.createElement('strong');
+      amount.textContent='('+qty+' '+unit+')';
+      group.append(center.replace(/\s+(\d+)$/,' $1번 입고장')+' ',amount);
+      td.append(group);
+    }
+  }
+  function addRow(body,r){
+    const tr=body.insertRow();
+    const name=tr.insertCell();
+    name.textContent=r.name;
+    renderAllocations(tr.insertCell(),r.allocations);
+    tr.insertCell().textContent=r.pack;
+    tr.insertCell().textContent=number(r.qty)+' '+(units[r.unit]||r.unit);
+    tr.insertCell().textContent=r.unit==='BOX'?number(r.boxKg):'—';
+    tr.insertCell().textContent=kg(r.kg);
+    return name;
+  }
   function renderMorning(m){
     const rounds=m?.rounds||[], events=m?.events||[], byName=new Map(), bySlot=new Map();
     field('morning').hidden=!rounds.length;
@@ -97,20 +122,16 @@
     const marks=renderMorning(s.morning);
     const tracked=Boolean(s.morning?.rounds?.length);
     const changes=tracked?[]:(s.additions||[]), names=new Set(changes.map(x=>x.name+'|'+x.unit));
-    const body=document.createDocumentFragment();
+    const body=field('body');
+    body.replaceChildren();
     for(const value of s.summary||[]){
-      const tr=document.createElement('tr');
-      for(const [i,v] of cells(value).entries()){
-        const td=document.createElement('td');td.textContent=v;
-        const m=i===0?marks.get(value.name+'|'+value.unit):null;
-        if(m)for(const k of ['added','changed'])if(m[k]!=null)td.append(' ',badge(m[k],kinds[k]));
-        if(i===0&&names.has(value.name+'|'+value.unit)){
-          const tag=document.createElement('span');tag.className='wsr-tag';tag.textContent='추가';td.append(' ',tag);
-        }
-        tr.append(td);
-      }body.append(tr);
+      const td=addRow(body,value);
+      const m=marks.get(value.name+'|'+value.unit);
+      if(m)for(const k of ['added','changed'])if(m[k]!=null)td.append(' ',badge(m[k],kinds[k]));
+      if(names.has(value.name+'|'+value.unit)){
+        const tag=document.createElement('span');tag.className='wsr-tag';tag.textContent='추가';td.append(' ',tag);
+      }
     }
-    field('body').replaceChildren(body);
     const delta=document.createDocumentFragment();
     for(const x of changes){
       const item=document.createElement('li');
@@ -162,7 +183,7 @@
     const title=d.createElement('h1');title.textContent=state.date+' 삼성웰스토리 출고요청서';const note=d.createElement('p');note.textContent='총중량 '+kg(data.totalKg)+' / 직송 제외';
     const table=d.createElement('table'), head=table.createTHead().insertRow(), body=table.createTBody();
     for(const c of tableCols){const th=d.createElement('th');th.textContent=c;head.append(th);}
-    for(const row of data.summary){const tr=body.insertRow();for(const v of cells(row))tr.insertCell().textContent=v;}
+    for(const row of data.summary)addRow(body,row);
     d.body.append(title,note,table);
     const win=frame.contentWindow;win.addEventListener('afterprint',()=>frame.remove(),{once:true});win.focus();win.print();
   }
