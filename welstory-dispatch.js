@@ -90,7 +90,6 @@
   }
   function renderMorning(m){
     const rounds=m?.rounds||[], events=m?.events||[], byName=new Map(), bySlot=new Map();
-    field('morning').hidden=!rounds.length;
     const first=rounds[0], last=rounds.at(-1);
     field('coverage').textContent=first
       ? (first.slot===0?'07:00 기준 ('+checkTime.format(new Date(first.checkedAt))+' 확인)':'07:00 기준 없음 · '+slotTime(first.slot)+'부터 확인')
@@ -99,6 +98,7 @@
          +' · 시각은 발주 입력 시간이 아닌 조회 회차입니다.'
       : '';
     const list=document.createDocumentFragment();
+    let shown=0;
     for(const e of events){
       if(!bySlot.has(e.slot))bySlot.set(e.slot,[]);
       bySlot.get(e.slot).push(e);
@@ -108,9 +108,12 @@
     }
     for(const round of [...rounds].reverse()){
       if(round.slot===first.slot)continue;
-      const rows=bySlot.get(round.slot)||[], group=document.createElement('details'), heading=document.createElement('summary');
-      group.open=rows.length>0;
-      heading.append(badge(round.slot,'조회'),' '+checkTime.format(new Date(round.checkedAt))+' 확인 · '+(rows.length?'변경 '+rows.length+'건':'변동 없음'));
+      const rows=bySlot.get(round.slot)||[];
+      if(!rows.length)continue;
+      shown++;
+      const group=document.createElement('details'), heading=document.createElement('summary');
+      group.open=true;
+      heading.append(badge(round.slot,'조회'),' '+checkTime.format(new Date(round.checkedAt))+' 확인 · 변경 '+rows.length+'건');
       group.append(heading);
       if(rows.length){
         const ul=document.createElement('ul');
@@ -126,6 +129,7 @@
       list.append(group);
     }
     field('events').replaceChildren(list);
+    field('morning').hidden=shown===0;
     return byName;
   }
   function render(s){
