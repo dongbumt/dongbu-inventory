@@ -186,18 +186,65 @@
       setTimeout(()=>URL.revokeObjectURL(url),30000);
     }catch(e){status('엑셀을 다운로드하지 못했습니다. 다시 시도해 주세요.',true);}
   }
-  function printPreview(){
+  function fitPrintTable(sheet,table){
+    // Measure the final rows, including wrapped product names and multiple gates.
+    const page=sheet.getBoundingClientRect();
+    table.style.removeProperty('--extra-gap');
+    const bottom=page.bottom-3;
+    function fits(tenths){
+      table.style.fontSize=(tenths/10)+'pt';
+      const bounds=table.getBoundingClientRect();
+      return bounds.bottom<=bottom && bounds.width<=page.width+0.5;
+    }
+    let low=1,high=140;
+    while(low<high){
+      const mid=Math.ceil((low+high)/2);
+      if(fits(mid))low=mid;
+      else high=mid-1;
+    }
+    table.style.fontSize=(low/10)+'pt';
+    // A small font change can remove a whole line from many rows at once.
+    const spare=bottom-table.getBoundingClientRect().bottom;
+    if(spare>0)table.style.setProperty('--extra-gap',Math.min(3.5,spare/(2*table.rows.length))+'px');
+  }
+  async function printPreview(){
     const data=state.snapshot;
     if(!allowed()||!data?.summary?.length)return;
     const frame=document.createElement('iframe');frame.className='wsr-print-frame';frame.title='출고요청서 인쇄 미리보기';document.body.append(frame);
     const d=frame.contentDocument;
-    const style=d.createElement('style');style.textContent='@page{size:A4 landscape;margin:8mm}body{font:10pt sans-serif;color:#111}h1{font-size:16pt;margin:0 0 4mm}p{margin:0 0 4mm}table{border-collapse:collapse;width:100%;table-layout:auto}th,td{border:1px solid #aaa;padding:1mm 1.2mm}th{background:#eee}tr{break-inside:avoid}td:nth-child(n+3){text-align:center}';d.head.append(style);
+    d.documentElement.lang='ko';
+    const style=d.createElement('style');
+    style.textContent=`
+      @page{size:A4 landscape;margin:8mm}
+      html,body{padding:0;margin:0}
+      body{width:280mm;height:192mm;color:#111;font:11pt/1.25 "Malgun Gothic",sans-serif}
+      header{display:flex;align-items:baseline;justify-content:space-between;padding-bottom:3mm}
+      h1,p{margin:0}h1{font-size:16pt}
+      table{width:100%;border-collapse:collapse;line-height:1.22}
+      th,td{border:1px solid #999;padding:calc(max(0px,.65em - 5.5px) + var(--extra-gap,0px)) .38em}
+      th{background:#eee;print-color-adjust:exact}
+      th,td:nth-child(n+4){white-space:nowrap}
+      td{word-break:keep-all;overflow-wrap:anywhere}
+      td:nth-child(n+3){text-align:center}
+      tr{break-inside:avoid}
+    `;
+    d.head.append(style);
     const title=d.createElement('h1');title.textContent=state.date+' 삼성웰스토리 출고요청서';const note=d.createElement('p');note.textContent='총중량 '+kg(data.totalKg)+' / 직송 제외';
     const table=d.createElement('table'), head=table.createTHead().insertRow(), body=table.createTBody();
     for(const c of tableCols){const th=d.createElement('th');th.textContent=c;head.append(th);}
     for(const row of data.summary)addRow(body,row);
-    d.body.append(title,note,table);
-    const win=frame.contentWindow;win.addEventListener('afterprint',()=>frame.remove(),{once:true});win.focus();win.print();
+    const header=d.createElement('header');
+    header.append(title,note);
+    d.body.append(header,table);
+    const win=frame.contentWindow;
+    const fit=()=>fitPrintTable(d.body,table);
+    win.addEventListener('afterprint',()=>frame.remove(),{once:true});
+    win.addEventListener('beforeprint',fit);
+    await d.fonts.ready;
+    if(!frame.isConnected||!allowed()||state.snapshot!==data){frame.remove();return;}
+    fit();
+    win.focus();
+    win.print();
   }
   async function open(reason){
     mount();applyPermissions();if(!allowed())return;
