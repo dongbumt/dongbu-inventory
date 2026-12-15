@@ -110,7 +110,6 @@ async function main(){
       assert(i>=0,'missing picker choice '+id);
       await choices.nth(i).click();
       await page.locator('#tsp-confirm').click();
-      // The picker returns keyboard focus to the weight input on the next frame.
       await page.evaluate(()=>new Promise(requestAnimationFrame));
     }
     const kg=i=>row(i).locator('.bulk-transfer-weight');
@@ -121,8 +120,15 @@ async function main(){
     assert.deepEqual((await open(3,'DATE-LOT')).sort(),['earlier-receipt','following-receipt','same-production-day']);
     assert.match(await page.locator('#tsp-result-head').innerText(),/입고일 \/ 생산일/);
     await choose('following-receipt');
+    assert(await boxes(3).evaluate(input=>input===document.activeElement),'Mouse selection focuses boxes on the selected row');
+    assert.equal(await boxes(3).inputValue(),'19');
+    await page.keyboard.type('17');
+    assert.equal(await boxes(3).inputValue(),'17','Typing replaces the prefilled box count');
+    assert.equal(await kg(3).inputValue(),'190.00');
+    await page.keyboard.press('Tab');
+    assert(await kg(3).evaluate(input=>input===document.activeElement),'Tab advances to weight');
     assert.match(await row(3).locator('.bulk-transfer-stock-meta').innerText(),/입고일 2026-12-10.*생산일 2026-12-09/);
-    await kg(3).fill('170');await boxes(3).fill('17');
+    await kg(3).fill('170');
     await row(3).locator('.bulk-transfer-note').fill('보존할 초안');
     await moveDate.fill('2026-12-09');
     assert.match(await row(3).locator('.bulk-transfer-balance').innerText(),/^0\.00 KG.*현재 190\.00 KG/s);
@@ -147,7 +153,10 @@ async function main(){
     assert.equal(cancelNextDialog,false,'170 kg from the separately selected 12/9 source reaches save confirmation');
     await card.locator('#bulk-transfer-clear').click();
     assert.deepEqual(await open(0,'SMALL-LOT'),['small-receipt']);
-    await choose('small-receipt');assert.equal(await kg(0).inputValue(),'0.01');
+    await page.locator('#tsp-search-all').press('Enter');
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    assert(await boxes(0).evaluate(input=>input===document.activeElement),'Enter focuses boxes on the selected row');
+    assert.equal(await kg(0).inputValue(),'0.01');
     await card.locator('#bulk-transfer-clear').click();
     const today=await page.evaluate(()=>{
       EXCEL_STOCK.push({product:'개시 잔고',lot:'OPEN-LOT',stockLocation:'가공장',stock:2,boxCount:1});

@@ -9090,7 +9090,11 @@ function confirmTxnStockPicker(){
     if(targetInput.dataset?.pickerContext === 'bulk-transfer'){
       DBMTBulkTransfer.selectStock(targetInput,latest);
       closeTxnStockPicker(false);
-      requestAnimationFrame(()=>targetInput.closest('tr')?.querySelector('.bulk-transfer-weight')?.focus());
+      requestAnimationFrame(()=>{
+        const boxes=targetInput.closest('tr')?.querySelector('.bulk-transfer-boxes');
+        boxes?.focus();
+        boxes?.select();
+      });
       return;
     }
     if(targetInput.dataset?.pickerContext === 'workorder-input'){
