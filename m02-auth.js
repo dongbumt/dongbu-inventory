@@ -38,6 +38,7 @@
     'nav-welstory-management':'welstory_management',
     'nav-welstory-deliveries':'welstory_management',
     'nav-welstory-catalog':'welstory_management',
+    'nav-welstory-dispatch':'welstory_management',
     'nav-invoice':'invoice',
     'nav-incheck':'inbound_inspection',
     'nav-shiplog':'shipment_log',
@@ -321,6 +322,7 @@
     window.DBMTWelstoryManagement?.applyPermissions();
     window.DBMTWelstoryDeliveries?.applyPermissions();
     window.DBMTWelstoryCatalog?.applyPermissions();
+    window.DBMTWelstoryDispatch?.applyPermissions();
     window.DBMTWelstoryNotes?.permissionChanged();
     if(window.DBMTProductCatalog) window.DBMTProductCatalog.applyPermissions();
     if(window.DBMTExpenseStores) window.DBMTExpenseStores.applyPermissions();
