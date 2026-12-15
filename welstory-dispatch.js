@@ -61,8 +61,20 @@
       group.style.whiteSpace='nowrap';
       const amount=td.ownerDocument.createElement('strong');
       amount.textContent='('+qty+' '+unit+')';
-      group.append(center.replace(/\s+(\d+)$/,' $1번 입고장')+' ',amount);
+      group.append(center.replace(/\s+(\d+)$/,' $1번')+' ',amount);
       td.append(group);
+    }
+  }
+  function renderPack(td,value){
+    // Keep plus signs inside notes like "(+1박스)" with their original term.
+    const parts=String(value??'').split(/\+(?![^()]*\))/).map(part=>part.trim());
+    if(parts.length===1||parts.some(part=>!part)){td.textContent=value;return;}
+    for(const part of parts){
+      if(td.hasChildNodes())td.append(' + ');
+      const term=td.ownerDocument.createElement('span');
+      term.style.whiteSpace='nowrap';
+      term.textContent=part.startsWith('(')&&part.endsWith(')')?part:'('+part+')';
+      td.append(term);
     }
   }
   function addRow(body,r){
@@ -70,7 +82,7 @@
     const name=tr.insertCell();
     name.textContent=r.name;
     renderAllocations(tr.insertCell(),r.allocations);
-    tr.insertCell().textContent=r.pack;
+    renderPack(tr.insertCell(),r.pack);
     tr.insertCell().textContent=number(r.qty)+' '+(units[r.unit]||r.unit);
     tr.insertCell().textContent=r.unit==='BOX'?number(r.boxKg):'—';
     tr.insertCell().textContent=kg(r.kg);
