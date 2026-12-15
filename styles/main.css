@@ -30,6 +30,14 @@
     background:#f0f2f5;display:inline-flex;align-items:center;gap:6px;}
   .gs-dot{width:8px;height:8px;border-radius:50%;background:#27ae60;display:inline-block;}
   .gs-dot.off{background:#e74c3c;}
+  #gs-status-badge[hidden],#inventory-sync-status[hidden]{display:none;}
+  #inventory-sync-status{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+    padding:5px 10px;border:0;border-radius:14px;background:#f0f2f5;color:#394454;font:inherit;
+    font-size:11px;cursor:pointer;font-variant-numeric:tabular-nums;}
+  #inventory-sync-status::before{content:"";width:8px;height:8px;border-radius:50%;background:#d08b26;}
+  #inventory-sync-status[data-state="ready"]::before{background:#27ae60;}
+  #inventory-sync-status[data-state="error"]{color:#a02024;font-weight:700;}
+  #inventory-sync-status[data-state="error"]::before{background:#c53030;}
 
 /* ── ───────────────────────────── ── */
 

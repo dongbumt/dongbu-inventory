@@ -317,6 +317,7 @@
     try{
       let draft;
       if(!previous){
+        if(await globalThis.DBMTInventorySync?.beforeSave('transfer')===false || session!==generation || busy)return;
         draft = validate(readDraft());
         const route = DBMTStockLocations.label(draft.fromLocation)+' → '+DBMTStockLocations.label(draft.toLocation);
         if(!confirm(route+' 재고이동 '+draft.rows.length+'건을 일괄 저장할까요?')) return;
@@ -374,6 +375,9 @@
     }
   });
 
-  window.DBMTBulkTransfer = {init,sessionChanged,ledgerOptions,isBatchMove,stockOptions,selectStock,readDraft,addRows,clear,changeFrom};
+  function refreshBalances(){
+    if(!busy && !pending() && rows().some(row=>row._transferStock))changeDate();
+  }
+  window.DBMTBulkTransfer = {init,sessionChanged,ledgerOptions,isBatchMove,stockOptions,selectStock,readDraft,addRows,clear,changeFrom,refreshBalances};
   window.saveBulkTransfer = save;
 })();

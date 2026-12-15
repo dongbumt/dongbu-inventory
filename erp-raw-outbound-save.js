@@ -35,9 +35,11 @@
     inFlight.add(key);
     transactionWritePending++;
     try{
-      const result=await sbRpc('dbmt_erp_create_outbound_batch',{
+      const result=await sbRpc(request.revision?'dbmt_erp_create_outbound_batch_checked':'dbmt_erp_create_outbound_batch',{
+        ...(request.revision?{p_revision:request.revision}:{}),
         p_token:token,p_request_id:request.id,p_rows:request.rows
       });
+      if(result?.code==='inventory_changed')globalThis.DBMTInventorySync?.conflict();
       if(result?.ok===false)throw Object.assign(new Error(result.message||'출고를 저장할 수 없습니다.'),{code:result.code,rejected:true});
       if(requestKey(scope)!==key || DBMTAuth.getSessionToken()!==token)throw new Error('로그인 상태가 변경되었습니다.');
       applyReceipt(request,result);
@@ -56,13 +58,13 @@
       inFlight.delete(key);
     }
   }
-  async function submit(scope,rows){
+  async function submit(scope,rows,revision){
     const token=personalServerWriteToken('transactions','create');
     const key=requestKey(scope);
     if(!key)throw new Error('개인 사용자로 로그인해주세요.');
     if(pending(scope))throw new Error('이전 출고의 저장 결과를 먼저 확인해주세요.');
     const id=crypto.randomUUID();
-    const request={id,rows:rows.map((row,i)=>({...row,id:'tx_rawout_'+id+'_'+(i+1)}))};
+    const request={id,revision,rows:rows.map((row,i)=>({...row,id:'tx_rawout_'+id+'_'+(i+1)}))};
     sessionStorage.setItem(key,JSON.stringify(request));
     return send(scope,key,token,request,false);
   }

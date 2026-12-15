@@ -230,6 +230,103 @@ async function checkKeyboardStockVisibility(page){
   assert.equal(await page.locator('#bulk-outbound-tbody .bulk-out-lot').first().inputValue(),'KEY-10');
 }
 
+// The network boundary is held open so neither a stale selection nor a false zero can slip through.
+async function checkInventorySync(page){
+  const receipts=tx.slice(0,3);
+  await page.evaluate(rows=>{
+    window.DBMTInventorySync?.stop();
+    let state='ready',release;
+    window.DBMTInventorySync={
+      state:()=>state,check:()=>{
+        state='checking';inventorySyncRefreshPicker(false);
+        return new Promise(done=>{release=done;});
+      },
+      finish:(next,entries)=>{
+        state=next;
+        if(entries){
+          userTransactions=entries;transactions=[...entries];invalidateStockMap();
+        }
+        inventorySyncRefreshPicker(!!entries);
+        release?.(state==='ready');release=null;
+      }
+    };
+    DBMTInventorySync.finish('ready',rows);
+    openTxnStockPicker('가상 냉장돈안심');
+  },receipts);
+  const finish=(status,rows)=>page.evaluate(([s,r])=>DBMTInventorySync.finish(s,r),[status,rows]);
+  const search=page.locator('#tsp-search-all'),button=page.locator('#tsp-confirm');
+  assert(await button.isDisabled());
+  await search.press('Enter');
+  assert(await search.isVisible(),'Enter cannot confirm old data while the server is checking stock');
+  await search.fill('신규 입고');
+  await finish('error');
+  assert.doesNotMatch(await page.locator('#tsp-result-body').innerText(),/재고가 없습니다/);
+  await page.locator('#tsp-retry button').click();
+  assert.equal(await page.evaluate(()=>DBMTInventorySync.state()),'checking');
+  const extra={...receipts[0],product:'신규 입고',stockRowId:'new-arrival',id:'new-arrival'};
+  await finish('ready',[...receipts,extra]);
+  assert.match(await page.locator('#tsp-result-body').innerText(),/신규 입고/);
+  assert(await button.isEnabled());
+  await search.fill('가상 냉장돈안심');
+  await page.locator('#tsp-search-location').selectOption('가공장');
+  await search.press('ArrowDown');
+  const selected=page.locator('#tsp-result-body tr.selected');
+  assert.match(await selected.innerText(),/2026-10-11/);
+  await finish('ready',[receipts[1],receipts[2]]);
+  assert.match(await selected.innerText(),/2026-10-11/,'Preserve the same receipt after row order changes');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'tsp-search-all');
+  await finish('ready',[receipts[2]]);
+  assert(await button.isDisabled(),'Never switch silently to an adjacent row after a receipt disappeared');
+  await search.press('Enter');
+  assert(await search.isVisible());
+  await search.press('ArrowDown');
+  assert(await button.isEnabled());
+  await finish('ready',[]);
+  assert.equal(await page.locator('#tsp-search-location').inputValue(),'가공장');
+  await page.evaluate(()=>{
+    closeTxnStockPicker(false);
+    document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active',p.id==='p-stock'));
+    prepareStockPage();
+  });
+  const query=page.locator('#stock-search'),results=page.locator('#stock-body');
+  const verify=async()=>{
+    await query.press('Enter');
+    await page.waitForFunction(()=>DBMTInventorySync.state()==='checking');
+  };
+  await query.fill('신규 입고');
+  await verify();
+  await finish('error');
+  await page.locator('#stock-recheck').waitFor();
+  assert.doesNotMatch(await results.innerText(),/항목 없음/);
+  await finish('ready',[extra]);
+  assert.match(await results.innerText(),/신규 입고/);
+  await verify();
+  await query.fill('변경한 조건');
+  await finish('ready',[]);
+  assert.match(await results.innerText(),/재조회 필요/,'A slow response cannot overwrite new filters');
+  await verify();
+  await finish('ready');
+  assert.match(await results.innerText(),/항목 없음/);
+  await finish('error');
+  assert.doesNotMatch(await results.innerText(),/항목 없음/,'Unverified zero is no longer shown after connection loss');
+  for(const context of ['production-input','workorder-input']){
+    await page.evaluate(key=>{
+      closeTxnStockPicker(false);
+      DBMTAuth.can=menu=>['production','workorders'].includes(menu);
+      const target=document.createElement('input');
+      target.dataset.pickerContext=key;
+      openTxnStockPicker('',target);
+    },context);
+    await finish('ready',receipts);
+    assert.match(await page.locator('#tsp-result-body').innerText(),/조회 권한/);
+    assert(await button.isDisabled());
+    await page.evaluate(()=>{DBMTAuth.can=menu=>menu!=='stock';});
+    await finish('ready',receipts);
+    assert(await button.isEnabled(),'Transactions permission alone suffices to verify ledger balances');
+  }
+  console.log('PASS: live picker retries, fresh entries, focus and selection retention, safe empty state and stock search recovery');
+}
+
 // Use the full ERP for saving. The fixture is the server boundary and survives a page reload.
 async function checkPdaBulkOutbound(browser){
   const origin='https://raw-outbound.test';
@@ -403,6 +500,8 @@ async function checkPdaBulkOutbound(browser){
   await page.waitForFunction(()=>userTransactions.some(t=>t._erpRawOutboundRevision===2));
   assert.equal(moves.get(edited.id).weight,Number((edited.weight+.25).toFixed(2)));
   assert.equal(Math.round((await balances()).find(([id])=>id===negative[0])[1]*100),-278);
+  await load();
+  await checkInventorySync(page);
   assert.deepEqual(failures,[]);
   await page.close();
   console.log('PASS: PDA receipt bundles in single and bulk shipment, kg/boxes, amount, exact source dates, oversell, retry and edit.');

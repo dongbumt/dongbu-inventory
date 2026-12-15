@@ -1,0 +1,209 @@
+/* Shared ERP ledger. Only replace server rows, never rebuild data-entry forms. */
+(function(global){
+  'use strict';
+  const POLL_MS=5000;
+  const el=id=>document.getElementById(id);
+  const inventoryPages={'p-stock':'stock','p-production':'production','p-transactions':'transactions','p-workorders':'workorders'};
+  let running=false,session='',timer,request,status='off',lastOK='',revision=null,scope='';
+  let renderedRevision=-1,refreshList=false,stockAccess=false;
+  const validating=new Set(),editSources=new Map();
+  function access(){
+    if(!global.DBMTAuth?.isPersonal() || DBMTAuth.getSessionToken()!==session)return null;
+    const can=menu=>DBMTAuth.can(menu,'view');
+    const preferred=inventoryPages[activePageId()];
+    const stock=can('transactions')||can('stock'),prod=can('production');
+    const menu=preferred && can(preferred) && (preferred!=='workorders'||stock) ? preferred :
+      ['stock','transactions','production'].find(can);
+    return menu ? {menu,stock,prod,scope:JSON.stringify([stock,prod])} : null;
+  }
+  function display(next,changed=false){
+    const previous=status;
+    status=next;
+    const badge=el('inventory-sync-status');
+    if(badge){
+      const target=stockAccess?'재고':'생산일보';
+      const label={off:'',checking:target+' 확인 중…',ready:target+' 최신 · '+lastOK,
+        pending:target+' 갱신 대기',error:'최신 '+target+' 확인 필요'}[next];
+      badge.hidden=next==='off';
+      badge.dataset.state=next;
+      badge.textContent=label;
+      badge.title=(lastOK?'마지막 '+target+' 확인 '+lastOK+' · ':'')+'눌러서 다시 확인';
+      if(el('gs-status-badge'))el('gs-status-badge').hidden=next!=='off';
+    }
+    if(next!=='off' && (changed || next!==previous))inventorySyncRefreshPicker(changed);
+  }
+  function blocked(){
+    return transactionWritePending || productionWritePending || labelProductionRefreshPromise ||
+      inventoryRefreshPromise || el('stock-note-modal')?.open ||
+      el('stock-adjust-modal')?.classList.contains('hidden')===false;
+  }
+  function refreshDraftBalances(){
+    // These fields describe the selection. Never set an entered amount, price, or quantity.
+    const single=el('t-stock-search'),key=el('t-stock-key')?.value;
+    if(key && single && !_editTxnId && single!==document.activeElement){
+      const item=getTxnStockSearchOptions().find(s=>s.key===key);
+      single.value=item?bulkOutboundStockLabel(item):'재고 변경 · 다시 선택해주세요';
+    }
+    const rows=[...document.querySelectorAll('#bulk-outbound-tbody tr')].filter(tr=>tr.querySelector('.bulk-out-key')?.value);
+    if(rows.length){
+      const byKey=new Map(bulkOutboundShipmentStockOptions(el('bulk-out-date').value).map(row=>[row.key,row]));
+      for(const tr of rows){
+        const stock=byKey.get(tr.querySelector('.bulk-out-key').value);
+        const input=tr.querySelector('.bulk-out-stock-input');
+        tr.querySelector('.bulk-out-stock-cell').textContent=stock?Number(stock.stock).toFixed(2)+' KG':'재선택 필요';
+        if(stock && input!==document.activeElement)input.value=bulkOutboundStockLabel(stock);
+      }
+    }
+    global.DBMTBulkTransfer?.refreshBalances?.();
+    const inputs=document.querySelectorAll('#prod-input-rows [id^="prod-in-sel-"][data-stock-key]');
+    if(!_editProdId && inputs.length){
+      const options=bulkOutboundStockOptions();
+      for(const input of inputs){
+        if(!input.dataset.stockKey || input===document.activeElement)continue;
+        const available=input.closest('.production-input-row')?._receiptStockSources
+          ? DBMTWorkOrderStockGroups.group(excludeSelectedProductionInputStock(options,input),transactions) : options;
+        const stock=available.find(row=>row.key===input.dataset.stockKey);
+        input.value=stock && stock.stock>0.01 ? getProdInputStockLabel(stock) : '재고 변경 · 다시 선택해주세요';
+      }
+    }
+    for(const row of document.querySelectorAll('.wo-source-row')){
+      const key=row.querySelector('.wo-stock-key')?.value;
+      if(!key || row.dataset.carryLocked==='1' || row._sourceInputs)continue;
+      const stock=findWorkOrderStock(key,row.querySelector('.wo-stock-search'));
+      row.querySelector('.wo-source-summary').textContent=stock?workOrderStockLabel(stock):'재고 변경 · 다시 선택해주세요';
+    }
+  }
+  function redrawList(){
+    if(!refreshList || activePageId()!=='p-transactions' || !transactionListQueryActive)return;
+    if(document.activeElement?.closest('#t-body') || document.querySelector('#t-body .txn-date-select-row:checked'))return;
+    renderTransactions();
+    refreshList=false;
+  }
+  function apply(data,rights){
+    if((rights.stock ? !Array.isArray(data.transactions) : data.transactions!==null) ||
+       (rights.prod ? !Array.isArray(data.prod) : data.prod!==null))throw Error('재고 조회 권한 또는 자료 형식이 바뀌었습니다.');
+    const hadStock=stockSearchActivated && !stockSearchDirty && !stockRenderTimer;
+    if(rights.stock){
+      userTransactions=data.transactions.map(row=>({...row,date:String(row.date||'').replaceAll('/','-')}));
+      transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
+      safeLocalStorageSet('dbmt_user_transactions',JSON.stringify(userTransactions),true);
+    }
+    if(rights.prod){
+      userProdEntries=data.prod;
+      safeLocalStorageSet('dbmt_user_prod',JSON.stringify(userProdEntries),true);
+    }
+    markLocalCoreChanged();
+    if(rights.stock){
+      refreshDraftBalances();
+      if(hadStock)renderStock();
+      refreshList=transactionListQueryActive;
+    }
+    if(rights.prod && activePageId()==='p-production' && productionListQueryActive)renderProduction();
+  }
+  function cancel(){
+    const prior=request;
+    request=null;
+    prior?.controller.abort();
+  }
+  function check(background=false){
+    if(!running)return;
+    const rights=access();
+    if(!rights){display('error');return Promise.resolve(false);}
+    stockAccess=rights.stock;
+    if(navigator.onLine===false){cancel();display('error');return Promise.resolve(false);}
+    if(blocked()){
+      display('pending');
+      return Promise.resolve(false);
+    }
+    if(request){
+      if(!background)display('checking');
+      return request.promise;
+    }
+    const core=localCoreRevision;
+    const previous=scope===rights.scope && renderedRevision===core ? revision : null;
+    const job=request={controller:new AbortController()};
+    const timeout=setTimeout(()=>job.controller.abort(),20000);
+    if(!background || status!=='ready')display('checking');
+    job.promise=(async()=>{
+      try{
+        const data=await sbRpc('dbmt_erp_check_inventory',{
+          p_token:session,p_menu:rights.menu,p_revision:previous
+        },{signal:job.controller.signal});
+        if(request!==job)return false;
+        if(access()?.scope!==rights.scope || core!==localCoreRevision || blocked()){
+          display('pending');return false;
+        }
+        if(!data?.ok || !data.revision || typeof data.unchanged!=='boolean' ||
+           (data.unchanged && (!previous || previous!==data.revision)))throw Error('재고 확인 실패');
+        if(!data.unchanged)apply(data,rights);
+        redrawList();
+        revision=data.revision;scope=rights.scope;renderedRevision=localCoreRevision;
+        lastOK=new Date().toLocaleTimeString('ko-KR',{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+        display('ready',!data.unchanged);
+        return true;
+      }catch(error){
+        if(request===job){
+          if(error.name!=='AbortError')console.warn('재고 자동 확인 실패',error.message);
+          display('error');
+        }
+        return false;
+      }finally{
+        clearTimeout(timeout);
+        if(request===job)request=null;
+      }
+    })();
+    return job.promise;
+  }
+  // JSONB may return the same fields in a different order after the first save.
+  function fingerprint(row){
+    return JSON.stringify(row,(_,value)=>value && typeof value==='object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value);
+  }
+  function watchEdit(kind,row){
+    editSources.set(kind,{id:String(row.id),original:fingerprint(row)});
+  }
+  async function beforeSave(kind){
+    if(!running)return;
+    if(validating.has(kind))return false;
+    validating.add(kind);
+    const token=session;
+    try{
+      if(!await check() || !running || token!==session || blocked() || renderedRevision!==localCoreRevision ||
+        status!=='ready' || !revision || access()?.scope!==scope){
+        toast('최신 재고를 확인한 뒤 다시 저장해주세요. 입력 내용은 유지됩니다.');return false;
+      }
+      const editing=kind==='production'?_editProdId:kind==='single'?_editTxnId:null;
+      if(editing){
+        const rows=kind==='production'?userProdEntries:userTransactions;
+        const row=rows.find(item=>String(item.id)===String(editing));
+        const watched=editSources.get(kind);
+        if(!row || (watched?.id===String(editing) && watched.original!==fingerprint(row))){
+          alert('수정 중인 내역이 다른 곳에서 변경됐습니다. 입력 내용을 확인하고 목록에서 다시 열어주세요.');return false;
+        }
+      }
+      return revision;
+    }finally{validating.delete(kind);}
+  }
+  function retry(){if(running && !document.hidden)void check(true);}
+  function stop(){
+    running=false;session='';revision=null;scope='';renderedRevision=-1;
+    lastOK='';refreshList=false;editSources.clear();
+    clearInterval(timer);cancel();display('off');
+  }
+  function start(){
+    stop();
+    session=global.DBMTAuth?.getSessionToken();
+    if(!session || !access())return;
+    running=true;
+    timer=setInterval(retry,POLL_MS);
+    void check();
+  }
+  global.addEventListener('focus',retry);
+  global.addEventListener('online',retry);
+  global.addEventListener('offline',()=>{if(running){cancel();display('error');}});
+  document.addEventListener('visibilitychange',retry);
+  global.DBMTInventorySync={start,stop,check,beforeSave,watchEdit,state:()=>status,
+    current:()=>!running?undefined:renderedRevision===localCoreRevision && status==='ready'?revision:false,
+    enter:id=>{if(inventoryPages[id])void check();},
+    conflict:()=>{if(running){display('pending');setTimeout(retry,0);}}};
+})(window);
