@@ -6,6 +6,18 @@
   const fmt=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:3});
   const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const timestamp=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short',hour12:false});
+  const checkTime=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const slotTime=i=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00');
+  const colors=['#e2e8f0','#bfdbfe','#bbf7d0','#fde68a','#fed7aa','#ddd6fe','#a5f3fc','#fecdd3','#fbcfe8','#c7d2fe','#bef264'];
+  const kinds={added:'추가',changed:'변경',removed:'취소·제외'};
+  function badge(slot,label){
+    const tag=document.createElement('span');
+    tag.className='wsr-tag';
+    tag.style.backgroundColor=colors[slot]||colors[0];
+    tag.style.color='#152334';
+    tag.textContent=slotTime(slot)+' '+label;
+    return tag;
+  }
   const token=()=>root.DBMTAuth?.getSessionToken()||'';
   const allowed=()=>Boolean(token() && root.DBMTAuth?.isPersonal() && root.DBMTAuth.can('welstory_management','view'));
   const host=()=>document.getElementById(id);
@@ -17,7 +29,7 @@
   const status=(s,problem=false)=>{field('status').textContent=s;field('status').classList.toggle('wsr-error',problem);};
   function mount(){
     if(!host()||field('date')) return;
-    host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
+    host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
     field('date').value=today();
     field('date').addEventListener('change',()=>load(true));
     field('refresh').addEventListener('click',()=>load(true));
@@ -27,8 +39,8 @@
   }
   function reset(){
     state.sequence++; state.pending=false; state.snapshot=null;
-    for(const k of ['body','added','time','total'])field(k)?.replaceChildren();
-    if(field('delta'))field('delta').hidden=true;
+    for(const k of ['body','added','time','total','coverage','events'])field(k)?.replaceChildren();
+    for(const k of ['delta','morning'])if(field(k))field(k).hidden=true;
     for(const k of ['excel','print'])if(field(k))field(k).disabled=true;
   }
   function applyPermissions(){
@@ -39,15 +51,59 @@
     }
   }
   const cells=r=>[r.name,r.allocations,r.pack,number(r.qty)+' '+(units[r.unit]||r.unit),r.unit==='BOX'?number(r.boxKg):'—',kg(r.kg)];
+  function renderMorning(m){
+    const rounds=m?.rounds||[], events=m?.events||[], byName=new Map(), bySlot=new Map();
+    field('morning').hidden=!rounds.length;
+    const first=rounds[0], last=rounds.at(-1);
+    field('coverage').textContent=first
+      ? (first.slot===0?'07:00 기준 ('+checkTime.format(new Date(first.checkedAt))+' 확인)':'07:00 기준 없음 · '+slotTime(first.slot)+'부터 확인')
+         +' / '+slotTime(last.slot)+' 회차까지 · '+rounds.length+'회 확인'
+         +(rounds.length<last.slot-first.slot+1?' · 중간 미조회 회차 있음':'')
+         +' · 시각은 발주 입력 시간이 아닌 조회 회차입니다.'
+      : '';
+    const list=document.createDocumentFragment();
+    for(const e of events){
+      if(!bySlot.has(e.slot))bySlot.set(e.slot,[]);
+      bySlot.get(e.slot).push(e);
+      if(e.kind==='removed')continue;
+      const k=e.name+'|'+e.unit, tags=byName.get(k)||{};
+      tags[e.kind]=e.slot;byName.set(k,tags);
+    }
+    for(const round of [...rounds].reverse()){
+      if(round.slot===first.slot)continue;
+      const rows=bySlot.get(round.slot)||[], group=document.createElement('details'), heading=document.createElement('summary');
+      group.open=rows.length>0;
+      heading.append(badge(round.slot,'조회'),' '+checkTime.format(new Date(round.checkedAt))+' 확인 · '+(rows.length?'변경 '+rows.length+'건':'변동 없음'));
+      group.append(heading);
+      if(rows.length){
+        const ul=document.createElement('ul');
+        for(const x of rows){
+          const li=document.createElement('li'), unit=units[x.unit]||x.unit;
+          const qty=x.kind==='added'?'+'+number(x.after)+' '+unit:x.kind==='removed'?number(x.before)+' '+unit+' → 0':number(x.before)+' → '+number(x.after)+' '+unit;
+          const weight=x.beforeBoxKg!==x.afterBoxKg&&x.kind==='changed'?' · 박스당 '+kg(x.beforeBoxKg)+' → '+kg(x.afterBoxKg):'';
+          li.append(badge(x.slot,kinds[x.kind]),' '+x.center+' · '+x.store+' / '+x.name+' '+qty+weight+(x.previousSlot<x.slot-1?' ('+slotTime(x.previousSlot)+' 이후 확인)':''));
+          ul.append(li);
+        }
+        group.append(ul);
+      }
+      list.append(group);
+    }
+    field('events').replaceChildren(list);
+    return byName;
+  }
   function render(s){
     field('time').textContent='최종 확인 '+timestamp.format(new Date(s.checkedAt));
     field('total').textContent='총중량 '+kg(s.totalKg);
-    const changes=s.additions||[], names=new Set(changes.map(x=>x.name+'|'+x.unit));
+    const marks=renderMorning(s.morning);
+    const tracked=Boolean(s.morning?.rounds?.length);
+    const changes=tracked?[]:(s.additions||[]), names=new Set(changes.map(x=>x.name+'|'+x.unit));
     const body=document.createDocumentFragment();
     for(const value of s.summary||[]){
       const tr=document.createElement('tr');
       for(const [i,v] of cells(value).entries()){
         const td=document.createElement('td');td.textContent=v;
+        const m=i===0?marks.get(value.name+'|'+value.unit):null;
+        if(m)for(const k of ['added','changed'])if(m[k]!=null)td.append(' ',badge(m[k],kinds[k]));
         if(i===0&&names.has(value.name+'|'+value.unit)){
           const tag=document.createElement('span');tag.className='wsr-tag';tag.textContent='추가';td.append(' ',tag);
         }
@@ -63,7 +119,7 @@
     }
     field('added').replaceChildren(delta);field('delta').hidden=!changes.length;
     field('excel').disabled=!s.hasExcel;field('print').disabled=!(s.summary||[]).length;
-    status((s.summary||[]).length?(changes.length?'':'직전 갱신 대비 추가된 품목이 없습니다.'):'출고 예정 발주가 없습니다.');
+    status((s.summary||[]).length?(tracked||changes.length?'':'직전 갱신 대비 추가된 품목이 없습니다.'):'출고 예정 발주가 없습니다.');
   }
   async function load(force=false){
     applyPermissions();if(!allowed()||!field('date')||(!force&&state.pending))return;
