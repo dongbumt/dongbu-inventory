@@ -55,6 +55,68 @@ async function client(browser,id,errors){
   return page;
 }
 const ready=page=>page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
+async function testTransactionQuery(page){
+  const panel=page.locator('#p-transactions');
+  const query=panel.getByRole('button',{name:'조건 조회',exact:true});
+  const type=panel.locator('#t-filter-type');
+  const rows=panel.locator('#t-body .txn-col-type');
+  store.rows=Array.from({length:39},(_,i)=>({
+    ...receipt,id:'qa-'+i,stockRowId:'row-'+i,date:'2026-12-15',lot:'LOT-'+i,
+    type:i<27?'출고':'입고',_isUser:true,
+    ...(i>=35?{_pdaRawRequestId:'raw-'+i,_pdaAction:'receive',_pdaRawBoxes:[{weight:20}]}:{})
+  }));
+  store.version++;
+  await page.evaluate(()=>DBMTInventorySync.check());
+  await panel.locator('#t-search-date').fill('2026-12-15');
+  await type.selectOption('출고');
+  await query.click();
+  await ready(page);
+  assert.deepEqual(await rows.allTextContents(),Array(27).fill('출고'));
+  await page.evaluate(()=>{_editProdId='qa-draft';});
+  await type.selectOption('입고');
+  assert.equal(await rows.count(),27,'Changing the draft alone does not submit it');
+  await query.click();
+  assert.deepEqual(await rows.allTextContents(),Array(12).fill('입고'),'An open production edit cannot block filtering');
+  await ready(page);
+  assert.equal(await page.evaluate(()=>_editProdId),'qa-draft');
+  assert.equal(await page.locator('#prod-note').inputValue(),'생산일보 작성 중');
+  await page.evaluate(()=>{_editProdId=null;});
+  store.failed=true;
+  await type.selectOption('출고');
+  await query.click();
+  await panel.locator('#t-search-status').getByText(/최신.*확인하지 못/).waitFor();
+  assert.deepEqual(await rows.allTextContents(),Array(27).fill('출고'));
+  store.failed=false;
+  // Hold one server check across two submissions and a newer, unsubmitted draft.
+  await page.evaluate(()=>{
+    const gate=new Promise(resolve=>{window.releaseCheck=resolve;});
+    window.sbRpc=async(name,args)=>{await gate;return testLedger(name,args);};
+  });
+  store.rows.push({...store.rows[27],id:'qa-new',lot:'LOT-new',stockRowId:'new'});
+  store.version++;
+  await query.click();
+  await type.selectOption('입고');
+  await query.click();
+  assert.deepEqual(await rows.allTextContents(),Array(12).fill('입고'));
+  await panel.locator('#t-search-lot').fill('LOT-new');
+  await page.evaluate(()=>releaseCheck());
+  await ready(page);
+  assert.deepEqual(await rows.allTextContents(),Array(13).fill('입고'));
+  assert.match(await panel.locator('#t-search-status').textContent(),/조회 버튼/);
+  await panel.locator('#t-search-lot').press('Enter');
+  await ready(page);
+  assert.equal(await panel.locator('#t-search-status').textContent(),'');
+  assert.deepEqual(await rows.allTextContents(),['입고']);
+  assert.equal(await panel.locator('#t-body .txn-col-lot').textContent(),'LOT-new');
+  await page.evaluate(()=>{transactionWritePending=true;});
+  await type.selectOption('출고');
+  await query.click();
+  assert.equal(await rows.count(),0);
+  assert.match(await panel.locator('#t-search-status').textContent(),/갱신 대기/);
+  await page.evaluate(()=>{transactionWritePending=false;window.dispatchEvent(new Event('online'));});
+  await ready(page);
+  assert.equal(await panel.locator('#t-search-status').textContent(),'');
+}
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
@@ -110,7 +172,8 @@ const ready=page=>page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
     assert.equal(store.writes,1);
     await stock.waitForFunction(()=>stockQuerySnapshot?.rows[0]?.stock===69);
     assert.equal(store.rows.length,2);
+    await testTransactionQuery(sale);
     assert.deepEqual(errors,[]);
-    console.log('PASS: two clients, automatic receipt and sale, focus, draft preservation, network recovery, conflict and retry',published||'local');
+    console.log('PASS: two clients, automatic receipt and sale, focus, draft preservation, network recovery, conflict, retry and transaction filtering',published||'local');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

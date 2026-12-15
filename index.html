@@ -8818,6 +8818,9 @@ function inventorySyncNotice(){
 
 // The active picker is shared by single/bulk outbound, transfers, production and work orders.
 function inventorySyncRefreshPicker(changed){
+  if(activePageId()==='p-transactions' && transactionListQueryActive && !inventoryRefreshPromise){
+    updateTransactionSearchStatus();
+  }
   const modal = document.getElementById('txn-stock-picker-modal');
   if(modal && !modal.classList.contains('hidden')){
     if(changed){
@@ -9456,12 +9459,27 @@ function refreshProductionList(){
 async function refreshInventoryData(menu, transactionFilters=null){
   if(!['transactions','stock','production'].includes(menu))return;
   if(typeof DBMTAuth!=='object'||!DBMTAuth.isPersonal()||!DBMTAuth.can(menu,'view')){toast('해당 메뉴의 조회 권한이 없습니다.');return;}
+  // Apply the submitted filters independently of the shared ledger request. A later
+  // sync redraw reads the latest applied filters, never the values of a pending draft.
+  if(menu==='transactions' && transactionFilters && globalThis.DBMTInventorySync && DBMTInventorySync.state()!=='off'){
+    transactionAppliedFilters = transactionFilters;
+    prepareTransactionList();
+    return DBMTInventorySync.check();
+  }
   if(localStorage.getItem(SUPABASE_ENABLED_KEY)!=='1'){toast('서버에 연결한 상태에서 새로고침해주세요.');return;}
   if(inventoryRefreshPromise){
     if(transactionFilters) toast('서버 자료를 불러오는 중입니다. 완료 후 다시 조회해주세요.');
     return inventoryRefreshPromise;
   }
-  const blocked=inventoryRefreshBlocked();if(blocked){toast(blocked);return;}
+  const blocked=inventoryRefreshBlocked();
+  if(blocked){
+    if(transactionFilters){
+      transactionAppliedFilters = transactionFilters;
+      prepareTransactionList();
+      setTransactionSearchStatus('현재 불러온 거래내역으로 조회했습니다. '+blocked);
+    }
+    toast(blocked);return;
+  }
   const token=DBMTAuth.getSessionToken(),revision=localCoreRevision;
   const buttons=[...document.querySelectorAll('#txn-refresh-btn, #stock-refresh-btn, #prod-refresh-btn, [data-txn-query]')];
   buttons.forEach(button=>{button.disabled=true;button.setAttribute('aria-busy','true');});
@@ -11623,7 +11641,13 @@ function setTransactionSearchStatus(message){
 function updateTransactionSearchStatus(){
   const filters = readTransactionSearchFilters();
   const changed = Object.keys(filters).some(key=>filters[key] !== (transactionAppliedFilters?.[key] ?? ''));
-  setTransactionSearchStatus(changed ? '조회 버튼을 누르면 변경한 조건으로 검색합니다.' : '');
+  const state = globalThis.DBMTInventorySync?.state();
+  const notice = {
+    checking:'최신 거래내역을 확인하고 있습니다.',
+    pending:'현재 불러온 거래내역을 표시합니다. 갱신 대기 중입니다.',
+    error:'최신 거래내역을 확인하지 못해 현재 불러온 자료만 표시합니다. 다시 조회해주세요.'
+  }[state];
+  setTransactionSearchStatus(changed ? '조회 버튼을 누르면 변경한 조건으로 검색합니다.' : notice || '');
 }
 
 function validateTransactionDateRange(){
