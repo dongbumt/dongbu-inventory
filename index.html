@@ -4090,7 +4090,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           </div>
           <div id="wo-source-rows"></div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;">
-            <span id="wo-add-source-wrap"><button id="wo-add-source" type="button" class="btn btn-secondary btn-sm" onclick="addWorkOrderSourceRow()">+ 원료육 추가</button></span>
+            <span id="wo-add-source-wrap"><button id="wo-add-source" type="button" class="btn btn-secondary btn-sm" onclick="addWorkOrderSourceRow()?.querySelector('.wo-stock-search')?.focus()">+ 원료육 추가</button></span>
             <span id="wo-input-total" style="font-size:12px;color:#555;">투입량 합계 0.00 KG</span>
           </div>
           <div id="wo-source-help" class="work-order-source-help">재고를 선택하면 중량·박스수가 입력됩니다. 실제 투입량으로 수정해주세요.</div>
@@ -9100,7 +9100,11 @@ function confirmTxnStockPicker(){
     if(targetInput.dataset?.pickerContext === 'workorder-input'){
       selectWorkOrderStock(stock.key,targetInput);
       closeTxnStockPicker(false);
-      requestAnimationFrame(()=>targetInput.closest('.wo-source-row')?.querySelector('.wo-input-weight')?.focus());
+      requestAnimationFrame(()=>{
+        const boxes=targetInput.closest('.wo-source-row')?.querySelector('.wo-input-box-count');
+        boxes?.focus();
+        boxes?.select();
+      });
       return;
     }
     if(targetInput.dataset?.pickerContext === 'production-input'){

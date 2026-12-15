@@ -19,7 +19,7 @@ async function checkWorkOrderStockChoices(page){
       {...base,key:'choice-a-dongbu',stockRowId:'source-a',stockLocation:'물류창고(동부축산)',proddate:'2026-10-01'},
       {...base,key:'choice-a-external',stockRowId:'source-a',stockLocation:'외부창고',proddate:'2026-10-01'},
       {...base,key:'choice-other',lot:'LOT-OTHER',proddate:'2026-10-04'}];
-    resetWorkOrderForm();addWorkOrderSourceRow();addWorkOrderSourceRow();
+    resetWorkOrderForm();
   });
   const row=i=>page.locator('#wo-source-rows .wo-source-row').nth(i);
   const shown=()=>page.evaluate(()=>txnStockPickerRows.map(stock=>stock.key));
@@ -27,8 +27,18 @@ async function checkWorkOrderStockChoices(page){
   async function pick(i,key){
     await open(i);const at=(await shown()).indexOf(key);assert.ok(at>=0,key+' must be selectable');
     await page.locator(`#tsp-result-body tr[data-tsp-index="${at}"]`).dblclick();
+    await row(i).locator('.wo-input-box-count:focus').waitFor();
   }
   await pick(0,'choice-a');
+  const add=page.locator('#wo-add-source');
+  await add.click();
+  await row(1).locator('.wo-stock-search:focus').waitFor();
+  await page.keyboard.type('LOT-100');
+  assert.equal(await row(1).locator('.wo-stock-search').inputValue(),'LOT-100');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await add.press('Enter');
+  await row(2).locator('.wo-stock-search:focus').waitFor();
   assert.equal(await row(0).locator('.wo-input-weight').inputValue(),'25.00');
   assert.equal(await row(0).locator('.wo-input-box-count').inputValue(),'2');
   await open(1);
@@ -182,6 +192,12 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     assert.equal(await page.locator('.wo-source-row:first-child .wo-stock-key').inputValue(),'raw-1');assert.equal(await page.locator('#wo-lot').inputValue(),'LOT-111');
     assert.equal(await primary.locator('.wo-input-weight').inputValue(),'100.00');
     assert.equal(await primary.locator('.wo-input-box-count').inputValue(),'12');
+    await primary.locator('.wo-input-box-count:focus').waitFor();
+    await page.keyboard.type('7');
+    assert.equal(await primary.locator('.wo-input-box-count').inputValue(),'7');
+    assert.equal(await primary.locator('.wo-input-weight').inputValue(),'100.00');
+    await page.keyboard.press('Tab');
+    await primary.locator('.wo-input-weight:focus').waitFor();
     assert.match(await primary.innerText(),/투입량\(KG\)/);assert.doesNotMatch(await primary.innerText(),/예정량/);
     const boxPosition=await primary.locator('.wo-input-box-count').boundingBox(),weightPosition=await primary.locator('.wo-input-weight').boundingBox();
     assert.ok(boxPosition.x<weightPosition.x,'Optional box input must precede the weight input');
@@ -195,6 +211,7 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     assert.equal(await primary.locator('.wo-input-weight').inputValue(),'155.00','Reselecting the same stock restores its current full quantity');
     assert.equal(await primary.locator('.wo-input-box-count').inputValue(),'15','Reselecting the same stock restores its current full box balance');
     await openStock();await page.locator('#tsp-search-lot').fill('444');await page.locator('#tsp-search-lot').press('Enter');
+    await primary.locator('.wo-input-box-count:focus').waitFor();
     assert.equal(await primary.locator('.wo-input-weight').inputValue(),'33.33');
     assert.equal(await primary.locator('.wo-input-box-count').inputValue(),'','Unknown box balance stays unrecorded');
     await openStock();await page.locator('#tsp-search-lot').fill('555');await page.locator('#tsp-search-lot').press('Enter');
