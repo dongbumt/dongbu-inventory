@@ -85,6 +85,7 @@
        (rights.prod ? !Array.isArray(data.prod) : data.prod!==null))throw Error('재고 조회 권한 또는 자료 형식이 바뀌었습니다.');
     const hadStock=stockSearchActivated && !stockSearchDirty && !stockRenderTimer;
     if(rights.stock){
+      global.transactionRegistrationTimes = data.transactionRegistrationTimes || {};
       userTransactions=data.transactions.map(row=>({...row,date:String(row.date||'').replaceAll('/','-')}));
       transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
       safeLocalStorageSet('dbmt_user_transactions',JSON.stringify(userTransactions),true);

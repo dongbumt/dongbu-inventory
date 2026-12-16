@@ -23,7 +23,13 @@ async function rpc(name,args){
     if(store.failed)throw Error('test offline');
     const revision=String(store.version),unchanged=args.p_revision===revision;
     if(!unchanged)store.loads++;
-    return {ok:true,revision,unchanged,transactions:unchanged?null:store.rows,prod:unchanged?null:[]};
+    return {ok:true,revision,unchanged,transactions:unchanged?null:store.rows,transactionRegistrationTimes:unchanged?null:store.times,prod:unchanged?null:[]};
+  }
+  if(name==='dbmt_erp_save_transactions'){
+    const corrected=args.p_rows.map(row=>({...row,_serverAudit:{savedAt:'2026-12-16T18:00:00Z'}}));
+    store.rows=store.rows.filter(row=>!corrected.some(edit=>edit.id===row.id)).concat(corrected);
+    store.version++;
+    return {ok:true,updatedRawReceipts:corrected};
   }
   if(name==='dbmt_erp_get_manual_split_stock')return {ok:true,rows:[]};
   if(name==='dbmt_erp_save_transactions_checked'){
@@ -117,6 +123,29 @@ async function testTransactionQuery(page){
   await ready(page);
   assert.equal(await panel.locator('#t-search-status').textContent(),'');
 }
+async function testRegistrationOrder(page){
+  const time=Date.parse('2026-12-15T10:00:00+09:00');
+  const row=(id,lot)=>({...receipt,id,lot,stockRowId:lot,date:'2026-12-15',type:'입고',_isUser:true});
+  store.rows=[{...row('tx_raw_qa','PDA'),_pdaRawRequestId:'qa',_pdaAction:'receive'},
+    row(time+1,'NEW'),row(time-1,'OLD')];
+  store.times={tx_raw_qa:time};store.version++;
+  await page.evaluate(()=>DBMTInventorySync.check());
+  const panel=page.locator('#p-transactions');
+  await panel.locator('#t-filter-type').selectOption('입고');
+  await panel.locator('#t-search-lot').fill('');
+  await panel.getByRole('button',{name:'조건 조회',exact:true}).click();
+  await ready(page);
+  const lots=()=>panel.locator('#t-body .txn-col-lot').allTextContents();
+  const expected=['NEW','PDA','OLD'];
+  assert.deepEqual(await lots(),expected);
+  const price=panel.locator('#t-body tr').nth(1).locator('input[type=number]');
+  await price.fill('5500');await price.press('Tab');
+  await page.waitForFunction(()=>!transactionWritePending&&userTransactions.some(t=>t.id==='tx_raw_qa'&&t.price===5500));
+  assert.equal(store.rows.at(-1).price,5500);
+  assert.deepEqual(await lots(),expected,'PDA correction keeps the original registration position');
+  await page.evaluate(()=>DBMTInventorySync.check());
+  assert.deepEqual(await lots(),expected,'Changed server order must not move a corrected receipt');
+}
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
@@ -173,6 +202,7 @@ async function testTransactionQuery(page){
     await stock.waitForFunction(()=>stockQuerySnapshot?.rows[0]?.stock===69);
     assert.equal(store.rows.length,2);
     await testTransactionQuery(sale);
+    await testRegistrationOrder(sale);
     assert.deepEqual(errors,[]);
     console.log('PASS: two clients, automatic receipt and sale, focus, draft preservation, network recovery, conflict, retry and transaction filtering',published||'local');
   }finally{await browser.close();}

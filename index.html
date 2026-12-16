@@ -9522,6 +9522,7 @@ async function refreshInventoryData(menu, transactionFilters=null){
       if((!hasTransactions&&(menu!=='production'||data.transactions!==null)) ||
          (!hasProduction&&(menu==='production'||data.prod!==null)))throw new Error('서버 자료 형식을 확인할 수 없습니다.');
       if(hasTransactions){
+        globalThis.transactionRegistrationTimes = data.transactionRegistrationTimes || {};
         userTransactions=data.transactions.map(row=>({...row,date:String(row.date||'').replace(/\//g,'-')}));
         transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
         safeLocalStorageSet('dbmt_user_transactions',JSON.stringify(userTransactions),true);
@@ -11781,6 +11782,18 @@ function getFilteredTransactions(sortDirection='desc'){
   const {exactDate,dateFrom,dateTo,ft} = filters;
   const productQ = filters.productQ.toLowerCase();
   const lotQ = filters.lotQ.toLowerCase();
+  // 서버가 제공하는 최초 처리 시각은 화면 정렬에만 사용한다. savedAt은 수정 시 바뀐다.
+  const serverTimes = globalThis.transactionRegistrationTimes || {};
+  const registrationTime = (t,id) => {
+    if(Number.isFinite(serverTimes[id])) return serverTimes[id];
+    // 수기·일괄입고·재고조정과 과거 생산 거래는 밀리초, 일괄출고와 생산은 36진수 시각을 쓴다.
+    const decimal = id.match(/^(?:tx_|stock_adjust_)?(\d{13}(?:\.\d+)?)(?:_|$)/);
+    if(decimal) return Number(decimal[1]);
+    const encoded = id.match(/^(?:tx_(?:prod_)?|boxbase_)([0-9a-z]{8})_/);
+    if(encoded) return parseInt(encoded[1],36);
+    return Date.parse(t._erpRawOutboundPostedAt || t.transferBatchSavedAt || t.registeredAt || t.createdAt || t.recordedAt) || 0;
+  };
+  const idOrder = new Intl.Collator('ko',{numeric:true});
   const rows=transactions.filter(t=>{
     const txnDate=String(t.date||'');
     return (!ft||t.type===ft)&&
@@ -11789,12 +11802,14 @@ function getFilteredTransactions(sortDirection='desc'){
       (!dateTo||txnDate<=dateTo)&&
       (!productQ||String(t.product||'').toLowerCase().includes(productQ))&&
       (!lotQ||String(t.lot||'').toLowerCase().includes(lotQ));
+  }).map(t=>{
+    const id = String(t.id ?? '');
+    return {t,id,date:String(t.date||''),time:registrationTime(t,id)};
   }).sort((a,b)=>{
-    const cmp = String(a.date||'').localeCompare(String(b.date||''));
-    if(cmp) return sortDirection === 'asc' ? cmp : -cmp;
-    const idCmp = String(a.id||'').localeCompare(String(b.id||''), 'ko', {numeric:true});
-    return sortDirection === 'asc' ? idCmp : -idCmp;
-  });
+    const cmp = a.date.localeCompare(b.date) || a.time-b.time ||
+      idOrder.compare(a.id,b.id) || a.id.localeCompare(b.id);
+    return sortDirection === 'asc' ? cmp : -cmp;
+  }).map(item=>item.t);
   return {rows, ...filters};
 }
 
@@ -17752,6 +17767,7 @@ async function compareSupabaseWithCurrentData(){
 }
 
 function applySupabasePayload(data){
+  globalThis.transactionRegistrationTimes = data.transactionRegistrationTimes || {};
   userTransactions = (data.transactions || []).map(t => ({
     ...t,
     date: String(t.date || '').replace(/\//g,'-')
@@ -24702,7 +24718,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer-save.js?v=20261211arrival1"></script>
 <script src="erp-raw-outbound-save.js?v=20261215sync1"></script>
 <script src="bulk-transfer.js?v=20261215sync1"></script>
-<script src="inventory-sync.js?v=20261215selection1"></script>
+<script src="inventory-sync.js?v=20261216txnorder1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="m02-auth.js?v=20261215dispatch1"></script>
 </body>

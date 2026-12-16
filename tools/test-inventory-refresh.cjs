@@ -59,7 +59,7 @@ const server=http.createServer((req,res)=>{
         calls.push(structuredClone(body));const remote=structuredClone(control.remote),prod=structuredClone(control.prod);
         if(control.hold){control.hold=false;await new Promise(resolve=>{control.release=resolve;});}
         else await new Promise(resolve=>setTimeout(resolve,control.delay));
-        if(control.fail)throw Error('QA refresh network error');return control.shape?{ok:true}:{ok:true,transactions:remote,prod};
+        if(control.fail)throw Error('QA refresh network error');return control.shape?{ok:true}:{ok:true,transactions:remote,prod,transactionRegistrationTimes:control.times};
       }
       function show(id){active=id;document.querySelectorAll('.tab-panel').forEach(el=>el.classList.toggle('active',el.id===id));}
       ${functions}
@@ -201,6 +201,44 @@ const server=http.createServer((req,res)=>{
     await transactionsPanel.getByRole('button',{name:/최근 15일/}).click();
     await rows.getByText('오늘 입고',{exact:true}).waitFor();
     assert.equal(await page.locator('#t-search-to').inputValue(),'2026-11-25','Recent-day search reads today at click time after a tab crosses midnight');
+
+    await page.evaluate(()=>{
+      const at=Date.parse('2026-11-25T09:00:00+09:00');
+      const entry=(id,product,fields={})=>({...seed,id,date:'2026-11-25',product,_isUser:true,...fields});
+      const box=n=>entry('tx_pda_'+n,'PDA',{type:'출고',_pdaRequestId:'batch',_pdaLabelId:'label-'+n});
+      control.times={tx_prod_label_qa:at+40,tx_pda_1:at+30,tx_pda_2:at+30,tx_raw_qa:at+10};
+      control.remote=[
+        entry('tx_raw_qa','원료육'),box(2),entry('tx_prod_label_qa','라벨'),
+        entry('tx_move_qa','이동',{transferBatchSavedAt:new Date(at+5).toISOString()}),
+        entry(at+100,'전날',{date:'2026-11-24'}),entry(at+20.25,'수기'),box(1),
+        entry('tx_'+(at+50).toString(36)+'_1_qa','일괄'),
+        entry('tx_prod_'+(at+25).toString(36)+'_1_qa_out_0','생산'),
+        entry('tx_rawout_qa','출고',{_erpRawOutboundPostedAt:new Date(at+15).toISOString()}),
+        entry(String(at+20.5),'입고'),entry('tx_pda_unknown','과거 기록')
+      ];
+      return runTransactionAllSearch();
+    });
+    const products=()=>rows.locator('.txn-col-product').allTextContents();
+    const expected=['일괄','라벨','PDA','생산','입고','수기','출고','원료육','이동','과거 기록','전날'];
+    assert.deepEqual(await products(),expected,'Date then registration time across transaction sources');
+    const ids=()=>page.evaluate(()=>getFilteredTransactions().rows.map(t=>t.id));
+    const before=await ids();
+    assert.deepEqual(await page.evaluate(()=>transactions.map(t=>t.id)),await page.evaluate(()=>control.remote.map(t=>t.id)),'Sorting never reorders stock data');
+    await page.evaluate(()=>{
+      control.remote.reverse();
+      for(const t of control.remote.filter(t=>['원료육','PDA'].includes(t.product))){
+        t.price=3300;t.note='수정';t._serverAudit={savedAt:'2026-11-26T00:00:00Z'};
+      }
+      return runTransactionSearch();
+    });
+    assert.deepEqual(await ids(),before,'Changed save times and server order cannot move transactions or swap ties');
+    assert.deepEqual(await products(),expected,'PDA grouping survives edits');
+    await transactionsPanel.getByRole('button',{name:'인쇄',exact:true}).click();
+    assert.match(await page.evaluate(()=>printed.table),/일괄[\s\S]*라벨[\s\S]*PDA[\s\S]*원료육[\s\S]*전날/);
+    await date.fill('2026-11-25');await exactSearch.click();
+    await page.waitForFunction(()=>inventoryRefreshPromise===null);
+    assert.deepEqual(await products(),expected.slice(0,-1));
+    console.log('PASS: registration order by date across manual, bulk, production, PDA and transfer rows, edits, grouping and print');
 
     for(const width of [1440,390]){await page.setViewportSize({width,height:900});for(const [id,buttonId] of [['p-transactions','txn-refresh-btn'],['p-stock','stock-refresh-btn'],['p-production','prod-refresh-btn']]){await page.evaluate(showId=>show(showId),id);const icon=page.locator('#'+buttonId);const bounds=await icon.boundingBox();assert(bounds.width===30&&bounds.height===30&&bounds.x>=0&&bounds.x+bounds.width<=width);assert(await icon.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0));await page.locator('#'+id+' .section-header').last().screenshot({path:path.join(artifacts,id+'-'+width+'.png')});}}
     assert.deepEqual(errors,[]);console.log('PASS: server-fresh date/condition searches, draft and result separation, duplicate lookup guard, failure preserving print/CSV, empty result, date rollover, and all three scoped refresh controls');console.log('Artifacts: '+artifacts);
