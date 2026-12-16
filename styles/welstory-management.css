@@ -35,6 +35,9 @@
 .ws-card .ws-empty{padding:20px 10px;text-align:center;color:#64748b}
 .ws-qty{font:inherit;color:#25587b;text-decoration:underline;text-underline-offset:3px;background:none;border:none;cursor:pointer;padding:4px}
 .ws-panel{border:1px solid var(--border);background:#fafafa;border-radius:7px;padding:12px;margin:12px 0}
+.ws-material{display:grid;gap:6px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--border);font-size:12px;color:#475569;overflow-wrap:anywhere}
+.ws-material small{font-size:12px}
+.ws-material-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:6px}
 .ws-edit-grid{grid-template-columns:minmax(0,2.4fr) repeat(2,minmax(0,1fr));align-items:start}
 .ws-sku-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 30px;gap:5px}
 .ws-sku-row button{font-size:15px;padding:3px}
@@ -55,4 +58,5 @@
 .ws-table-wrap td select{max-width:260px}
 @media(max-width:1000px){.ws-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-products{grid-column:1/-1}}
 @media(max-width:800px){.ws-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-filters>label:last-child{grid-column:1/-1}.ws-panel{padding:8px}.ws-table-wrap td select{max-width:160px}}
+@media(max-width:560px){.ws-material-row{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){.ws-sku-row{grid-template-columns:minmax(0,1fr) 30px}.ws-sku-row input{grid-column:1/-1}.ws-sku-row+.ws-sku-row{padding-top:6px;border-top:1px solid var(--border)}.ws-edit-grid{grid-template-columns:minmax(0,1fr)}}

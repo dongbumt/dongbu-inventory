@@ -277,7 +277,12 @@
       state.rows=result.specs||[];
       if(state.editing){
         const fresh=state.rows.find(row=>row.id===state.editing.id);
-        if(fresh)state.editing=fresh;else reset();
+        if(!fresh)reset();
+        else if(fresh.revision!==state.editing.revision){
+          // A Welstory material change must not give an older form the latest revision.
+          message('편집 중인 스펙이 변경되었습니다. 목록에서 수정을 다시 눌러 최신 내용을 확인해주세요.',true);
+          return;
+        }
       }
       message('');
     }catch(error){if(request===state.request)message(error.message||String(error),true);}
@@ -287,7 +292,7 @@
     if(state.saving||!can('update'))return;
     const row=state.rows.find(item=>item.id===id);
     if(!row)return;
-    state.editing={...row};
+    state.editing={...row};message('');
     fields.forEach(key=>{el(inputs[key]).value=key==='inner_packaging_spec'?(row[key]??row.packaging_spec??''):(row[key]??'');});
     setDistribution(row.distribution);
     setMaterial(row);

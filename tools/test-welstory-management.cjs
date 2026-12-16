@@ -336,6 +336,54 @@ async function checkStockDocuments(page,button,el){
   console.log('PASS: first domestic certificate, missing issue date, multiple imported bills of lading, and stale detail lookups.');
 }
 
+async function checkMaterialSettings(page,button,el){
+  const raw={id:'raw',kind:'원료육',name:'목전지',brand:'샘플브랜드',origin:'미국산',productCode:'QA-RAW'};
+  const data={...snapshot,products:[...snapshot.products,raw,{...raw,id:'old',isActive:false}],
+    specs:[specs[0],specs[2]].map(s=>({...s,revision:7,material_product_id:null,distribution:'삼성웰스토리',
+      inner_packaging_spec:'1kg 진공',outer_packaging_spec:'10팩',note:'기존 비고'}))};
+  await page.evaluate(data=>{window.remote=data;window.calls=[];return DBMTWelstoryManagement.load();},data);
+  await button('settings','spicy').click();
+  assert.equal(await button('save-material').count(),0);
+  assert(await el('sku').isEnabled(),'Welstory editors can set products without product spec edit rights');
+  await page.evaluate(()=>{specRights.update=true;return DBMTWelstoryManagement.load();});
+  await button('settings','spicy').click();
+  const material=el('material'),search=el('material-query');
+  await search.fill(raw.productCode);
+  assert.deepEqual(await material.locator('option').evaluateAll(os=>os.map(o=>o.value)),['','raw']);
+  await material.selectOption(raw.id);
+  await el('sku').selectOption('p2');await el('preset').fill('비고 초안');
+  await button('save-material').click();
+  const writes=()=>page.evaluate(()=>calls.filter(c=>c.name.startsWith('dbmt_erp_save_')));
+  const saved=await writes();
+  assert.deepEqual(saved.map(c=>c.name),['dbmt_erp_save_product_spec']);
+  const {p_record:record,p_id,p_revision}=saved[0].args;
+  assert.deepEqual([p_id,p_revision],['spicy',7]);
+  assert.deepEqual([record.material_product_id,record.material,record.brand,record.origin],[raw.id,raw.name,raw.brand,raw.origin]);
+  for(const key of ['trader','cutting_spec','inner_packaging_spec','price_kg','price_box','note'])assert.equal(record[key],data.specs[0][key]);
+  assert(!('stock_qty' in record),'unavailable stock quantities must not be overwritten');
+  assert.equal(await button('stock','spicy').textContent(),'65 kg');
+  const row=el('rows').locator('tr').filter({has:button('stock','spicy')});
+  assert.match(await row.locator('td:nth-child(3)').innerText(),/샘플브랜드 · 미국산/);
+  assert.equal(await el('sku').inputValue(),'p2');assert.equal(await el('preset').inputValue(),'비고 초안');
+  await search.fill('');await material.selectOption('p2');
+  await button('save-map').click();
+  assert.deepEqual((await writes()).map(c=>c.name),['dbmt_erp_save_product_spec','dbmt_erp_save_welstory_mapping_v3']);
+  assert.deepEqual(await page.evaluate(()=>[remote.specs[0].material_product_id,remote.specs[0].sales_product_id]),['raw','p2']);
+  assert.equal(await material.inputValue(),'p2','saving the product keeps a pending material choice');
+  await page.evaluate(()=>remote.specs[0].revision++);
+  await button('save-material').click();
+  assert.equal((await writes()).at(-1).args.p_revision,8);
+  assert.match(await el('message').innerText(),/충돌/);
+  assert.equal(await material.inputValue(),'p2');
+  assert.equal(await page.evaluate(()=>remote.specs[0].material_product_id),raw.id);
+  await page.evaluate(()=>DBMTWelstoryManagement.load());
+  await button('settings','unmapped').click();
+  await material.selectOption(raw.id);await button('save-material').click();
+  assert.deepEqual(await page.evaluate(()=>[remote.specs[1].material_product_id,remote.specs[1].sales_product_id]),['raw','']);
+  await page.evaluate(()=>{specRights.update=false;});
+  console.log('PASS: independent material and product saves, permissions, draft retention, unlinked specs and stale revisions.');
+}
+
 async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -347,13 +395,22 @@ async function browserCheck(){
     assert(section);await page.setContent(section);
     await page.evaluate(data=>{
       window.remote=data;window.session='a';window.rights={view:true,update:true};
-      window.DBMTAuth={isPersonal:()=>!!window.session,can:(menu,act)=>menu==='welstory_management'&&window.rights[act],getSessionToken:()=>window.session};
+      window.specRights={view:true,update:false};
+      window.DBMTAuth={isPersonal:()=>!!window.session,can:(menu,act)=>menu==='product_specs'?specRights[act]:
+        menu==='welstory_management'&&window.rights[act],getSessionToken:()=>window.session};
       window.activePageId=()=>'p-welstory-management';window.localCoreRevision=1;
       window.normalizeOriginName=value=>String(value||'').trim();
       window.confirm=()=>true;window.calls=[];
       window.sbRpc=async(name,args)=>{
         window.calls.push({name,args});
         if(name==='dbmt_erp_get_welstory_management')return structuredClone(window.remote);
+        if(name==='dbmt_erp_save_product_spec'){
+          const spec=remote.specs.find(s=>s.id===args.p_id);
+          if(!specRights.view||!specRights.update)throw Error('권한 없음');
+          if(args.p_revision!==spec.revision)throw Error('충돌');
+          Object.assign(spec,args.p_record,{revision:spec.revision+1});
+          return {ok:true,spec:structuredClone(spec)};
+        }
         const s=window.remote.specs.find(s=>s.id===args.p_spec_id);
         if(name==='dbmt_erp_save_welstory_mapping_v3'){
           if(args.p_revision!==s.mapping_revision)throw Error('충돌');
@@ -373,6 +430,7 @@ async function browserCheck(){
     const el=name=>page.locator('[data-ws-el="'+name+'"]');
     await checkStockDocuments(page,button,el);
     await checkDeliverySelection(page,button,el);
+    await checkMaterialSettings(page,button,el);
     const initial=structuredClone(sharedSnapshot);
     initial.specs[1].presets=['빈쿨룸'];
     initial.specs[1].aliases=[];

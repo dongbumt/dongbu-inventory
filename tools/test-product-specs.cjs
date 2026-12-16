@@ -216,6 +216,10 @@ const pickerFunctions=['htmlEscape',...pickerNames].map(name=>{const m=markup.ma
     await page.locator('#spec-save').click();
     assert.match(await page.locator('#spec-message').textContent(),/다른 사용자/);
     assert.equal(await page.locator('#spec-note').inputValue(),'수정한 비고');
+    await page.evaluate(()=>DBMTProductSpecs.init());
+    assert.match(await page.locator('#spec-message').textContent(),/편집 중인 스펙이 변경/);
+    await page.locator('#spec-save').click();
+    assert.match(await page.locator('#spec-message').textContent(),/다른 사용자/,'reopening the page cannot upgrade an outdated form revision');
     await page.evaluate(()=>{qaFailure=true;DBMTProductSpecs.reset();});
     await page.locator('#spec-trader').fill('실패 보존');
     await page.evaluate(()=>DBMTProductSpecs.selectMaterial('p3'));
