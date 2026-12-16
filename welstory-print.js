@@ -12,8 +12,7 @@
       (detail ? '<small>' + escape(detail) + '</small>' : '') + '</td>';
   }
 
-  function renderRow({spec, usage, stock, stockRows, wholeItemStock, sharedStock}, productNames){
-    const names = spec.sales_products.map(item => productNames.get(item.id) || item.name || '—');
+  function renderRow({spec, productNames, usage, stock, stockRows, wholeItemStock, sharedStock}){
     const prices = [];
     if(spec.price_kg != null) prices.push(numberWithUnit(spec.price_kg, '원/kg'));
     if(spec.price_box != null) prices.push(numberWithUnit(spec.price_box, '원/BOX'));
@@ -22,7 +21,7 @@
     return '<tr>' +
       cell(spec.trader) +
       cell(spec.material, [spec.brand, spec.origin].filter(Boolean).join(' · ')) +
-      cell(names.join('\n')) +
+      cell(productNames.join('\n')) +
       cell(spec.cutting_spec, [spec.inner_packaging_spec, spec.outer_packaging_spec].filter(Boolean).join(' / ')) +
       cell(prices.join('\n'), '', true) +
       cell(numberWithUnit(spec.monthly_usage, ' kg'), '', true) +
@@ -31,8 +30,7 @@
         sharedStock ? '공유 재고 포함' : ''].filter(Boolean).join('\n'), true) + '</tr>';
   }
 
-  function printDocument(rows, {asOf, period, products = []}){
-    const productNames = new Map(products.map(p => [String(p.id), p.name]));
+  function printDocument(rows, {asOf, period}){
     const columns = [
       ['거래처',12], ['원재료',13], ['제품명',13], ['세절·포장 스펙',20], ['단가',11],
       ['예상월사용량',10], ['평균 월사용량',11], ['현재 비축재고',10]
@@ -60,7 +58,7 @@
       <p>${escape([asOf && '기준일 ' + asOf, period, format.format(rows.length) + '개 스펙'].filter(Boolean).join(' · '))}</p></header>
       <table><colgroup>${columns.map(([,width]) => '<col style="width:' + width + '%">').join('')}</colgroup>
       <thead><tr>${columns.map(([label]) => '<th scope="col">' + label + '</th>').join('')}</tr></thead>
-      <tbody>${rows.map(row => renderRow(row, productNames)).join('')}</tbody></table></body></html>`;
+      <tbody>${rows.map(renderRow).join('')}</tbody></table></body></html>`;
   }
 
   async function print(rows, options={}){

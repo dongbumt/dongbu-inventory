@@ -216,8 +216,11 @@ async function checkDeliverySelection(page,button,el){
   assert.deepEqual((await clients()).sort(),[first,first,third].sort(),'an ordinary refresh preserves exclusions');
   await openChoices();await button('traders-none').click();
   assert.deepEqual(await clients(),[]);
+  assert.equal(await el('rows').locator('td.ws-empty').getAttribute('colspan'),'10');
   assert(await button('print').isDisabled(),'an empty selection cannot print');
   await openChoices();await choice(first).check();await choice(third).check();await closeChoices();
+  await el('query').fill(product.name);
+  assert.deepEqual(await clients(),[first,first],'search includes the current name even after a product was renamed');
   await el('query').fill('제육');
   assert.deepEqual((await clients()).sort(),[first,third].sort(),'search intersects the selected clients');
   await el('rep').selectOption('가상담당');
@@ -232,25 +235,21 @@ async function checkDeliverySelection(page,button,el){
       return popup;
     };
   });
+  assert.deepEqual(await page.locator('.ws-overview thead th').allTextContents(),
+    ['거래처','영업담당','원재료','제품명','세절·포장 스펙','단가','예상월사용량','평균 월사용량','현재 비축재고','관리']);
   const screenRows=await el('rows').locator('tr').evaluateAll(rows=>rows.map(row=>
-    [row.cells[0].textContent,row.cells[2].querySelector('strong').textContent]));
+    [row.cells[0].textContent,row.cells[2].innerText.trim(),row.cells[3].innerText]));
   const [printPage]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
   try{
     await printPage.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
-    assert.deepEqual((await el('rows').locator('..').locator('thead th').allTextContents()).slice(0,3),
-      ['거래처','영업담당','품목']);
     assert.deepEqual(await printPage.locator('thead th').allTextContents(),
       ['거래처','원재료','제품명','세절·포장 스펙','단가','예상월사용량','평균 월사용량','현재 비축재고']);
     assert.doesNotMatch(await printPage.locator('body').innerText(),/가상담당|서부담당|변경 전 이름/);
     const printed=await printPage.locator('tbody tr').evaluateAll(rows=>rows.map(row=>
       Array.from(row.cells,cell=>cell.innerText)));
-    assert.equal(printed.length,screenRows.length);
-    screenRows.forEach(([client,item],index)=>{
-      assert.equal(printed[index][0],client,'client text, including markup characters, prints literally');
-      assert(printed[index][1].includes(item),'material and order match the filtered overview');
-    });
+    assert.deepEqual(printed.map(row=>row.slice(0,3)),screenRows,'trader, material details and product names match the filtered overview');
     const spicy=printed.find(row=>row[0]===first);
-    assert.match(spicy[1],/가상브랜드 · 미국산/);
+    assert.equal(spicy[1],specs[0].material+'\n가상브랜드 · 미국산');
     assert.equal(spicy[2],product.name,'use the current product name');
     assert.equal(printed.find(row=>row[0]===third)[2],'기존 <제육> & 갈비','retain the saved name for a missing product');
     assert.match(spicy[4],/6,000/);assert.match(spicy[4],/60,000/);
@@ -263,6 +262,7 @@ async function checkDeliverySelection(page,button,el){
   await openChoices();await button('traders-all').click();await closeChoices();await el('query').fill('');
   assert.deepEqual((await clients()).sort(),[first,first,second,third].sort());
   await el('query').fill('큐브');
+  assert.equal(await el('rows').locator('td:nth-child(4)').innerText(),'—');
   const [unlinked]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
   try{
     await unlinked.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
@@ -481,6 +481,7 @@ async function browserCheck(){
     assert.equal(await button('stock','rib').textContent(),'84 kg');
     assert.match(await el('rows').textContent(),/2개 품목 합계/);
     await el('query').fill('원물 돈등심');assert.equal(await button('stock','rib').count(),1);
+    assert.equal(await el('rows').locator('td:nth-child(4)').innerText(),'가공 돈등심\n원물 돈등심');
     const [preview]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
     try{
       await preview.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');

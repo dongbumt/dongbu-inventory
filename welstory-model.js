@@ -170,11 +170,13 @@
 
   function report(data,month,today=koreaDate()){
     const period=usagePeriod(month,today),actualMonth=period.end.slice(0,7);
+    const nameById=new Map(data.products.map(p=>[String(p.id),p.name]));
     const bySpec=new Map(),wholeByProduct=new Map();
     for(const spec of data.specs){
+      const productNames=spec.sales_products.map(item=>nameById.get(item.id)||item.name||'—');
       const wholeItemStock=Boolean(spec.sales_products.length&&!spec.presets.length);
       const usage={monthly:null,mode:'none',start:'',end:period.end,days:0,total:0,rows:[]};
-      const line={spec,wholeItemStock,sharedStock:false,stock:0,sales:0,stockRows:[],saleRows:[],usage};
+      const line={spec,productNames,wholeItemStock,sharedStock:false,stock:0,sales:0,stockRows:[],saleRows:[],usage};
       bySpec.set(String(spec.id),line);
       if(wholeItemStock)for(const {id} of spec.sales_products){
         if(!wholeByProduct.has(id))wholeByProduct.set(id,[]);
