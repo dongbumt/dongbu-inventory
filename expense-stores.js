@@ -6,7 +6,7 @@
   const options=document.getElementById('exp-store-options');
   const toggle=document.getElementById('exp-store-toggle');
   const status=document.getElementById('exp-store-status');
-  const state={token:'',excluded:new Set(),loaded:false,loading:false,saving:false,opened:false,error:'',request:0};
+  const state={token:'',excluded:new Set(),loaded:false,loading:false,saving:false,reloadAfterHide:false,opened:false,error:'',request:0};
   const can=action=>Boolean(window.DBMTAuth?.isPersonal()&&DBMTAuth.can('expenses',action));
   const normalize=value=>String(value??'').normalize('NFKC').toLocaleLowerCase('ko-KR').trim();
   function close(){
@@ -16,7 +16,7 @@
   function applyPermissions(){
     const token=window.DBMTAuth?.getSessionToken()||'';
     if(token!==state.token||!can('view')){
-      state.token=token;state.excluded=new Set();state.loaded=false;state.loading=false;state.saving=false;state.error='';state.request++;
+      state.token=token;state.excluded=new Set();state.loaded=false;state.loading=false;state.saving=false;state.reloadAfterHide=false;state.error='';state.request++;
       close();options.replaceChildren();status.textContent='';
     }
     if(state.opened)render();
@@ -55,7 +55,9 @@
   }
   async function load(){
     applyPermissions();
-    if(!can('view')||state.loading||state.saving)return;
+    if(!can('view'))return;
+    // A post-save refresh supersedes older reads, but must let a pending hide finish.
+    if(state.saving){state.reloadAfterHide=true;return;}
     const token=state.token,request=++state.request;
     state.loading=true;state.error='';render();
     try{
@@ -82,7 +84,13 @@
       state.excluded=new Set(result.stores||[]);
       if(typeof toast==='function')toast('구매처 후보를 삭제했습니다.');
     }catch(error){if(request===state.request)state.error=error.message||String(error);}
-    finally{if(request===state.request){state.saving=false;render();}}
+    finally{
+      if(request===state.request){
+        state.saving=false;
+        if(state.reloadAfterHide){state.reloadAfterHide=false;load();}
+        else render();
+      }
+    }
   }
   input.addEventListener('focus',open);
   input.addEventListener('click',open);

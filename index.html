@@ -21877,7 +21877,7 @@ let _editExpId = null;
 
 function saveExpenses(){
   localStorage.setItem('dbmt_expenses', JSON.stringify(expenseList));
-  gsSaveAppData();
+  return gsSaveAppData();
 }
 
 function expSetThisMonth(){
@@ -21927,7 +21927,7 @@ function clearExpenseForm(){
   if(btn) btn.textContent = '+ 추가';
 }
 
-function addExpense(){
+async function addExpense(){
   const date     = document.getElementById('exp-date').value;
   const paytype  = document.getElementById('exp-paytype').value;
   const storetype= document.getElementById('exp-storetype').value;
@@ -21968,10 +21968,14 @@ function addExpense(){
       refId:String(expense.id)
     });
   }
-  saveExpenses();
-  updateExpStoreList();
+  const token = window.DBMTAuth?.getSessionToken();
+  const pending = saveExpenses();
   clearExpenseForm();
   renderExpenses();
+  // The server updates hidden suggestions in the same transaction as the expense.
+  try { await pending; } catch { return; } // gsSaveAppData reports the sync failure.
+  if(token !== window.DBMTAuth?.getSessionToken()) return;
+  updateExpStoreList();
   toast(wasEditing ? '지출 내역 수정 완료!' : '지출 내역 추가 완료!');
 }
 
@@ -24672,7 +24676,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-dispatch.js?v=20261216changes1"></script>
 <script src="welstory-delivery-model.js?v=20261204weekend"></script>
 <script src="welstory-deliveries.js?v=20261204weekend"></script>
-<script src="expense-stores.js?v=20261013store1"></script>
+<script src="expense-stores.js?v=20261216store1"></script>
 <script src="shiplog-print.js?v=20261015fit2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>

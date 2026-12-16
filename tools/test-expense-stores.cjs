@@ -13,30 +13,51 @@ const root=path.resolve(__dirname,'..');
     await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="ko"><main class="main"></main></html>'}));
     await page.goto('http://expense.test/');
     const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-    await page.evaluate(markup=>{
-      const template=document.createElement('template');template.innerHTML=markup;
-      const panel=template.content.querySelector('#p-expense');panel.classList.add('active');
-      document.querySelector('main').append(panel);
-    },html);
-    for(const file of ['styles/main.css','styles/expense-stores.css'])await page.addStyleTag({content:fs.readFileSync(path.join(root,file),'utf8')});
-    await page.addScriptTag({content:`
-      var today='2026-10-13',qaToken='qa-session',qaRights={view:true,delete:true},qaHidden=['이미 삭제한 구매처'],qaCalls=[],qaSaves=[],qaFailure=false,qaDelay=false,qaRelease;
-      var DBMTAuth={isPersonal:()=>!!qaToken,can:(_,action)=>qaRights[action],getSessionToken:()=>qaToken};
-      function gsSaveAppData(){qaSaves.push(structuredClone(expenseList));}
-      function toast(){} function renderExpenses(){} function normalizeExpenseCategory(value){return value;}
-      function queueAppDataChangeDetail(){} function dataChangeDateLabel(value){return value;}
-      async function sbRpc(name,params){
-        qaCalls.push({name,params});
-        if(qaDelay)await new Promise(resolve=>{qaRelease=resolve;});
-        if(qaFailure)throw new Error('QA 저장 오류');
-        if(name==='dbmt_erp_hide_expense_store')qaHidden=[...new Set([...qaHidden,params.p_store])];
-        return {ok:true,stores:structuredClone(qaHidden)};
-      }
-      localStorage.setItem('dbmt_expenses',JSON.stringify(['쿠팡',' 쿠팡 ','천공(중국집)','테스트 "특수<&>','이미 삭제한 구매처',''].map((store,index)=>({id:index+1,date:today,store,item:'기존 지출',amount:1000,category:'식대'}))));
-    `});
-    await page.addScriptTag({content:html.slice(html.indexOf('let expenseList ='),html.indexOf('const EXP_PAY_COLORS ='))});
-    await page.addScriptTag({content:fs.readFileSync(path.join(root,'expense-stores.js'),'utf8')});
-    await page.evaluate(()=>{clearExpenseForm();return DBMTExpenseStores.load();});
+    async function mountPanel(){
+      await page.evaluate(markup=>{
+        const template=document.createElement('template');template.innerHTML=markup;
+        const panel=template.content.querySelector('#p-expense');panel.classList.add('active');
+        document.querySelector('main').append(panel);
+      },html);
+      for(const file of ['styles/main.css','styles/expense-stores.css'])await page.addStyleTag({content:fs.readFileSync(path.join(root,file),'utf8')});
+      await page.addScriptTag({content:`
+        var today='2026-10-13',qaToken='qa-session',qaRights={view:true,delete:true},qaHidden=['이미 삭제한 구매처'],qaCalls=[],qaSaves=[],qaFailure=false,qaDelay=false,qaRelease;
+        var DBMTAuth={isPersonal:()=>!!qaToken,can:(_,action)=>qaRights[action],getSessionToken:()=>qaToken};
+        var qaBlockSave=false,qaFinishSave,qaSaveFailure=false,qaPrevious;
+        async function gsSaveAppData(){
+          const rows=structuredClone(expenseList);
+          if(qaBlockSave)await new Promise(resolve=>{qaFinishSave=resolve;});
+          if(qaSaveFailure)throw new Error('QA 지출 저장 오류');
+          for(const row of rows){
+            if(row.store&&!qaPrevious.some(old=>old.id===row.id&&old.store.trim()===row.store.trim()))
+              qaHidden=qaHidden.filter(name=>name!==row.store.trim());
+          }
+          qaPrevious=rows;qaSaves.push(rows);
+          localStorage.setItem('qaHidden',JSON.stringify(qaHidden));
+        }
+        function toast(){} function renderExpenses(){} function normalizeExpenseCategory(value){return value;}
+        function queueAppDataChangeDetail(){} function dataChangeDateLabel(value){return value;}
+        async function sbRpc(name,params){
+          qaCalls.push({name,params});
+          const snapshot=structuredClone(qaHidden);
+          if(qaDelay)await new Promise(resolve=>{qaRelease=resolve;});
+          if(qaFailure)throw new Error('QA 저장 오류');
+          if(name==='dbmt_erp_get_expense_store_exclusions')return {ok:true,stores:snapshot};
+          if(name==='dbmt_erp_hide_expense_store'){
+            qaHidden=[...new Set([...qaHidden,params.p_store])];
+            localStorage.setItem('qaHidden',JSON.stringify(qaHidden));
+          }
+          return {ok:true,stores:structuredClone(qaHidden)};
+        }
+        if(!localStorage.getItem('dbmt_expenses'))localStorage.setItem('dbmt_expenses',JSON.stringify(['쿠팡',' 쿠팡 ','천공(중국집)','테스트 "특수<&>','이미 삭제한 구매처',''].map((store,index)=>({id:index+1,date:today,store,item:'기존 지출',amount:1000,category:'식대'}))));
+        qaPrevious=JSON.parse(localStorage.getItem('dbmt_expenses'));
+        qaHidden=JSON.parse(localStorage.getItem('qaHidden'))||qaHidden;
+      `});
+      await page.addScriptTag({content:html.slice(html.indexOf('let expenseList ='),html.indexOf('const EXP_PAY_COLORS ='))});
+      await page.addScriptTag({content:fs.readFileSync(path.join(root,'expense-stores.js'),'utf8')});
+      await page.evaluate(()=>{clearExpenseForm();return DBMTExpenseStores.load();});
+    }
+    await mountPanel();
     const before=await page.evaluate(()=>structuredClone(expenseList));
     const input=page.locator('#exp-store'),popup=page.locator('#exp-store-popup');
     const names=()=>page.locator('.exp-store-select').allTextContents();
@@ -71,12 +92,50 @@ const root=path.resolve(__dirname,'..');
     await page.evaluate(()=>{qaFailure=false;});
     await page.getByRole('button',{name:'다시 불러오기'}).click();
     await page.waitForFunction(()=>!document.getElementById('exp-store-status').textContent.includes('QA 저장 오류'));
-    await input.fill('쿠팡');
+    await page.evaluate(()=>{qaBlockSave=true;qaDelay=true;});
+    const stale=page.evaluate(()=>DBMTExpenseStores.load());
+    await page.waitForFunction(()=>typeof qaRelease==='function');
+    await page.evaluate(()=>{qaDelay=false;});
+    await input.fill('  쿠팡  ');
     await page.locator('#exp-item').fill('다시 구매');await page.locator('#exp-amount').fill('2000');
     await page.locator('#exp-add-btn').click();
     assert.equal(await page.evaluate(()=>expenseList.at(-1).store),'쿠팡','A removed candidate can still be entered manually');
-    await input.fill('');
-    assert.equal((await names()).includes('쿠팡'),false,'Later expense saves cannot resurrect an excluded candidate');
+    await input.click();
+    assert.equal((await names()).includes('쿠팡'),false,'A pending save cannot restore a deleted candidate');
+    await page.evaluate(()=>{qaBlockSave=false;qaFinishSave();});
+    await page.locator('.exp-store-select[data-store="쿠팡"]').waitFor({timeout:3000});
+    await page.evaluate(()=>qaRelease());await stale;
+    assert.equal((await names()).filter(name=>name==='쿠팡').length,1,'A late response must not hide the saved candidate');
+    await input.fill('신규구매처');await page.locator('#exp-item').fill('신규');await page.locator('#exp-amount').fill('3300');
+    await page.locator('#exp-add-btn').click();await input.click();
+    assert.ok((await names()).includes('신규구매처'),'A new name is available on the next expense');
+    await page.reload();await mountPanel();await input.click();
+    assert.ok((await names()).includes('신규구매처')&&(await names()).includes('쿠팡'),'New and re-entered stores survive page reload');
+    assert.ok(!(await names()).includes('이미 삭제한 구매처'),'Other deleted candidates remain hidden');
+    await page.getByRole('button',{name:'쿠팡 후보 삭제',exact:true}).click();
+    await page.evaluate(()=>editExpense(1));
+    await page.locator('#exp-note').fill('메모만 수정');await page.locator('#exp-add-btn').click();await input.click();
+    assert.ok(!(await names()).includes('쿠팡'),'A memo-only change respects the most recent deletion');
+    await page.evaluate(()=>editExpense(expenseList.at(-1).id));
+    await input.fill('쿠팡');await page.locator('#exp-add-btn').click();await input.click();
+    assert.equal((await names()).filter(name=>name==='쿠팡').length,1,'Changing the store restores the typed name exactly once');
+    await page.evaluate(()=>{qaSaveFailure=true;});
+    await input.fill('이미 삭제한 구매처');await page.locator('#exp-item').fill('실패');await page.locator('#exp-amount').fill('2700');
+    await page.locator('#exp-add-btn').click();await input.click();
+    assert.ok(!(await names()).includes('이미 삭제한 구매처'),'A failed save cannot restore a hidden name');
+    await page.evaluate(()=>{qaSaveFailure=false;qaDelay=true;});
+    await page.getByRole('button',{name:'쿠팡 후보 삭제',exact:true}).click();
+    await page.waitForFunction(()=>typeof qaRelease==='function');
+    await page.evaluate(()=>{qaDelay=false;});
+    const reads=()=>page.evaluate(()=>qaCalls.filter(call=>call.name==='dbmt_erp_get_expense_store_exclusions').length);
+    const priorReads=await reads();
+    await input.fill('새 구매처');await page.locator('#exp-item').fill('추가');await page.locator('#exp-amount').fill('3200');
+    await page.locator('#exp-add-btn').click();
+    assert.equal(await reads(),priorReads,'Refresh waits for a pending deletion');
+    await page.evaluate(()=>{qaRelease();qaRelease=null;});
+    assert.equal(await reads(),priorReads+1,'Refresh resumes when deletion completes');
+    await input.click();
+    assert.ok(!(await names()).includes('쿠팡')&&(await names()).includes('새 구매처'));
     await page.evaluate(()=>{qaRights.delete=false;DBMTExpenseStores.applyPermissions();});
     assert.equal(await page.locator('.exp-store-delete').count(),0,'Read-only users cannot delete candidates');
     await input.fill('천공');await page.locator('.exp-store-select').click();
@@ -95,7 +154,7 @@ const root=path.resolve(__dirname,'..');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Mobile picker stays within the page');
     await page.locator('#p-expense .card-title').first().click();assert.equal(await popup.isVisible(),false,'Clicking outside closes the list');
     assert.deepEqual(errors,[]);
-    console.log('PASS: expense candidate search/select/delete, durable exclusions, no expense history changes, save failure, manual entry, permissions, logout race, keyboard and mobile layout');
+    console.log('PASS: expense candidate search/select/delete, new and re-entered stores, reload, memo and store edits, late reads, failed saves, permissions, logout race, keyboard and mobile layout');
     console.log('Screenshot: '+path.join(os.tmpdir(),'dbmt-expense-stores-qa.png'));
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
