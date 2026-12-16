@@ -609,6 +609,38 @@ async function testProductionDefaultList(page) {
   console.log('PASS: production list opens with today automatically, preserves explicit date/all/keyword queries, normalizes historical dates and shows an empty-result message');
 }
 
+async function testProductionWorkOrder(page) {
+  await page.evaluate(common=>{
+    document.getElementById('p-production').classList.add('active');
+    document.getElementById('prod-filter-date').value='';
+    const job=(id,job_no,date='2026/09/13')=>({
+      id,date,job_no,_isUser:true,inputs:[],outputs:[{...common,qty:10,amount:60000,lot:id}]
+    });
+    userProdEntries=[job('prior','99','2026/9/12'),job('two-a','2'),{...job('ten'),key:['2026/09/13','10']},
+      job('two-b',2,'2026-09-13'),{...job('nine'),jobNo:'9'},job('legacy'),job('first','1')];
+    userTransactions=[];invalidateStockMap();
+    renderProduction();
+  },common);
+  const order=()=>page.evaluate(()=>getFilteredProductionEntries().entries.map(e=>e.id));
+  const expected=['ten','nine','two-b','two-a','legacy','first','prior'];
+  assert.deepEqual(await order(),expected,'Work date first, numeric job number second, permanent ID for ties');
+  const labels=()=>page.locator('#prod-body td[rowspan] span:first-of-type').allTextContents();
+  assert.deepEqual(await labels(),['작업10','작업9','작업2','작업2','작업','작업1','작업99']);
+  for(const id of ['nine','two-b','legacy']){
+    await page.locator('#prod-body tr.subtotal-row').nth(expected.indexOf(id)).getByText('수정',{exact:true}).click();
+    await page.locator('#prod-note').fill('비고 수정 '+id);
+    await page.evaluate(()=>saveProdEntry());
+    assert.equal(await page.evaluate(()=>saveCalls.at(-1).entry.note),'비고 수정 '+id);
+    assert.deepEqual(await order(),expected,'Saving an edit must not move the entry');
+  }
+  await page.evaluate(()=>{userProdEntries.reverse();renderProduction();});
+  assert.deepEqual(await order(),expected,'A different server response order must not move tied jobs');
+  assert.deepEqual(await page.evaluate(()=>getFilteredProductionEntries('asc').entries.map(e=>e.id)),[...expected].reverse());
+  await page.evaluate(()=>{document.getElementById('prod-filter-date').value='2026-09-13';renderProduction();});
+  assert.deepEqual(await order(),expected.slice(0,-1));
+  console.log('PASS: newest work first, stable numeric job order across edits, duplicate numbers, reload, exact-date and ascending queries');
+}
+
 async function testCompletedPdaProductionNotes(page) {
   const printed = {...common, stockRowId:'qa-note-stock', qty:40, boxCount:2, amount:240000, note:'', samsung:null,
     productCode:'PRINTED', brand:'printed brand', factoryNo:'printed factory', nationalPartCode:'430430', nationalPartName:'사태', taxType:'면세', grade:'',
@@ -800,6 +832,7 @@ async function testBrowser() {
     await testCompletedPdaProductionNotes(page);
     await testTransactionFlows(page, artifacts);
     await testProductionDefaultList(page);
+    await testProductionWorkOrder(page);
     assert.deepEqual(errors, []);
     console.log('PASS: real production DOM, automatic IDs, row notes, save/reopen/reorder, outbound history retention, reuse linkage, legacy metadata preservation and Samsung controls removal');
     console.log('Artifacts: ' + artifacts);

@@ -13041,6 +13041,11 @@ function updateLabelProductionNotice(entry=null){
   if(notice) notice.hidden = !entry?._labelCompletion;
 }
 
+function getProdJobNo(entry){
+  const keyNo = Array.isArray(entry.key) ? entry.key[1] : null;
+  return String(entry.job_no ?? entry.jobNo ?? keyNo ?? '').trim();
+}
+
 function openEditProdEntry(id){
   const entry=userProdEntries.find(e=>String(e.id)===String(id));
   if(!entry)return;
@@ -13050,7 +13055,7 @@ function openEditProdEntry(id){
   showPage('p-production',document.getElementById('nav-production'));
   _editProdId=id;
   document.getElementById('prod-date').value  =(entry.date||'').replace(/\//g,'-');
-  document.getElementById('prod-job-no').value=entry.job_no||'1';
+  document.getElementById('prod-job-no').value=getProdJobNo(entry)||'1';
   const noteEl = document.getElementById('prod-note');
   if(noteEl) noteEl.value = getProdEntryNote(entry);
   const jobTypeEl = document.getElementById('prod-job-type');
@@ -13141,7 +13146,7 @@ function autoSetJobNo(){
   const allProd = [...EXCEL_PROD, ...userProdEntries];
   const sameDay = allProd.filter(e => normProdDate(e.date) === dateVal);
   const maxNo = sameDay.reduce((mx, e) => {
-    const n = parseInt(e.job_no) || 0;
+    const n = parseInt(getProdJobNo(e), 10) || 0;
     return n > mx ? n : mx;
   }, 0);
   jobNoEl.value = String(maxNo + 1);
@@ -13305,17 +13310,21 @@ function getFilteredProductionEntries(sortDirection='desc'){
   const filterTo = document.getElementById('prod-filter-to')?.value || '';
   const productQ = (document.getElementById('prod-filter-product')?.value || '').toLowerCase().trim();
   const lotQ = (document.getElementById('prod-filter-lot')?.value || '').toLowerCase().trim();
-  const allProd = [...EXCEL_PROD, ...userProdEntries];
-  allProd.sort((a,b)=>{
-    const cmp = normProdDate(a.date).localeCompare(normProdDate(b.date));
-    return sortDirection === 'asc' ? cmp : -cmp;
-  });
-  const entries = allProd.filter(e=>{
+  const entries = [...EXCEL_PROD, ...userProdEntries].filter(e=>{
     const d = normProdDate(e.date);
     if(exactDate && d !== exactDate) return false;
     if(filterFrom && d < filterFrom) return false;
     if(filterTo && d > filterTo) return false;
     return productionMatchesSearch(e, productQ, lotQ);
+  });
+  // 수정 저장이나 서버 재조회로 배열 순서가 바뀌어도 같은 작업은 같은 위치에 표시한다.
+  const jobOrder = new Intl.Collator('ko', {numeric:true});
+  const sortNo = entry => getProdJobNo(entry) || '1'; // 작업번호가 없는 과거 자료는 수정 폼과 동일한 기본값 사용
+  entries.sort((a,b)=>{
+    const cmp = normProdDate(a.date).localeCompare(normProdDate(b.date))
+      || jobOrder.compare(sortNo(a), sortNo(b))
+      || String(a.id ?? '').localeCompare(String(b.id ?? ''), 'ko');
+    return sortDirection === 'asc' ? cmp : -cmp;
   });
   return { entries, exactDate, filterFrom, filterTo, productQ, lotQ };
 }
@@ -13369,7 +13378,7 @@ function renderProduction(){
       html+=`<tr${isFirst?' style="border-top:1.5px solid var(--color-border-secondary)"':''}>`;
       // 작업일 (첫행만, rowspan)
       html+=isFirst
-        ?`<td rowspan="${maxRows}" style="vertical-align:top;border-right:.5px solid var(--color-border-tertiary);padding-top:8px;font-size:11px;font-weight:500">${e.date}<br><span style="font-size:10px;color:var(--color-text-secondary);font-weight:400">작업${e.job_no}</span><br><span style="display:inline-block;margin-top:3px;border-radius:9px;padding:1px 6px;font-size:10px;font-weight:800;${jobTypeStyle}">${jobType}</span>${entryNote ? `<br><span style="display:block;margin-top:4px;font-size:10px;color:#777;line-height:1.35;">${htmlEscape(entryNote)}</span>` : ''}</td>`
+        ?`<td rowspan="${maxRows}" style="vertical-align:top;border-right:.5px solid var(--color-border-tertiary);padding-top:8px;font-size:11px;font-weight:500">${e.date}<br><span style="font-size:10px;color:var(--color-text-secondary);font-weight:400">작업${htmlEscape(getProdJobNo(e))}</span><br><span style="display:inline-block;margin-top:3px;border-radius:9px;padding:1px 6px;font-size:10px;font-weight:800;${jobTypeStyle}">${jobType}</span>${entryNote ? `<br><span style="display:block;margin-top:4px;font-size:10px;color:#777;line-height:1.35;">${htmlEscape(entryNote)}</span>` : ''}</td>`
         :'';
       // 투입
       html+=inp
@@ -16775,7 +16784,7 @@ function printFilteredProduction(){
       const inp=inputs[i];
       const out=outputs[i];
       rows+=`<tr>
-        ${i===0 ? `<td rowspan="${maxRows}" class="center">${htmlEscape(normProdDate(e.date))}<br><strong>작업 ${htmlEscape(e.job_no || '')}</strong></td>
+        ${i===0 ? `<td rowspan="${maxRows}" class="center">${htmlEscape(normProdDate(e.date))}<br><strong>작업 ${htmlEscape(getProdJobNo(e))}</strong></td>
         <td rowspan="${maxRows}"><strong>${htmlEscape(getProdJobType(e))}</strong>${entryNote ? `<br>${htmlEscape(entryNote)}` : ''}</td>` : ''}
         <td>${inp ? htmlEscape([inp.product,inp.packunit ? `(${inp.packunit})` : ''].filter(Boolean).join(' ')) + productionStockNoteHtml(inp) : ''}</td>
         <td>${inp ? htmlEscape(inp.origin || '') : ''}</td>
@@ -16838,7 +16847,7 @@ function exportProductionCSV(){
       const out=outputs[i];
       rows.push([
         i===0?normProdDate(e.date):'',
-        i===0?e.job_no:'',
+        i===0?getProdJobNo(e):'',
         i===0?getProdJobType(e):'',
         i===0?entryNote:'',
         inp?inp.product:'',
