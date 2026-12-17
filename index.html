@@ -2285,11 +2285,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         </div>
         <div class="trace-preview-subtitle">거래자료를 조회해 신고 예정 항목과 확인할 내용을 구분합니다.</div>
       </div>
-      <div class="trace-preview-readonly">기관 자동 전송 미연결</div>
+      <div class="trace-preview-readonly">신고대상 조회</div>
     </div>
 
     <div class="trace-preview-notice">
-      국내산 이력제는 신고 대상과 이력번호를 확인할 수 있습니다. 실제 전송에는 사업장 신고 API 연결이 필요합니다.
+      국내산 이력제와 미트와치의 신고 자료를 확인합니다.
     </div>
 
     <div class="trace-preview-filters">
@@ -2351,6 +2351,30 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <small>포장실적의 작업 상세에서 투입 원육과 생산 포장육의 이력번호를 확인하세요.</small>
     </div>
     <div id="trace-domestic-production" hidden></div>
+
+    <details class="trace-preview-notice" id="trace-mtrace-report">
+      <summary>국내산 묶음번호 등록 · 이력제 신고</summary>
+      <div class="trace-preview-filter-actions">
+        <label>신고 유형
+          <select id="mtrace-report-kind">
+            <option value="inbound">매입실적</option>
+            <option value="bundle">묶음번호 구성</option>
+            <option value="packaging">포장실적</option>
+            <option value="outbound">매출실적</option>
+          </select>
+        </label>
+        <label>축종
+          <select id="mtrace-report-species"><option value="pig">돼지</option><option value="cattle">소</option></select>
+        </label>
+        <button type="button" class="btn btn-primary" id="mtrace-report-load">거래 조회</button>
+        <button type="button" class="btn btn-secondary" id="mtrace-report-status">연결·접수 확인</button>
+      </div>
+      <p id="mtrace-report-connection" role="status"></p>
+      <p id="mtrace-report-message" role="status">위에서 기간을 지정한 뒤 신고할 거래를 조회하세요.</p>
+      <div class="trace-preview-table-wrap" id="mtrace-report-rows"></div>
+      <form id="mtrace-report-form" hidden></form>
+      <details id="mtrace-report-history" hidden><summary>최근 전송 기록</summary><ul></ul></details>
+    </details>
 
     <details class="trace-preview-notice" id="trace-meatwatch">
       <summary>미트와치 신고 엑셀</summary>
@@ -24729,6 +24753,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
 <script src="trace-integration.js?v=20261217meatwatch"></script>
 <script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
+<script src="trace-mtrace-report.js?v=20261217domestic"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
