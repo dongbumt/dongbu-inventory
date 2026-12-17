@@ -4,7 +4,9 @@ import { buildItem, normalizeLot, parseReceipt, reportItems } from "./protocol.m
 const env = (key: string) => Deno.env.get(key)?.trim() || "";
 const endpoint = env("MTRACE_REPORT_BASE_URL");
 const mode = env("MTRACE_REPORT_MODE");
-const ready = /^https:\/\/[a-z0-9.-]+\.mtrace\.go\.kr$/i.test(endpoint)
+const legacySmEndpoint = "http://api.mtrace.go.kr";
+const allowedEndpoint = endpoint === legacySmEndpoint || /^https:\/\/[a-z0-9.-]+\.mtrace\.go\.kr$/i.test(endpoint);
+const ready = allowedEndpoint
   && ["T", "R"].includes(mode) && !!env("MTRACE_REPORT_USER_ID") && !!env("MTRACE_REPORT_API_KEY");
 const origins = /^https:\/\/dongbumt\.github\.io$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {

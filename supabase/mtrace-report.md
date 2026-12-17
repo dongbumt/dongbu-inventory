@@ -9,12 +9,14 @@ Edge Function `mtrace-report`를 기존 Supabase 프로젝트에 배포한다. �
 
 | Supabase Edge Function Secret | 값 |
 | --- | --- |
-| `MTRACE_REPORT_BASE_URL` | 기관이 확인한 `https://…mtrace.go.kr` 출처. 함수에서 가공장 경로를 붙임 |
+| `MTRACE_REPORT_BASE_URL` | 기관이 확인한 `https://…mtrace.go.kr` 출처 또는 기존 SM의 `http://api.mtrace.go.kr`. 함수에서 가공장 경로를 붙임 |
 | `MTRACE_REPORT_MODE` | 테스트 `T`, 운영 `R` |
 | `MTRACE_REPORT_USER_ID` | 승인된 환경의 신고 API 사용자 ID |
 | `MTRACE_REPORT_API_KEY` | 승인된 환경의 신고용 서비스키 |
 | `MTRACE_REPORT_OPERATOR_CODE` | 승인된 환경의 묶음번호 영업자코드 4자리 |
 
 먼저 `T`에서 기관이 제공한 테스트 이력으로 매입 → 묶음 구성 → 포장 → 매출을 검증한다. ERP의 접수 기록과 기관 조회 결과를 관리번호로 대조하고, 운영 승인 후 운영 설정으로 전환한다. 환경별 기록과 관리번호는 분리된다.
+
+기존 SM과 같은 주소를 쓸 때는 `http://api.mtrace.go.kr`를 그대로 입력한다. 이 주소로 전송하는 구간은 암호화되지 않는다. 주소에 경로, 포트, 쿼리 문자를 붙이지 않는다.
 
 현재 화면은 담당자가 거래를 선택해 전송하는 방식이다. 매입·포장·매출은 거래별로 전송하고 묶음은 선택한 원육을 함께 보낸다. 영업자코드와 구성일, 사용하지 않은 일련번호로 묶음번호를 조합할 수 있다. 쇠고기는 일반 묶음 20개체까지 지원한다. 전송 중단·응답 오류·원본 수정이 있으면 기록의 관리번호로 기관 접수를 대조한다. 시스템은 이미 전송한 관리번호를 자동으로 재전송하지 않는다.
