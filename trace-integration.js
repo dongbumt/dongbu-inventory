@@ -4,6 +4,7 @@
   let previewRows = [];
   let previewLoading = false;
   let previewInitialized = false;
+  let loadedProvider = '';
 
   const byId = id => document.getElementById(id);
   const esc = value => typeof window.htmlEscape === 'function'
@@ -71,15 +72,19 @@
   function renderRows(){
     const body = byId('trace-preview-body');
     if(!body) return;
-    if(!previewRows.length){
+    const kind = loadedProvider === 'domestic' ? byId('trace-domestic-kind')?.value : 'all';
+    const rows = kind && kind !== 'all' ? previewRows.filter(row=>row.reportType === kind) : previewRows;
+    if(!rows.length){
       body.innerHTML = '<tr><td colspan="11" class="trace-preview-empty">조건에 맞는 이력연계 자료가 없습니다.</td></tr>';
       return;
     }
-    body.innerHTML = previewRows.map(row => {
+    body.innerHTML = rows.map(row => {
       const key = String(row.idempotencyKey || '');
       const shortKey = key ? key.slice(0, 12) : '-';
       const productMeta = [row.productCode, row.meatType, row.origin].filter(Boolean).join(' · ');
       const reason = row.reason || '전송 준비자료 확인 완료';
+      const workIndex = row.reportType === 'packaging' && String(row.sourceKey).startsWith('prod:')
+        ? previewRows.indexOf(row) : -1;
       return `<tr>
         <td class="trace-preview-nowrap">${esc(row.date || '-')}</td>
         <td class="trace-preview-nowrap">${esc(row.transactionType || '-')}</td>
@@ -90,10 +95,39 @@
         <td>${esc(movementText(row))}</td>
         <td class="trace-preview-number">${esc(formatWeight(row.weight))}</td>
         <td><span class="trace-preview-badge ${statusClass(row.status)}">${esc(statusLabel(row.status))}</span></td>
-        <td class="trace-preview-reason" title="${esc(reason)}">${esc(reason)}</td>
+        <td class="trace-preview-reason" title="${esc(reason)}">${esc(reason)}
+          ${workIndex >= 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-trace-work="${workIndex}">작업 상세</button>` : ''}</td>
         <td><button type="button" class="trace-preview-key" title="${esc(key)}" onclick="copyTraceIntegrationKey('${esc(key)}')">${esc(shortKey)}</button></td>
       </tr>`;
     }).join('');
+  }
+
+  function showProductionTrace(index){
+    const detail = byId('trace-domestic-production');
+    const selected = previewRows[index];
+    if(!detail || !selected || !String(selected.sourceKey).startsWith('prod:')) return;
+    const workId = String(selected.sourceKey).slice(5);
+    const loadedTransactions = typeof transactions === 'undefined' ? [] : transactions;
+    const rows = loadedTransactions.filter(tx=>String(tx._prodId || tx.prodId || '') === workId &&
+      (tx.type === '사용' || tx.type === '생산입고') && !tx.deletedAt && !tx.deleted_at);
+    const title = document.createElement('strong');
+    title.textContent = '원육 · 포장육 이력번호';
+    const list = document.createElement('ul');
+    for(const tx of rows){
+      const item = document.createElement('li');
+      item.textContent = `${tx.type === '사용' ? '원육 투입' : '포장육 생산'} · ${tx.product || '-'} · 이력번호 ${tx.lot || '미기록'} · ${formatWeight(tx.weight)}`;
+      list.append(item);
+    }
+    const roles = new Set(rows.map(tx=>tx.type));
+    if(roles.size < 2){
+      const note = document.createElement('p');
+      note.textContent = '이 작업의 투입·생산 이력을 ERP 거래자료에서 모두 찾지 못했습니다.';
+      detail.replaceChildren(title, list, note);
+    }else{
+      detail.replaceChildren(title, list);
+    }
+    detail.hidden = false;
+    detail.scrollIntoView({block:'nearest'});
   }
 
   function validateRange(){
@@ -126,6 +160,8 @@
       const token = window.DBMTAuth.getSessionToken();
       if(!token) throw new Error('개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요.');
       previewLoading = true;
+      const provider = byId('trace-preview-provider')?.value || 'all';
+      byId('trace-domestic-production').hidden = true;
       const body = byId('trace-preview-body');
       if(body) body.innerHTML = '<tr><td colspan="11" class="trace-preview-empty">신고대상을 확인하고 있습니다.</td></tr>';
       setStatus('거래자료에서 이력연계 대상을 확인하고 있습니다.');
@@ -133,19 +169,23 @@
         p_token:token,
         p_from:range.from,
         p_to:range.to,
-        p_provider:byId('trace-preview-provider')?.value || 'all',
+        p_provider:provider,
         p_status:byId('trace-preview-status')?.value || 'all',
         p_query:(byId('trace-preview-query')?.value || '').trim(),
         p_limit:500
       });
       if(!result?.ok) throw new Error(result?.message || '신고대상 조회에 실패했습니다.');
       previewRows = Array.isArray(result.rows) ? result.rows : [];
+      loadedProvider = provider;
+      byId('trace-domestic-filters').hidden = provider !== 'domestic';
       renderSummary(result.summary || {});
       renderRows();
       const matched = Number(result.summary?.matched || previewRows.length);
       setStatus(`${range.from} ~ ${range.to} · ${matched.toLocaleString()}건${result.hasMore ? ' (최대 500건 표시)' : ''} · 기관 전송은 수행하지 않았습니다.`);
     }catch(error){
       previewRows = [];
+      loadedProvider = '';
+      byId('trace-domestic-filters').hidden = true;
       renderSummary({});
       renderRows();
       setStatus(String(error?.message || error || '신고대상 조회에 실패했습니다.'), true);
@@ -185,4 +225,12 @@
   window.loadTraceIntegrationPreview = loadTraceIntegrationPreview;
   window.exportTraceIntegrationPreviewCSV = exportTraceIntegrationPreviewCSV;
   window.copyTraceIntegrationKey = copyTraceIntegrationKey;
+  byId('trace-domestic-kind')?.addEventListener('change', ()=>{
+    byId('trace-domestic-production').hidden = true;
+    renderRows();
+  });
+  byId('trace-preview-body')?.addEventListener('click', event=>{
+    const button = event.target.closest('[data-trace-work]');
+    if(button) showProductionTrace(Number(button.dataset.traceWork));
+  });
 })();

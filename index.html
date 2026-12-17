@@ -2285,11 +2285,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         </div>
         <div class="trace-preview-subtitle">거래자료를 조회해 신고 예정 항목과 확인할 내용을 구분합니다.</div>
       </div>
-      <div class="trace-preview-readonly">조회 전용 · 기관 전송 안 함</div>
+      <div class="trace-preview-readonly">기관 자동 전송 미연결</div>
     </div>
 
     <div class="trace-preview-notice">
-      현재 단계에서는 MeatWatch나 국내산 이력제에 자료를 보내지 않습니다. 준비 완료로 표시된 항목도 향후 전송대기 등록 전까지는 외부에 전송되지 않습니다.
+      국내산 이력제는 신고 대상과 이력번호를 확인할 수 있습니다. 실제 전송에는 사업장 신고 API 연결이 필요합니다.
     </div>
 
     <div class="trace-preview-filters">
@@ -2339,6 +2339,36 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
 
     <div id="trace-preview-status-text" class="trace-preview-status-text">조회 기간을 선택한 뒤 대상 조회를 눌러주세요.</div>
+
+    <div class="form-group" id="trace-domestic-filters" hidden>
+      <label for="trace-domestic-kind">국내산 신고 유형</label>
+      <select id="trace-domestic-kind">
+        <option value="all">전체</option>
+        <option value="inbound">매입실적</option>
+        <option value="packaging">포장실적</option>
+        <option value="outbound">매출실적</option>
+      </select>
+      <small>포장실적의 작업 상세에서 투입 원육과 생산 포장육의 이력번호를 확인하세요.</small>
+    </div>
+    <div id="trace-domestic-production" hidden></div>
+
+    <details class="trace-preview-notice" id="trace-meatwatch">
+      <summary>미트와치 신고 엑셀</summary>
+      <div class="trace-preview-filter-actions">
+        <label>거래 구분
+          <select id="trace-meatwatch-kind">
+            <option value="purchase">매입</option>
+            <option value="sale">매출</option>
+            <option value="receipt">반입 (매출 반품)</option>
+            <option value="return">반출 (반품)</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn-primary" id="trace-meatwatch-load">거래 조회</button>
+        <button type="button" class="btn btn-secondary" id="trace-meatwatch-download" disabled>선택 거래 엑셀 받기</button>
+      </div>
+      <p id="trace-meatwatch-message" role="status">위에서 기간을 선택한 뒤 거래를 조회하세요.</p>
+      <div class="trace-preview-table-wrap" id="trace-meatwatch-rows"></div>
+    </details>
 
     <div class="trace-preview-table-wrap">
       <table class="trace-preview-table">
@@ -24682,7 +24712,8 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="cold-storage-request.js?v=20260827requiredlogin1"></script>
 <script src="meatwatch-lookup.js?v=20260826bulktrace1"></script>
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
-<script src="trace-integration.js?v=20261201locations"></script>
+<script src="trace-integration.js?v=20261217meatwatch"></script>
+<script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
