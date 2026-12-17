@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>동부엠티 ERP · 작업지시 투입</title>
+  <link rel="stylesheet" href="styles/pda.css?v=20261217">
+  <link rel="stylesheet" href="styles/pda-kind.css?v=20261217">
+  <link rel="stylesheet" href="styles/pda-work.css?v=20261217">
+  <script src="pda-sound.js?v=20261014sound2" defer></script>
+  <script src="pda-work.js?v=20261217" defer></script>
+</head>
+<body>
+  <header class="pda-header">
+    <div><strong>동부엠티 ERP</strong><h1 class="pda-kind-mini"><a href="pda.html">제품</a><a href="pda-raw.html">원료육</a><span aria-current="page">작업투입</span></h1></div>
+    <div class="header-actions"><span id="user-name"></span><button id="logout" hidden>로그아웃</button></div>
+  </header>
+  <main>
+    <div id="status" role="status"></div>
+    <form id="login" class="login-form" hidden>
+      <h2>작업지시 투입</h2>
+      <label>아이디<input id="login-id" autocomplete="username" required></label>
+      <label>비밀번호<input id="password" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" required></label>
+      <button class="primary">로그인</button>
+    </form>
+    <section id="home" hidden>
+      <div class="line"><input type="date" id="date" aria-label="작업일"><button id="refresh" title="새로고침"><img src="vendor/lucide/refresh-cw.svg" width="18" alt="새로고침"></button></div>
+      <form id="qrForm" class="line"><input id="qr" placeholder="작업지시 QR" aria-label="작업지시 QR" autocomplete="off" inputmode="none"><button>조회</button></form>
+      <button id="draft" class="primary wide">작업지시 없이 먼저 스캔</button>
+      <nav id="tabs"><button data-tab="orders">작업지시</button><button data-tab="batches">미지정</button><button data-tab="open">개봉잔량</button></nav>
+      <div id="results"></div>
+    </section>
+    <section id="work" hidden>
+      <div class="line"><button id="back">목록</button><div id="selected"></div></div>
+      <input id="name" maxlength="80" placeholder="미지정 묶음 이름" aria-label="미지정 묶음 이름">
+      <div id="entry">
+        <form id="scanForm" class="line"><input id="scan" aria-label="박스 바코드" placeholder="박스 바코드" inputmode="none" autocomplete="off"><button>조회</button></form>
+        <div class="line"><label><input type="checkbox" id="keyboard"> 키보드</label><button id="manual">훼손·재고 검색</button></div>
+        <div id="recent"></div>
+        <div class="line"><h2>이번 투입</h2><button id="view">박스별 내역</button></div>
+        <div id="items"></div>
+      </div>
+      <div id="linked"></div>
+    </section>
+  </main>
+  <footer id="bar" hidden><div><strong id="total"></strong><small id="progress"></small></div><button class="primary" id="save">투입 확정</button></footer>
+  <dialog id="part">
+    <form id="partForm">
+      <h2>부분투입</h2><div id="meta"></div>
+      <div class="mode-tabs"><label><input name="unit" value="use" type="radio" checked><span>투입중량</span></label><label><input name="unit" value="left" type="radio"><span>잔여중량</span></label></div>
+      <input type="number" step=".01" min=".01" id="weight" inputmode="decimal" aria-label="중량 KG" required>
+      <p id="calc"></p>
+      <label><input id="print" type="checkbox"> 잔량 라벨 출력</label>
+      <div class="dialog-actions"><button type="button" data-close>취소</button><button id="apply" class="primary">적용</button></div>
+    </form>
+  </dialog>
+  <dialog id="panel">
+    <div class="dialog-heading"><h2 id="heading"></h2><button data-close aria-label="닫기">×</button></div>
+    <form id="findForm" class="line"><input id="query" placeholder="품목·이력번호·브랜드" autocomplete="off" required><button>검색</button></form>
+    <div id="panelBody"></div>
+  </dialog>
+</body>
+</html>

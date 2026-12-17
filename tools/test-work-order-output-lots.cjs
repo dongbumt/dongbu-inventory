@@ -279,6 +279,7 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     `});
 
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'label-lots.js'),'utf8')});
+    await page.addScriptTag({content:fs.readFileSync(path.join(repo,'work-order-picks.js'),'utf8')});
     await page.addScriptTag({content:fs.readFileSync(path.join(repo,'work-order-output-lots.js'),'utf8')});
     await page.addStyleTag({content:fs.readFileSync(path.join(repo,'styles/work-order-output-lots.css'),'utf8')});
     await page.locator('#wo-product').press('F4');
@@ -315,6 +316,12 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.evaluate(()=>{labelProducts.find(p=>p.id==='prod-a').useSpecs=['새 규격','2cm'];document.dispatchEvent(new Event('dbmt-product-catalog-changed'));});
     assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'A removed unsaved choice requires reselection');
     await specA.selectOption('2cm');await specB.selectOption('');
+    const waiting=await page.evaluate(()=>{
+      const field=document.getElementById('wo-pda-waiting');field.checked=true;
+      const value=collectWorkOrderForm();field.checked=false;return value;
+    });
+    assert.equal(waiting.pdaWaiting,true);assert.deepEqual(waiting.sourceInputs,[]);
+    assert.equal(waiting.inputWeight,0);assert.equal(waiting.lot,'');assert(!waiting.outputLots);
     assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).useSpec),'2cm');
     assert.equal(await page.locator('[data-wo-output-index]').count(),1,'Additional raw LOTs are not silently added for printing');
     await page.locator('#wo-output-lot-add').click();await page.locator('#wo-output-lot-add').click();

@@ -170,6 +170,7 @@
   const originalCollect=window.collectWorkOrderForm;
   window.collectWorkOrderForm=function(){
     refresh();const row=originalCollect.apply(this,arguments);if(!row)return null;
+    if(row.pdaWaiting){row.lot='';return row;}
     if(porkFields.size){
       for(const [lot,{input,request}] of porkFields){
         if(!porkTracePattern.test(lot)){

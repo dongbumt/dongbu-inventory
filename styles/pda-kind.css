@@ -1,6 +1,14 @@
 .pda-kind-mini{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:16px}
 .pda-kind-mini a{color:#287eb3;font-weight:400;text-decoration:none}
-.pda-kind-mini>:last-child{padding-left:8px;border-left:1px solid var(--border)}
+.pda-kind-mini>*+*{padding-left:6px;border-left:1px solid var(--border)}
+.pda-kind-mini{font-size:14px;gap:5px}
+@media(max-width:420px){
+  .pda-header{position:relative;gap:4px}
+  .brand+.header-actions #user-name{position:absolute;left:129px;top:10px;max-width:64px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pda-kind-mini{font-size:13px;gap:4px}
+  .pda-kind-mini>*+*{padding-left:4px}
+  .header-actions button{padding:4px 5px}
+}
 .mode-tabs.raw-mode-tabs,.mode-tabs.product-mode-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
 .raw-wide{grid-column:1/-1}.raw-help{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.raw-product-meta{grid-column:1/-1;font-size:12px;overflow-wrap:anywhere}
 .raw-check{display:flex;align-items:center;gap:8px;min-height:42px;margin-top:10px;font-size:13px}.raw-check input{flex:0 0 20px;width:20px;height:20px}

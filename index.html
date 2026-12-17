@@ -435,7 +435,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-customer-ledger',this)" id="nav-customer-ledger">📒 거래처원장</div>
       <div class="nav-tab" onclick="showPage('p-product-ledger',this)" id="nav-product-ledger">📑 상품원장</div>
       <div class="nav-tab" onclick="showPage('p-stock',this)" id="nav-stock">📊 재고현황</div>
-      <div class="nav-tab" onclick="window.open('pda.html?v=20261201warehouses1','_blank');" id="nav-pda">📲 PDA 입출고</div>
+      <div class="nav-tab" onclick="window.open('pda.html?v=20261217','_blank');" id="nav-pda">📲 PDA 입출고</div>
       <div class="nav-tab" onclick="showPage('p-invoice',this)" id="nav-invoice">🧾 거래명세서</div>
       <div class="nav-tab" onclick="showPage('p-submaterials',this);" id="nav-submaterials">📦 부자재 관리</div>
       <div class="nav-tab" onclick="showPage('p-cold-storage-request',this)" id="nav-cold-storage-request">📠 냉동창고 요청</div>
@@ -4109,7 +4109,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <div id="wo-product-specs"></div>
         </div>
         <div class="form-group" style="grid-column:1/-1;">
-          <label>투입 원료육</label>
+          <label style="display:flex;gap:12px;align-items:center">투입 원료육
+            <span><input id="wo-pda-waiting" type="checkbox" style="width:auto;vertical-align:middle" onchange="DBMTWorkPicks.toggle()"> PDA 투입 대기</span>
+          </label>
+          <fieldset id="wo-pda-sources" style="margin:0;padding:0;border:0;min-width:0">
           <div id="wo-blend-target" hidden>
             <label for="wo-blend-target-weight">기준 총 투입량(KG)</label>
             <div class="txn-managed-product-field production-picker-field">
@@ -4124,6 +4127,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
             <span id="wo-input-total" style="font-size:12px;color:#555;">투입량 합계 0.00 KG</span>
           </div>
           <div id="wo-source-help" class="work-order-source-help">재고를 선택하면 중량·박스수가 입력됩니다. 실제 투입량으로 수정해주세요.</div>
+          </fieldset>
         </div>
         <div class="form-group">
           <label>라벨 크기</label>
@@ -4201,6 +4205,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="card">
         <div class="card-title"><div class="ct-bar" style="background:#6c3483;"></div>작업지시 목록</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="DBMTWorkPicks.open()">PDA 투입 관리</button>
           <input id="wo-list-date" type="date" onchange="renderWorkOrders()" style="max-width:160px;">
           <button class="btn btn-secondary btn-sm" onclick="setWorkOrderListToday()">오늘</button>
           <input id="wo-list-search" placeholder="제품명·원료육·이력번호 검색" oninput="renderWorkOrders()" style="flex:1;min-width:180px;">
@@ -13947,13 +13952,14 @@ function renderStock(){
       <td style="${stkStyle}">${stk.toFixed(2)}<br><small style="font-weight:400;color:#666">${s.stockBoxes===null?'박스 미기록':`${DBMTStockReceiptView.boxText(s.stockBoxes)} 박스`}</small></td>
       <td style="text-align:right">${s.price?Number(s.price).toLocaleString():'-'}</td>
       <td style="text-align:right;font-weight:700;">${stockAmount?stockAmount.toLocaleString():'-'}</td>
-      <td><span class="${cls}">${label}</span></td>
+      <td><span class="${cls}">${label}</span><small data-pick-stock="${index}" style="display:block;white-space:normal"></small></td>
       <td class="stock-col-note">${canAdjustStock && canViewDocuments && (grouped || s.stockRowId || s.legacyReceiptId || s.legacyReceiptIds)
         ? `<button type="button" class="stock-note-edit" aria-haspopup="dialog" aria-controls="stock-note-modal" title="재고 비고 수정" onclick="DBMTStockNoteEditor.open(${index})">${htmlEscape(s.stockNote||'비고 입력')}</button>`
         : htmlEscape(s.stockNote||'')}</td>
       ${showManagement ? `<td class="stock-col-manage"><span class="stock-row-actions">${lookupButton}${adjustButton}</span></td>` : ''}
     </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,showManagement):''}`;
   }).join('');
+  if(!filters.asOfDate)globalThis.DBMTWorkPicks?.showStock(b,rows);
 }
 
 function stockManagementButtons(s){
@@ -23115,6 +23121,7 @@ function initWorkOrderForm(){
 
 function resetWorkOrderForm(force=false){
   if(workOrderSaving&&!force)return;
+  globalThis.DBMTWorkPicks?.editor(null);
   window.workOrderEditVersion=null;workOrderPendingSave=null;
   window.DBMTWorkOrderCarryover?.applyEditor(null);
   ['wo-edit-id','wo-label-product-id','wo-title',
@@ -23460,9 +23467,12 @@ function collectWorkOrderForm(){
   }
   if(recipe&&!selectedProduct){alert('품목관리의 우민찌(지방15%)를 선택해주세요.');return null;}
   const usedRoles=new Set();
-  const sourceInputs=workOrderCarriedInputs(linked).slice();
+  const picked=linked?.sourceInputs?.some(i=>i._pdaPick);
+  const waiting=!picked&&document.getElementById('wo-pda-waiting')?.checked;
+  if(waiting&&(recipe||linked?._carryoverFrom)){alert('배합·이월 작업은 기존 원료 지정 방식으로 저장해주세요.');return null;}
+  const sourceInputs=picked?linked.sourceInputs.slice():workOrderCarriedInputs(linked).slice();
   const usedKeys=new Set(sourceInputs.map(input=>input.sourceStockKey||input.sourceStock?.key||input.sourceStock?.stockRowId));
-  for(const row of workOrderSourceRows()){
+  for(const row of waiting||picked?[]:workOrderSourceRows()){
     if(row.dataset.carryLocked==='1'){
       if(recipe){
         if(!row.dataset.blendRole){alert('이월 원료가 선택한 제품의 배합 원료와 일치하지 않습니다.');return null;}
@@ -23516,7 +23526,7 @@ function collectWorkOrderForm(){
       usedKeys.add(identity);sourceInputs.push(input);
     }
   }
-  if(!sourceInputs.length){alert('투입 원료육을 하나 이상 선택해주세요.');return null;}
+  if(!waiting&&!sourceInputs.length){alert('투입 원료육을 하나 이상 선택해주세요.');return null;}
   let blendFields={};
   if(recipe){
     if(!recipe.ingredients.every(ingredient=>usedRoles.has(ingredient.role))){
@@ -23548,8 +23558,10 @@ function collectWorkOrderForm(){
     id: val('wo-edit-id') || workOrderId(),
     date,
     title: val('wo-title').trim(),
-    sourceStockKey:sourceInputs[0].sourceStockKey,
-    sourceStock:sourceInputs[0].sourceStock,
+    ...(waiting?{pdaWaiting:true}:{
+      sourceStockKey:sourceInputs[0].sourceStockKey,
+      sourceStock:sourceInputs[0].sourceStock
+    }),
     sourceInputs,
     inputWeight,
     inputBoxCount:totalRecordedBoxes(sourceInputs),
@@ -23643,6 +23655,7 @@ function editWorkOrder(id){
   set('wo-ingredients', row.ingredients);
   set('wo-temptype', row.temptype || '냉동');
   window.DBMTWorkOrderCarryover?.applyEditor(row);
+  globalThis.DBMTWorkPicks?.editor(row);
   refreshWorkOrderPreview();
 }
 
@@ -23706,9 +23719,11 @@ function renderWorkOrders(){
         <td style="white-space:nowrap;">
           <div class="wo-actions">
           ${r._carryoverTo?'':`<button class="btn btn-sm" onclick="editWorkOrder(${jsArg(r.id)})">수정</button>`}
-          <button class="btn btn-primary btn-sm" onclick="selectLabelWorkOrder(${jsArg(r.id)})">라벨</button>
+          ${r._carryoverTo?'':`<button class="btn btn-secondary btn-sm" onclick="DBMTWorkPicks.open(${jsArg(r.id)})">${r.pdaWaiting?'PDA 대기':'PDA'}</button>
+          <button class="btn btn-secondary btn-sm" title="작업지시 QR 출력" onclick="DBMTWorkPicks.qr(${jsArg(r.id)})">QR</button>`}
+          <button class="btn btn-primary btn-sm" ${r.pdaWaiting?'disabled':''} onclick="selectLabelWorkOrder(${jsArg(r.id)})">라벨</button>
           ${r._carryoverTo||r._carryoverFrom?'':`<button class="btn btn-danger btn-sm" onclick="deleteWorkOrder(${jsArg(r.id)})">삭제</button>`}
-          ${window.DBMTWorkOrderCarryover?.buttonHtml(r)||''}
+          ${r.pdaWaiting||r.sourceInputs?.some(i=>i._pdaPick)?'':window.DBMTWorkOrderCarryover?.buttonHtml(r)||''}
           </div>
         </td>
       </tr>`).join('')}</tbody>
@@ -24738,7 +24753,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-notes.js?v=20261214shared1"></script>
 <script src="work-orders-sync.js?v=20261020manual1"></script>
 <script src="product-catalog-sync.js?v=20261106catalog1"></script>
-<script src="work-order-output-lots.js?v=20261214pork2"></script>
+<script src="vendor/qrcode-generator/qrcode.js"></script>
+<script src="work-order-picks.js?v=20261217"></script>
+<script src="work-order-output-lots.js?v=20261217"></script>
 <script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>
 <script src="manual-label.js?v=20261214pork2"></script>

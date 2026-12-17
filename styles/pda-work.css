@@ -1,0 +1,25 @@
+.pda-header,.line,#tabs{display:flex;align-items:center;gap:6px}
+.pda-header{flex-wrap:wrap}.header-actions{margin-left:auto}.pda-kind-mini{font-size:14px;gap:5px}
+.line{justify-content:space-between;margin:7px 0}.line>*{min-width:0}.line button{flex:none}
+#selected{flex:1;text-align:right}main,dialog{overflow-wrap:anywhere}
+.wide,#tabs{width:100%;margin:8px 0}
+#tabs button{flex:1;padding:6px 1px;font-size:13px}
+[aria-pressed=true]{color:white;background:var(--blue);border-color:var(--blue)}
+.row,.choice,#recent:not(:empty){padding:10px 3px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
+.choice{display:block;text-align:left;width:100%;border:0;border-bottom:1px solid var(--border);border-radius:0}
+.choice strong,.choice small,.row small,#selected small{display:block}
+small{color:var(--muted);font-size:12px}
+#results,#items,#linked{background:white;padding:0 7px}
+#recent:not(:empty){background:#eaf4fa;padding:8px}
+#recent .line,.row .line{margin:2px 0}
+#work button,.row button{padding:6px 9px;font-size:13px;min-height:38px}
+#work input[type=checkbox],dialog input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+#work label,dialog label{font-size:14px}#status{position:sticky;top:0;z-index:2;margin:0;padding:5px;background:var(--bg)}
+#status:empty{display:none}#status.error{background:#fff1ef}
+#meta,#calc,#partForm>label,#linked h2{padding:10px 0}#weight{font-size:22px;text-align:right}
+#work h2{font-size:14px}#linked{margin-top:8px}.amount{font-size:16px;white-space:nowrap;color:var(--blue)}
+.controls{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;margin-top:5px}
+#scan{font-size:17px}#total{font-size:15px}#refresh img{vertical-align:middle}
+body.office header,body.office #qrForm,body.office #draft,body.office #entry,body.office #bar{display:none}
+body.office main{padding-bottom:12px}
+@media(max-width:355px){#total{font-size:13px}.amount{font-size:14px}#tabs button{font-size:12px}.pda-header{padding:6px 8px}}

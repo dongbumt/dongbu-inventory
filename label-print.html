@@ -404,6 +404,7 @@
       <button id="connect-btn" class="primary" type="button">연결</button>
       <button id="reload-btn" type="button">새로고침</button>
       <button id="label-weight-open" type="button" class="label-weight-launch"><img src="vendor/lucide/scissors.svg" alt="">중량분할</button>
+      <button id="work-pick-print" type="button">잔량 라벨</button>
       <a href="index.html" target="_blank" rel="noopener noreferrer" title="ERP를 새 창으로 열기">ERP</a>
     </div>
   </header>
@@ -752,7 +753,8 @@
 
     function applyLabelData(data,expectedId){
       applyLogData(data,data?.appData?.labelPrintLogs,expectedId);
-      state.workOrders=normalizeArray(data?.appData?.workOrders);
+      state.workOrders=normalizeArray(data?.appData?.workOrders).filter(o=>!o.pdaWaiting);
+      window.DBMTWorkPrint?.refresh();
       state.labelProducts=normalizeArray(data?.appData?.labelProducts);
       state.completions=normalizeArray(data?.completions);
     }
@@ -1204,6 +1206,7 @@
     }
 
     function newLabelBlocked(row,kind){
+      if(row.pdaWaiting){setStatus('PDA 투입 대기 중입니다.', 'warn');return true;}
       if(row._carryoverTo){
         setStatus('잔량을 이월한 작업입니다. 새 라벨은 다음 작업지시에서 출력해주세요. 기존 라벨은 재출력할 수 있습니다.', 'warn');
         return true;
@@ -1666,5 +1669,6 @@
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-split.js?v=20261201locations"></script>
   <script>DBMTLabelWeightSplit.configure({auth:()=>({p_pin:state.pin,p_token:null})});</script>
+  <script src="label-work-pick.js?v=20261217"></script>
 </body>
 </html>
