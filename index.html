@@ -6531,8 +6531,11 @@ async function refreshProtectedCoreAfterFailure(){
   if(localStorage.getItem(SUPABASE_ENABLED_KEY) !== '1') return;
   try{
     const token = requireSupabasePassword();
-    const data = await sbRpc('dbmt_erp_get_all', {p_token:token,p_defer_change_logs:true});
-    try{ data.subMaterialUsages = await supabaseLoadSubMaterialUsages(token); }catch(_){ }
+    // Both recovery reads hold the write guard. Bound their combined wait.
+    const options = {signal:AbortSignal.timeout(20000)};
+    const data = await sbRpc('dbmt_erp_get_all', {p_token:token,p_defer_change_logs:true},options);
+    try{ data.subMaterialUsages = await supabaseLoadSubMaterialUsages(token,options); }catch(_){ }
+    if(token!==DBMTAuth.getSessionToken())return;
     applySupabasePayload(data);
     renderAll('server-recovery');
   }catch(refreshErr){
@@ -6735,8 +6738,8 @@ async function saveProductionRows(entry, transactionRows, deletedProdId, deleted
   } finally { productionWritePending -= 1; }
 }
 
-async function supabaseLoadSubMaterialUsages(token=requireSupabasePassword()){
-  const rows = await sbRpc('dbmt_erp_get_submaterial_usages', {p_token:token});
+async function supabaseLoadSubMaterialUsages(token=requireSupabasePassword(),options={}){
+  const rows = await sbRpc('dbmt_erp_get_submaterial_usages', {p_token:token},options);
   subMaterialUsageRpcInstalled = true;
   return Array.isArray(rows) ? rows : [];
 }
@@ -8943,7 +8946,7 @@ function inventorySyncRefreshPicker(changed){
   if(retry){
     if(notice) retry.textContent = notice;
     else if(globalThis.DBMTInventorySync.state()==='ready') renderStock();
-  }else if(notice && stockQuerySnapshot?.rows.length===0){
+  }else if(notice && stockQuerySnapshot && (!stockQuerySnapshot.rows.length || globalThis.DBMTInventorySync.state()==='error')){
     showStockQueryState(notice,true);
   }
 }
@@ -9538,9 +9541,10 @@ function invalidateStockMap(){
 let localCoreRevision = 0;
 let transactionWritePending = 0;
 let inventoryRefreshPromise = null;
-function markLocalCoreChanged(){
+function markLocalCoreChanged({fromInventorySync=false}={}){
   localCoreRevision += 1;
   invalidateStockMap();
+  if(!fromInventorySync)globalThis.DBMTInventorySync?.localChanged?.();
 }
 
 function inventoryRefreshBlocked(){
@@ -9574,6 +9578,22 @@ async function refreshInventoryData(menu, transactionFilters=null){
     prepareTransactionList();
     return DBMTInventorySync.check();
   }
+  if(menu==='production' && globalThis.DBMTInventorySync && DBMTInventorySync.state()!=='off'){
+    if(_editProdId || _editTxnId){toast('수정 중인 내용을 저장하거나 초기화한 뒤 새로고침해주세요.');return;}
+    const button=document.getElementById('prod-refresh-btn');
+    button.disabled=true;
+    button.setAttribute('aria-busy','true');
+    try{
+      if(await runProductionSearch()){
+        toast('서버의 최신 생산일보를 확인했습니다.');
+        return true;
+      }
+      return false;
+    }finally{
+      button.disabled=false;
+      button.setAttribute('aria-busy','false');
+    }
+  }
   if(localStorage.getItem(SUPABASE_ENABLED_KEY)!=='1'){toast('서버에 연결한 상태에서 새로고침해주세요.');return;}
   if(inventoryRefreshPromise){
     if(transactionFilters) toast('서버 자료를 불러오는 중입니다. 완료 후 다시 조회해주세요.');
@@ -9595,7 +9615,7 @@ async function refreshInventoryData(menu, transactionFilters=null){
   inventoryRefreshPromise=(async()=>{
     let searchMessage = '';
     try{
-      const data=await sbRpc('dbmt_erp_get_inventory_snapshot',{p_token:token,p_menu:menu});
+      const data=await sbRpc('dbmt_erp_get_inventory_snapshot',{p_token:token,p_menu:menu},{signal:AbortSignal.timeout(20000)});
       assertPersonalServerResult(data,'최신 자료를 불러오지 못했습니다.');
       if(!DBMTAuth.isPersonal()||DBMTAuth.getSessionToken()!==token||!DBMTAuth.can(menu,'view'))return;
       if(localCoreRevision!==revision||inventoryRefreshBlocked()){
@@ -13119,7 +13139,7 @@ async function refreshLabelProductions(){
   const revision=localCoreRevision;
   labelProductionRefreshPromise=(async()=>{
     try {
-      const data=await sbRpc('dbmt_erp_get_label_productions',{p_token:getSupabasePassword()});
+      const data=await sbRpc('dbmt_erp_get_label_productions',{p_token:getSupabasePassword()},{signal:AbortSignal.timeout(20000)});
       assertPersonalServerResult(data,'전송된 생산일보를 불러올 수 없습니다.');
       if(localCoreRevision!==revision || _editProdId || productionWritePending) return;
       const ids=new Set(data.productionIds.map(String));
@@ -13339,9 +13359,16 @@ function validateProductionDateRange(){
 
 async function runProductionSearch(){
   if(!validateProductionDateRange()) return;
-  await (inventoryRefreshPromise || globalThis.DBMTInventorySync?.check() || refreshLabelProductions());
+  const confirmed=await (inventoryRefreshPromise || globalThis.DBMTInventorySync?.check() || refreshLabelProductions());
+  if(confirmed===false){
+    toast(globalThis.DBMTInventorySync?.state()==='pending'
+      ? '작업이 끝나면 재고를 다시 확인합니다. 그 후 생산일보를 조회해주세요.'
+      : '최신 생산일보를 확인하지 못했습니다. 잠시 후 다시 조회해주세요.');
+    return false;
+  }
   productionListQueryActive = true;
   renderProduction();
+  return true;
 }
 
 function runProductionExactDateSearch(){
@@ -13833,11 +13860,27 @@ function resetStockAsOfDate(){
 }
 
 function showStockQueryState(message,recheck=false){
-  stockQuerySnapshot = null;
   setStockExportEnabled(false);
+  const body = document.getElementById('stock-body');
+  // A failed recheck must not look like an empty warehouse. Keep only matching results.
+  if(recheck && stockQuerySnapshot?.rows.length && stockPersonalCan('view') &&
+     JSON.stringify(stockQuerySnapshot.filters)===JSON.stringify(getStockQueryFilters())){
+    let notice = document.getElementById('stock-recheck');
+    if(!notice){
+      const cell=body.insertRow(0).insertCell();
+      cell.colSpan=stockTableColspan();
+      cell.setAttribute('role','status');
+      cell.className='stock-ng';
+      cell.append('이전 조회 결과 표시 중 · ',document.createElement('span'));
+      notice=cell.lastElementChild;
+      notice.id='stock-recheck';
+    }
+    notice.textContent=message;
+    return;
+  }
+  stockQuerySnapshot = null;
   const statsEl = document.getElementById('stock-stats');
   if(statsEl) statsEl.innerHTML = '';
-  const body = document.getElementById('stock-body');
   if(body) body.innerHTML = `<tr><td ${recheck?'id="stock-recheck" role="status" ':''}colspan="${stockTableColspan()}" style="text-align:center;padding:28px;color:#888;">${htmlEscape(message || '조회 전')}</td></tr>`;
 }
 
@@ -13874,7 +13917,7 @@ function runStockSearch(){
   if(stockRenderTimer) clearTimeout(stockRenderTimer);
   stockSearchActivated = true;
   stockSearchDirty = true;
-  showStockQueryState('조회 중...');
+  showStockQueryState('조회 중...',true);
   const button = document.getElementById('stock-search-btn');
   if(button) button.disabled = true;
   const request = stockRenderTimer = setTimeout(async()=>{
@@ -14009,6 +14052,7 @@ function renderStock(){
     </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,showManagement):''}`;
   }).join('');
   if(!filters.asOfDate)globalThis.DBMTWorkPicks?.showStock(b,rows);
+  if(globalThis.DBMTInventorySync?.state()==='error')showStockQueryState(inventorySyncNotice(),true);
 }
 
 function stockManagementButtons(s){
@@ -14234,7 +14278,10 @@ async function saveStockAdjust(){
       ...(revision?{p_revision:revision}:{}),
       p_token:DBMTAuth.getSessionToken(), p_record:adjustTxn
     });
-    if(result?.code==='inventory_changed')globalThis.DBMTInventorySync?.conflict();
+    if(result?.code==='inventory_changed'){
+      globalThis.DBMTInventorySync?.conflict();
+      throw new Error('재고가 변경되어 저장하지 않았습니다. 취소 후 최신 재고를 확인하고 재고정리를 다시 열어주세요.');
+    }
     if(!result?.ok) throw new Error(result?.message || '재고 정리 권한이 없습니다.');
     const saved = result.transaction || adjustTxn;
     userTransactions.push(saved);
@@ -14289,7 +14336,7 @@ async function saveStockBoxBaseline(){
     userTransactions=userTransactions.filter(row=>String(row.id)!==String(record.id));
     transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
     _stockMapCache=null;
-    toast(String(err?.message || err || '박스수 기준 저장에 실패했습니다.'));
+    toast(err?.code==='inventory_changed'?'재고가 변경되어 저장하지 않았습니다. 취소 후 최신 재고를 확인하고 재고정리를 다시 열어주세요.':String(err?.message || err || '박스수 기준 저장에 실패했습니다.'));
   }finally{
     controls.disabled=false;
   }
@@ -16981,7 +17028,7 @@ function exportProductionCSV(){
 }
 function getStockExportSnapshot(){
   if(!stockPersonalCan('view')){ toast('재고현황 조회 권한이 없습니다.'); return null; }
-  if(!stockSearchActivated || stockSearchDirty || !stockQuerySnapshot || stockRenderTimer ||
+  if(!stockSearchActivated || stockSearchDirty || !stockQuerySnapshot || stockRenderTimer || document.getElementById('stock-recheck') ||
     JSON.stringify(stockQuerySnapshot.filters) !== JSON.stringify(getStockQueryFilters())){
     toast('기준일과 조회조건을 확인하고 먼저 조회해주세요.');
     return null;
@@ -24816,7 +24863,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer-save.js?v=20261211arrival1"></script>
 <script src="erp-raw-outbound-save.js?v=20261215sync1"></script>
 <script src="bulk-transfer.js?v=20261215sync1"></script>
-<script src="inventory-sync.js?v=20261216txnorder1"></script>
+<script src="inventory-sync.js?v=20261217retry1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="m02-auth.js?v=20261217permissions1"></script>
 </body>

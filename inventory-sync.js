@@ -1,11 +1,11 @@
 /* Shared ERP ledger. Only replace server rows, never rebuild data-entry forms. */
 (function(global){
   'use strict';
-  const POLL_MS=5000;
+  const POLL_MS=5000, RESUME_MS=250, MAX_RETRY_MS=30000;
   const el=id=>document.getElementById(id);
   const inventoryPages={'p-stock':'stock','p-production':'production','p-transactions':'transactions','p-workorders':'workorders'};
   let running=false,session='',timer,request,status='off',lastOK='',revision=null,scope='';
-  let renderedRevision=-1,refreshList=false,stockAccess=false;
+  let renderedRevision=-1,refreshList=false,stockAccess=false,failures=0;
   const validating=new Set(),editSources=new Map();
   function access(){
     if(!global.DBMTAuth?.isPersonal() || DBMTAuth.getSessionToken()!==session)return null;
@@ -16,26 +16,31 @@
       ['stock','transactions','production'].find(can);
     return menu ? {menu,stock,prod,scope:JSON.stringify([stock,prod])} : null;
   }
-  function display(next,changed=false){
+  function display(next,changed=false,reason=''){
     const previous=status;
     status=next;
     const badge=el('inventory-sync-status');
     if(badge){
       const target=stockAccess?'재고':'생산일보';
-      const label={off:'',checking:target+' 확인 중…',ready:target+' 최신 · '+lastOK,
-        pending:target+' 갱신 대기',error:'최신 '+target+' 확인 필요'}[next];
+      const label={off:'',checking:reason?target+' · '+reason:target+' 확인 중…',ready:target+' 최신 · '+lastOK,
+        pending:target+' · '+(reason||'갱신 대기'),error:target+' 확인 실패 · 재시도'}[next];
       badge.hidden=next==='off';
       badge.dataset.state=next;
       badge.textContent=label;
-      badge.title=(lastOK?'마지막 '+target+' 확인 '+lastOK+' · ':'')+'눌러서 다시 확인';
+      const hint=next==='pending'?'작업이 끝나면 자동으로 다시 확인합니다.':
+        next==='error'?(reason||'서버 응답을 확인하지 못했습니다.')+' 자동 재시도 예정 · 눌러서 지금 확인':'눌러서 다시 확인';
+      badge.title=(lastOK?'마지막 '+target+' 확인 '+lastOK+' · ':'')+hint;
       if(el('gs-status-badge'))el('gs-status-badge').hidden=next!=='off';
     }
     if(next!=='off' && (changed || next!==previous))inventorySyncRefreshPicker(changed);
   }
   function blocked(){
-    return transactionWritePending || productionWritePending || labelProductionRefreshPromise ||
-      inventoryRefreshPromise || el('stock-note-modal')?.open ||
-      el('stock-adjust-modal')?.classList.contains('hidden')===false;
+    if(productionWritePending)return '생산일보 저장 중';
+    if(transactionWritePending)return '거래 저장 중';
+    if(labelProductionRefreshPromise || inventoryRefreshPromise)return '자료 조회 중';
+    if(el('stock-note-modal')?.open)return '비고 수정 중';
+    if(el('stock-adjust-modal')?.classList.contains('hidden')===false)return '재고 정리 중';
+    return '';
   }
   function refreshDraftBalances(){
     global.DBMTOutboundEdit?.refreshBalances();
@@ -88,13 +93,13 @@
       global.transactionRegistrationTimes = data.transactionRegistrationTimes || {};
       userTransactions=data.transactions.map(row=>({...row,date:String(row.date||'').replaceAll('/','-')}));
       transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
-      safeLocalStorageSet('dbmt_user_transactions',JSON.stringify(userTransactions),true);
+      safeLocalStorageSet('dbmt_user_transactions',isSupabaseServerManagedLocalKey('dbmt_user_transactions')?'':JSON.stringify(userTransactions),true);
     }
     if(rights.prod){
       userProdEntries=data.prod;
-      safeLocalStorageSet('dbmt_user_prod',JSON.stringify(userProdEntries),true);
+      safeLocalStorageSet('dbmt_user_prod',isSupabaseServerManagedLocalKey('dbmt_user_prod')?'':JSON.stringify(userProdEntries),true);
     }
-    markLocalCoreChanged();
+    markLocalCoreChanged({fromInventorySync:true});
     if(rights.stock){
       refreshDraftBalances();
       if(hadStock)renderStock();
@@ -107,14 +112,33 @@
     request=null;
     prior?.controller.abort();
   }
+  function schedule(delay){
+    clearTimeout(timer);
+    if(running && !document.hidden)timer=setTimeout(retry,delay);
+  }
+  // Poll only the local guards while a write or dialog is holding the ledger.
+  // A read started before a local change must never be shared by the next save.
+  function localChanged(){
+    if(!running)return;
+    cancel();
+    schedule(RESUME_MS);
+    try{display('pending',false,blocked());}
+    catch(error){console.warn('재고 대기 표시 실패',error);}
+  }
+  function failed(reason){
+    failures++;
+    schedule(Math.min(MAX_RETRY_MS,POLL_MS*2**Math.min(failures-1,3)));
+    display('error',false,reason);
+  }
   function check(background=false){
     if(!running)return;
+    clearTimeout(timer);
     const rights=access();
-    if(!rights){display('error');return Promise.resolve(false);}
+    if(!rights){cancel();failed('로그인과 조회 권한을 확인해주세요.');return Promise.resolve(false);}
     stockAccess=rights.stock;
-    if(navigator.onLine===false){cancel();display('error');return Promise.resolve(false);}
+    if(navigator.onLine===false){cancel();failed('인터넷 연결을 확인해주세요.');return Promise.resolve(false);}
     if(blocked()){
-      display('pending');
+      localChanged();
       return Promise.resolve(false);
     }
     if(request){
@@ -125,6 +149,9 @@
     const previous=scope===rights.scope && renderedRevision===core ? revision : null;
     const job=request={controller:new AbortController()};
     const timeout=setTimeout(()=>job.controller.abort(),20000);
+    const slow=setTimeout(()=>{
+      if(request===job)display('checking',false,'서버 응답 지연');
+    },3000);
     if(!background || status!=='ready')display('checking');
     job.promise=(async()=>{
       try{
@@ -132,8 +159,9 @@
           p_token:session,p_menu:rights.menu,p_revision:previous
         },{signal:job.controller.signal});
         if(request!==job)return false;
+        job.controller.signal.throwIfAborted();
         if(access()?.scope!==rights.scope || core!==localCoreRevision || blocked()){
-          display('pending');return false;
+          localChanged();return false;
         }
         if(!data?.ok || !data.revision || typeof data.unchanged!=='boolean' ||
            (data.unchanged && (!previous || previous!==data.revision)))throw Error('재고 확인 실패');
@@ -141,15 +169,18 @@
         redrawList();
         revision=data.revision;scope=rights.scope;renderedRevision=localCoreRevision;
         lastOK=new Date().toLocaleTimeString('ko-KR',{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+        failures=0;
         display('ready',!data.unchanged);
+        schedule(POLL_MS);
         return true;
       }catch(error){
         if(request===job){
           if(error.name!=='AbortError')console.warn('재고 자동 확인 실패',error.message);
-          display('error');
+          failed(error.name==='AbortError' || error.code==='57014'?'서버 응답 시간이 초과됐습니다.':'');
         }
         return false;
       }finally{
+        clearTimeout(slow);
         clearTimeout(timeout);
         if(request===job)request=null;
       }
@@ -186,26 +217,29 @@
       return revision;
     }finally{validating.delete(kind);}
   }
-  function retry(){if(running && !document.hidden)void check(true);}
+  function retry(){
+    if(!running || document.hidden)return;
+    if(status==='pending' && blocked()){schedule(RESUME_MS);return;}
+    void check(true);
+  }
   function stop(){
     running=false;session='';revision=null;scope='';renderedRevision=-1;
     lastOK='';refreshList=false;editSources.clear();
-    clearInterval(timer);cancel();display('off');
+    failures=0;clearTimeout(timer);cancel();display('off');
   }
   function start(){
     stop();
     session=global.DBMTAuth?.getSessionToken();
     if(!session || !access())return;
     running=true;
-    timer=setInterval(retry,POLL_MS);
     void check();
   }
   global.addEventListener('focus',retry);
   global.addEventListener('online',retry);
-  global.addEventListener('offline',()=>{if(running){cancel();display('error');}});
+  global.addEventListener('offline',()=>{if(running){cancel();failed('인터넷 연결을 확인해주세요.');}});
   document.addEventListener('visibilitychange',retry);
-  global.DBMTInventorySync={start,stop,check,beforeSave,watchEdit,fingerprint,state:()=>status,
+  global.DBMTInventorySync={start,stop,check,beforeSave,watchEdit,fingerprint,localChanged,state:()=>status,
     current:()=>!running?undefined:renderedRevision===localCoreRevision && status==='ready'?revision:false,
     enter:id=>{if(inventoryPages[id])void check();},
-    conflict:()=>{if(running){display('pending');setTimeout(retry,0);}}};
+    conflict:localChanged};
 })(window);

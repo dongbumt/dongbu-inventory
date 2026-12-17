@@ -61,6 +61,42 @@ async function client(browser,id,errors){
   return page;
 }
 const ready=page=>page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
+async function testProductionRefresh(page){
+  await page.evaluate(()=>{
+    document.querySelectorAll('.tab-panel').forEach(panel=>panel.classList.toggle('active',panel.id==='p-production'));
+    document.getElementById('prod-note').value='생산일보 작성 중';
+    window.productionChecks=[];
+    const gate=new Promise(resolve=>{window.releaseProduction=resolve;});
+    window.sbRpc=async(name,args,options)=>{
+      productionChecks.push([name,args.p_menu,!!options?.signal]);
+      await gate;
+      return testLedger(name,args);
+    };
+    window.productionRefresh=refreshProductionList();
+    void DBMTInventorySync.check();
+  });
+  const button=page.locator('#prod-refresh-btn');
+  assert.equal(await button.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>productionChecks),[['dbmt_erp_check_inventory','production',true]]);
+  assert.equal(await page.evaluate(()=>{releaseProduction();return productionRefresh;}),true);
+  assert.equal(await button.isDisabled(),false);
+  assert.equal(await page.locator('#prod-note').inputValue(),'생산일보 작성 중');
+  store.failed=true;
+  assert.equal(await page.evaluate(()=>refreshProductionList()),false);
+  assert.equal(await button.isDisabled(),false);
+  assert.equal(await page.evaluate(()=>DBMTInventorySync.state()),'error');
+  store.failed=false;
+  store.version++;
+  await page.evaluate(()=>{
+    window.sbRpc=(name,args)=>testLedger(name,args);
+    productionWritePending++;
+    markLocalCoreChanged();
+  });
+  assert.match(await page.locator('#inventory-sync-status').textContent(),/생산일보 저장 중/);
+  await page.evaluate(()=>productionWritePending--);
+  await page.waitForFunction(()=>DBMTInventorySync.state()==='ready',null,{timeout:2500});
+  assert.equal(await page.locator('#prod-note').inputValue(),'생산일보 작성 중');
+}
 async function testTransactionQuery(page){
   const panel=page.locator('#p-transactions');
   const query=panel.getByRole('button',{name:'조건 조회',exact:true});
@@ -181,9 +217,14 @@ async function testRegistrationOrder(page){
     assert.equal(await sale.locator('#prod-note').inputValue(),'생산일보 작성 중');
     assert.equal(await sale.locator('#t-weight').inputValue(),'30');
     assert.match(await sale.locator('#t-stock-search').inputValue(),/99.00KG/);
+    await stock.evaluate(()=>DBMTInventorySync.check());
+    assert.match(await stock.locator('#stock-body').textContent(),/99\.00/);
     store.failed=true;
     await stock.locator('#stock-search-btn').click();
     await stock.locator('#stock-recheck').getByText(/확인하지 못했습니다/).waitFor();
+    assert.match(await stock.locator('#stock-body').textContent(),/이전 조회 결과 표시 중/);
+    assert.match(await stock.locator('#stock-body').textContent(),/99\.00/);
+    assert.equal(await stock.locator('#stock-csv-btn').isDisabled(),true);
     assert.doesNotMatch(await stock.locator('#stock-body').textContent(),/항목 없음/);
     await sale.evaluate(()=>addTransaction());
     assert.equal(store.writes,0);
@@ -192,6 +233,7 @@ async function testRegistrationOrder(page){
     for(const page of [stock,sale])await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await Promise.all([ready(stock),ready(sale)]);
     assert.match(await stock.locator('#stock-body').textContent(),/99.00/);
+    assert.equal(await stock.locator('#stock-recheck').count(),0);
     store.conflict=true;
     await sale.evaluate(()=>addTransaction());
     assert.equal(store.writes,0);
@@ -203,6 +245,7 @@ async function testRegistrationOrder(page){
     assert.equal(store.rows.length,2);
     await testTransactionQuery(sale);
     await testRegistrationOrder(sale);
+    await testProductionRefresh(sale);
     assert.deepEqual(errors,[]);
     console.log('PASS: two clients, automatic receipt and sale, focus, draft preservation, network recovery, conflict, retry and transaction filtering',published||'local');
   }finally{await browser.close();}
