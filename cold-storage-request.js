@@ -52,7 +52,7 @@ function coldStorageSenderProfiles(){
       phone:String(row.documentPhone || row.document_phone || documentOverride?.phone || row.phone || linked.phone || (allowLegacyFallback ? fallback.phone : '') || '').trim(),
       fax:String(row.replyFax || linked.fax || (allowLegacyFallback ? fallback.fax : '') || '').trim(),
       email:String(row.replyEmail || linked.email || (allowLegacyFallback ? fallback.email : '') || '').trim(),
-      seal:String(row.sealAssetKey || linked.sealAssetKey || (allowLegacyFallback ? fallback.seal : '') || '').trim(),
+      seal:String(row.sealAssetKey || documentOverride?.seal || linked.sealAssetKey || (allowLegacyFallback ? fallback.seal : '') || '').trim(),
       isDefault:row.isDefault === true
     }];
   }).filter(Boolean));
@@ -95,6 +95,7 @@ let coldStoragePreviewSerial = 0;
 const coldStorageSealPromises = new Map();
 let coldStorageRefreshPromise = null;
 let coldStorageFaxCapabilities = {fax:false, faxProvider:'바로빌', faxMode:'테스트'};
+let coldStorageFaxCheck = 0;
 
 function coldStorageId(prefix='csr'){
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`;
@@ -418,6 +419,9 @@ function syncColdStorageFaxOptions(){
 
 function coldStorageSyncInputs(){
   if(!coldStorageDraft) coldStorageDraft = coldStorageBlankDraft();
+  if(coldStorageFaxCapabilities.senderProfileId && coldStorageFaxCapabilities.senderProfileId !== coldStorageDraft.requesterId){
+    loadColdStorageFaxCapabilities();
+  }
   const values = {
     'csr-date':'requestDate','csr-sender-profile':'requesterId','csr-warehouse':'warehouse','csr-fax':'fax',
     'csr-manager':'managerName','csr-manager-phone':'managerPhone','csr-note':'note'
@@ -928,7 +932,7 @@ function coldStorageSealImage(asset){
   const promise = new Promise(resolve=>{
     const image = new Image();
     image.onload = ()=>resolve(image);
-    image.onerror = ()=>resolve(null);
+    image.onerror = ()=>{ coldStorageSealPromises.delete(source);resolve(null); };
     image.src = source;
   });
   coldStorageSealPromises.set(source,promise);
@@ -1006,7 +1010,7 @@ function coldStorageKoreanDate(value){
   return match ? `${match[1]}년 ${Number(match[2])}월 ${Number(match[3])}일` : String(value || '');
 }
 
-async function renderColdStorageRequestCanvas(target,record=coldStorageDraft){
+async function renderColdStorageRequestCanvas(target,record=coldStorageDraft,forFax=false){
   const canvas = target || document.createElement('canvas');
   canvas.width = COLD_STORAGE_CANVAS_WIDTH;
   canvas.height = COLD_STORAGE_CANVAS_HEIGHT;
@@ -1075,6 +1079,9 @@ async function renderColdStorageRequestCanvas(target,record=coldStorageDraft){
   csrDrawText(ctx,`전화  ${requester.phone}    FAX  ${requester.fax}`,115,companyY+215,{size:20,maxWidth:700});
   csrDrawText(ctx,`대표자  ${requester.representative}  (인)`,1125,companyY+82,{size:27,weight:600,align:'right',maxWidth:330});
   const seal = await coldStorageSealImage(requester.seal);
+  if(forFax && normalized.requesterId === 'dongbu_distribution' && !seal){
+    throw new Error('동부축산유통 직인을 불러오지 못했습니다. 직인을 확인한 후 다시 전송해주세요.');
+  }
   if(seal){ ctx.save();ctx.globalAlpha=.9;ctx.drawImage(seal,980,companyY+103,145,145);ctx.restore(); }
 
   csrDrawText(ctx,`문서번호  ${normalized.id || '저장 전'}`,85,1695,{size:17,color:'#707782',maxWidth:500});
@@ -1128,6 +1135,7 @@ function updateColdStorageFaxButton(){
 }
 
 async function loadColdStorageFaxCapabilities(){
+  const check = ++coldStorageFaxCheck;
   const message = document.getElementById('csr-fax-config');
   const password = typeof getSupabasePassword === 'function' ? getSupabasePassword() : '';
   if(!COLD_STORAGE_PUBLIC_MODE && !password){
@@ -1143,24 +1151,28 @@ async function loadColdStorageFaxCapabilities(){
     updateColdStorageFaxButton();
     return;
   }
+  coldStorageFaxCapabilities = {fax:false,senderProfileId};
+  updateColdStorageFaxButton();
   try{
     const result = await sbFunctionRequest('send-document-request',{
-      action:COLD_STORAGE_PUBLIC_MODE ? 'cold_storage_public_capabilities' : 'capabilities',
+      action:COLD_STORAGE_PUBLIC_MODE ? 'cold_storage_public_capabilities' : 'cold_storage_capabilities',
       erpSessionToken:COLD_STORAGE_PUBLIC_MODE ? undefined : password,
       senderProfileId,
       requesterId:senderProfileId
     });
+    if(check !== coldStorageFaxCheck) return;
     if(COLD_STORAGE_PUBLIC_MODE && Array.isArray(result?.senderProfiles)){
       coldStorageRemoteSenderProfiles = result.senderProfiles;
       coldStoragePopulateOptions();
     }
-    coldStorageFaxCapabilities = {fax:!!result?.fax,faxProvider:result?.faxProvider || '바로빌',faxMode:result?.faxMode || '테스트'};
+    coldStorageFaxCapabilities = {senderProfileId,fax:!!result?.fax,faxProvider:result?.faxProvider || '바로빌',faxMode:result?.faxMode || '테스트'};
     if(message){
       message.style.display = coldStorageFaxCapabilities.fax ? 'none' : '';
-      message.textContent = coldStorageFaxCapabilities.fax ? '' : '바로빌 계정·인증키 설정이 필요합니다.';
+      message.textContent = coldStorageFaxCapabilities.fax ? '' : result?.faxError || '바로빌 계정·인증키 설정이 필요합니다.';
     }
   }catch(err){
-    coldStorageFaxCapabilities = {fax:false,faxProvider:'바로빌',faxMode:'테스트'};
+    if(check !== coldStorageFaxCheck) return;
+    coldStorageFaxCapabilities = {senderProfileId,fax:false,faxProvider:'바로빌',faxMode:'테스트'};
     if(message){ message.style.display='';message.textContent=`팩스 발송 상태 확인 실패: ${err?.message || err}`; }
   }
   updateColdStorageFaxButton();
@@ -1171,19 +1183,22 @@ async function sendColdStorageRequestFax(){
   if(!validated) return;
   const password = typeof getSupabasePassword === 'function' ? getSupabasePassword() : '';
   if(!COLD_STORAGE_PUBLIC_MODE && !password){ toast('ERP 사용자 로그인이 필요합니다.'); return; }
-  if(!coldStorageFaxCapabilities.fax){
+  if(!coldStorageFaxCapabilities.fax || coldStorageFaxCapabilities.senderProfileId !== validated.requesterId){
     await loadColdStorageFaxCapabilities();
+    if(coldStorageDraft.requesterId !== validated.requesterId) return;
     if(!coldStorageFaxCapabilities.fax){ toast('바로빌 팩스 연결 상태를 확인하세요.'); return; }
   }
   const modeText = coldStorageFaxCapabilities.faxMode === '테스트' ? '\n\n현재 바로빌 테스트 환경입니다.' : '';
-  if(!confirm(`${validated.warehouse} (${validated.fax})로 ${validated.requestType} 요청서를 팩스 전송할까요?${modeText}`)) return;
+  const senderText = validated.requesterId === 'dongbu_distribution'
+    ? '\n\n요청서 발신 · (주)동부축산유통\n팩스 전송 계정 · 동부엠티' : '';
+  if(!confirm(`${validated.warehouse} (${validated.fax})로 ${validated.requestType} 요청서를 팩스 전송할까요?${senderText}${modeText}`)) return;
 
   const saved = await saveColdStorageRequest({requireFax:true,quiet:true});
   if(!saved) return;
   const button = document.getElementById('csr-fax-button');
   if(button){ button.disabled=true;button.textContent='팩스 전송 중...'; }
   try{
-    const canvas = await renderColdStorageRequestCanvas(null,saved);
+    const canvas = await renderColdStorageRequestCanvas(null,saved,true);
     const imageDataUrl = canvas.toDataURL('image/jpeg',.9);
     const result = await sbFunctionRequest('send-document-request',{
       action:COLD_STORAGE_PUBLIC_MODE ? 'cold_storage_public_fax' : 'cold_storage_fax',

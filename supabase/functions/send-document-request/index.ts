@@ -18,6 +18,7 @@ interface DeliveryRequest {
   action?:
     | "capabilities"
     | "send"
+    | "cold_storage_capabilities"
     | "cold_storage_fax"
     | "cold_storage_fax_status"
     | "cold_storage_public_load"
@@ -61,6 +62,7 @@ interface RequestSenderProfile {
   address: string;
   sealAssetKey: string;
   businessRegistrationNo: string;
+  siteRegistrationNo: string;
 }
 
 interface SenderProfileDefinition {
@@ -353,6 +355,10 @@ function allSenderDefinitionsFromMaster(master: any): SenderProfileDefinition[] 
 
 async function getRequestSenderProfile(supabase: any, senderProfileId = "", includeInactive = false) {
   const master = await getCompanyMasterProjection(supabase, true);
+  return requestSenderFromMaster(master, senderProfileId, includeInactive);
+}
+
+function requestSenderFromMaster(master: any, senderProfileId: string, includeInactive = false): RequestSenderProfile {
   if (!master) throw new Error("법인·발신 프로필 기준정보를 불러오지 못했습니다.");
   const definitions = includeInactive ? allSenderDefinitionsFromMaster(master) : senderDefinitionsFromMaster(master);
   const senderDefinition = resolveSenderProfileDefinition(definitions, senderProfileId);
@@ -396,6 +402,7 @@ async function getRequestSenderProfile(supabase: any, senderProfileId = "", incl
     address: senderDefinition.documentAddress || [clean(identitySite.roadAddress, 250), clean(identitySite.detailAddress, 200)].filter(Boolean).join(" "),
     sealAssetKey: senderDefinition.sealAssetKey || clean(company.sealAssetKey, 250),
     businessRegistrationNo,
+    siteRegistrationNo: clean(senderSite.businessRegistrationNo, 10),
   } satisfies RequestSenderProfile;
 }
 
@@ -418,13 +425,20 @@ async function getRequesterSnapshot(supabase: any, senderProfileId: string) {
   };
 }
 
-async function getSenderProfileProjection(supabase: any) {
+async function getSenderProfileProjection(supabase: any, coldStorage = false) {
   const master = await getCompanyMasterProjection(supabase, true);
   if (!Array.isArray(master?.companies) || !master.companies.length) return [];
   const definitions = senderDefinitionsFromMaster(master);
-  return Promise.all(definitions.map(async (profile) => {
-    const sender = await getRequestSenderProfile(supabase, profile.id);
-    const config = barobillConfig(sender);
+  return definitions.map((profile) => {
+    const sender = requestSenderFromMaster(master, profile.id);
+    let config: ReturnType<typeof barobillConfig> | undefined;
+    let faxError = "";
+    try {
+      config = coldStorage ? coldStorageFaxConfig(master, sender) : barobillConfig(sender);
+    } catch (error) {
+      // A missing fax account must not prevent editing or printing a request.
+      faxError = clean(error instanceof Error ? error.message : error, 300);
+    }
     return {
       id: profile.id,
       displayName: sender.displayName,
@@ -437,10 +451,11 @@ async function getSenderProfileProjection(supabase: any) {
       phone: sender.phone,
       sealAssetKey: sender.sealAssetKey,
       isDefault: profile.isDefault,
-      faxConfigured: isBarobillConfigured(config),
-      faxMode: config.isTest ? "테스트" : "운영",
+      faxConfigured: Boolean(config && isBarobillConfigured(config)),
+      faxMode: config?.isTest === false ? "운영" : "테스트",
+      ...(faxError ? { faxError } : {}),
     };
-  }));
+  });
 }
 
 async function getInventoryLocationProjection(supabase: any) {
@@ -786,6 +801,21 @@ function isBarobillConfigured(config: ReturnType<typeof barobillConfig>) {
   return Boolean(config.certKey && config.corpNum && config.senderId && config.memberPassword && config.fromNumber);
 }
 
+// Only the cold-storage fax transport is shared. The printed requester, seal,
+// reply details and history keep their own sender profile.
+function coldStorageFaxConfig(master: any, requester: RequestSenderProfile, includeInactive = false) {
+  const account = requester.profileId === "dongbu_distribution"
+    ? requestSenderFromMaster(master, "dongbumt", includeInactive)
+    : requester;
+  const config = barobillConfig(account);
+  if (!isBarobillConfigured(config)) throw new Error("바로빌 팩스 연동정보가 아직 설정되지 않았습니다.");
+  const registrationNo = account.profileId === "dongbumt" ? account.siteRegistrationNo : account.businessRegistrationNo;
+  if (!/^\d{10}$/.test(registrationNo) || registrationNo !== config.corpNum) {
+    throw new Error("팩스 전송 사업장의 사업자번호와 바로빌 계정의 사업자번호가 일치하지 않습니다.");
+  }
+  return config;
+}
+
 async function uploadBarobillBytes(fileName: string, bytes: Uint8Array, config: ReturnType<typeof barobillConfig>) {
   const ftp = new FtpClient(30000);
   try {
@@ -896,14 +926,8 @@ async function sendColdStorageFax(
   itemCount: number,
   imageDataUrl: string,
   sender: RequestSenderProfile,
+  config: ReturnType<typeof barobillConfig>,
 ) {
-  const config = barobillConfig(sender);
-  if (!isBarobillConfigured(config)) {
-    throw new Error("바로빌 연동정보가 아직 설정되지 않았습니다.");
-  }
-  if (sender.businessRegistrationNo && sender.businessRegistrationNo.replace(/\D/g, "") !== config.corpNum) {
-    throw new Error("기본 법인의 사업자번호와 바로빌 법인번호가 일치하지 않습니다.");
-  }
   const bytes = decodeJpegDataUrl(imageDataUrl);
   const fileName = `dbmt_cold_storage_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.jpg`;
   await uploadBarobillBytes(fileName, bytes, config);
@@ -930,8 +954,7 @@ async function sendColdStorageFax(
   };
 }
 
-async function getColdStorageFaxStatus(messageId: string, sender: RequestSenderProfile) {
-  const config = barobillConfig(sender);
+async function getColdStorageFaxStatus(messageId: string, config: ReturnType<typeof barobillConfig>) {
   if (!config.certKey || !config.corpNum) throw new Error("바로빌 연동정보가 아직 설정되지 않았습니다.");
   const detailXml = await barobillSoap("GetFaxMessageEx2", {
     CERTKEY: config.certKey,
@@ -964,7 +987,7 @@ async function getColdStorageFaxStatus(messageId: string, sender: RequestSenderP
 async function getPublicColdStorageData(supabase: any) {
   const [inventoryLocations, senderProfiles, appDataResult] = await Promise.all([
     getInventoryLocationProjection(supabase),
-    getSenderProfileProjection(supabase),
+    getSenderProfileProjection(supabase, true),
     supabase.from("app_data")
     .select("key,payload")
     .in("key", ["coldStorageRequests", "traderInfoMap"]),
@@ -1060,7 +1083,7 @@ Deno.serve(async (req) => {
   }
 
   const publicActionMap: Record<string, string> = {
-    cold_storage_public_capabilities: "capabilities",
+    cold_storage_public_capabilities: "cold_storage_capabilities",
     cold_storage_public_fax: "cold_storage_fax",
     cold_storage_public_fax_status: "cold_storage_fax_status",
   };
@@ -1090,7 +1113,7 @@ Deno.serve(async (req) => {
       ? { menu: "document_check", action: "api_send" }
       : requestedAction === "cold_storage_fax"
         ? { menu: "cold_storage_request", action: "api_send" }
-        : requestedAction === "cold_storage_fax_status"
+        : requestedAction === "cold_storage_fax_status" || requestedAction === "cold_storage_capabilities"
           ? { menu: "cold_storage_request", action: "view" }
           : { menu: null, action: "view" };
     const { data: sessionOk, error: sessionError } = await supabase.rpc("dbmt_erp_edge_authorized", {
@@ -1126,16 +1149,21 @@ Deno.serve(async (req) => {
   }
 
   payload.action = (publicActionMap[requestedAction] || requestedAction) as DeliveryRequest["action"];
-  if (payload.action === "capabilities" && !requestedSenderProfileId(payload)) {
+  if (payload.action === "capabilities" || payload.action === "cold_storage_capabilities") {
     try {
-      const senderProfiles = await getSenderProfileProjection(supabase);
-      const defaultProfile = senderProfiles.find((profile: any) => profile.isDefault) || senderProfiles[0] || null;
+      const coldStorage = payload.action === "cold_storage_capabilities" || Boolean(payload.requesterId);
+      const senderProfiles = await getSenderProfileProjection(supabase, coldStorage);
+      const id = requestedSenderProfileId(payload);
+      const profile = id ? senderProfiles.find((row) => row.id === id)
+        : senderProfiles.find((row) => row.isDefault) || senderProfiles[0];
+      if (id && !profile) return jsonResponse(req, { error: "발신 프로필이 없거나 사용할 수 없습니다." }, 400);
       return jsonResponse(req, {
         email: Boolean(env("DAUM_SMTP_USER") && env("DAUM_SMTP_APP_PASSWORD") && env("DAUM_SMTP_FROM")),
-        fax: Boolean(defaultProfile?.faxConfigured),
+        fax: Boolean(profile?.faxConfigured),
+        ...(profile?.faxError ? { faxError: profile.faxError } : {}),
         faxProvider: "바로빌",
-        faxMode: clean(defaultProfile?.faxMode, 20) || "테스트",
-        senderProfileId: clean(defaultProfile?.id, 50),
+        faxMode: clean(profile?.faxMode, 20) || "테스트",
+        senderProfileId: clean(profile?.id, 50),
         senderProfiles,
       });
     } catch (error) {
@@ -1145,9 +1173,15 @@ Deno.serve(async (req) => {
   let selectedSender: RequestSenderProfile;
   let faxConfig: ReturnType<typeof barobillConfig>;
   try {
-    const includeInactive = payload.action === "cold_storage_fax_status";
-    selectedSender = await getRequestSenderProfile(supabase, requestedSenderProfileId(payload), includeInactive);
-    faxConfig = barobillConfig(selectedSender);
+    if (payload.action === "cold_storage_fax" || payload.action === "cold_storage_fax_status") {
+      const includeInactive = payload.action === "cold_storage_fax_status";
+      const master = await getCompanyMasterProjection(supabase, true);
+      selectedSender = requestSenderFromMaster(master, requestedSenderProfileId(payload), includeInactive);
+      faxConfig = coldStorageFaxConfig(master, selectedSender, includeInactive);
+    } else {
+      selectedSender = await getRequestSenderProfile(supabase, requestedSenderProfileId(payload));
+      faxConfig = barobillConfig(selectedSender);
+    }
   } catch (error) {
     return jsonResponse(req, { error: clean(error instanceof Error ? error.message : error, 1000) }, 400);
   }
@@ -1158,13 +1192,6 @@ Deno.serve(async (req) => {
     faxMode: faxConfig.isTest ? "테스트" : "운영",
     senderProfileId: selectedSender.profileId,
   };
-  if (payload.action === "capabilities") {
-    try {
-      return jsonResponse(req, { ...capabilities, senderProfiles: await getSenderProfileProjection(supabase) });
-    } catch (error) {
-      return jsonResponse(req, { error: clean(error instanceof Error ? error.message : error, 1000) }, 502);
-    }
-  }
 
   if (payload.action === "cold_storage_fax_status") {
     const messageId = clean(payload.messageId, 30);
@@ -1175,7 +1202,7 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { error: "바로빌 팩스 연동정보가 아직 설정되지 않았습니다." }, 503);
     }
     try {
-      return jsonResponse(req, { ok: true, ...(await getColdStorageFaxStatus(messageId, selectedSender)) });
+      return jsonResponse(req, { ok: true, ...(await getColdStorageFaxStatus(messageId, faxConfig)) });
     } catch (error) {
       const message = clean(error instanceof Error ? error.message : error, 1000);
       return jsonResponse(req, { error: message || "팩스 상태 조회에 실패했습니다." }, 502);
@@ -1196,7 +1223,7 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { error: "바로빌 팩스 연동정보가 아직 설정되지 않았습니다." }, 503);
     }
     try {
-      const result = await sendColdStorageFax(warehouse, recipient, requestType, itemCount, imageDataUrl, selectedSender);
+      const result = await sendColdStorageFax(warehouse, recipient, requestType, itemCount, imageDataUrl, selectedSender, faxConfig);
       console.info("Cold storage fax accepted", { requestId, warehouse, requestType, itemCount, messageId: result.messageId });
       return jsonResponse(req, {
         ok: true,

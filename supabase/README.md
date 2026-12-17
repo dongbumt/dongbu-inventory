@@ -158,10 +158,9 @@ master key/name may be stored in `operatorTraderKey` and `operatorName`, while
 `businessRegistrationNo` may be empty for a location that is not our registered
 place of business. The head office must have a business registration number.
 
-`document_sender_profiles` separates the two fax/document sender choices from
-the legal-company master. A profile can select a business site and override only
-its label, reply email/fax, seal asset, and non-secret `secretAlias`. It does not
-duplicate legal-company or business-registration data. Actual Barobill account
+`document_sender_profiles` separates the printed requester from the legal-company
+master. A profile can specify document details, reply contacts, a seal asset,
+a linked business site and a non-secret `secretAlias`. Actual Barobill account
 credentials stay in Edge Function secrets. The script intentionally inserts no
 master data. Confirm the legal company and site details before entering them
 through the ERP. Saves use the current `revision` value to reject stale browser
@@ -296,13 +295,16 @@ the legacy alias `dongbu_distribution` selects
 `BAROBILL_PROFILE_DONGBU_DISTRIBUTION_CERT_KEY`, `_CORP_NUM`, `_SENDER_ID`,
 `_MEMBER_PASSWORD`, `_FROM_NUMBER`, and `_ENV`. Profile-scoped values take
 priority. Account credentials and the outbound number may fall back to the
-common `BAROBILL_*` values above because both sender profiles belong to the same
-legal company. A scoped `_FROM_NUMBER` overrides the common number when a sender
-needs a separate outbound identity. The alias selects a credential group; credentials themselves
-must never be stored in the database. Every
-profile's Barobill corporate number must match the single ERP company's legal
-corporate/business identity expected by the delivery function, or fax delivery
-must be rejected.
+common `BAROBILL_*` values above. A scoped `_FROM_NUMBER` overrides the common
+number. Never store credentials in the database.
+
+For cold-storage requests, `dongbu_distribution` keeps its own document name,
+registration number, seal, reply contacts and history. The ERP and standalone
+page both use the `dongbumt` account for availability, fax upload, sending and
+status checks. Its configured corporate number must match the linked Dongbumt
+business site. Do not replace the common account number with the printed
+requester's registration number. Regular document requests keep their existing
+profile-specific delivery rules.
 
 Use `BAROBILL_ENV=test` until test fax delivery is verified. Change it to
 `production` only after the Barobill production account and balance are ready.
