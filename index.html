@@ -2354,15 +2354,24 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 
     <details class="trace-preview-notice" id="trace-mtrace-report">
       <summary>국내산 묶음번호 등록 · 이력제 신고</summary>
+      <style>
+        #trace-mtrace-report .report-types { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
+        #trace-mtrace-report .report-types [aria-pressed="true"] { background:var(--indigo,#3730a3); color:#fff; }
+        #trace-mtrace-report .report-workspace { display:grid; grid-template-columns:minmax(280px,2fr) minmax(360px,3fr); gap:12px; }
+        #trace-mtrace-report .report-workspace > div { min-width:0; }
+        #trace-mtrace-report .report-workspace table { min-width:100%; }
+        #trace-mtrace-report .report-active td { background:#eef2ff; }
+        #trace-mtrace-report .report-detail input { min-width:66px; width:100%; }
+        #trace-mtrace-report .report-selection { margin:8px 0; }
+        @media(max-width:900px) { #trace-mtrace-report .report-workspace { grid-template-columns:1fr; } }
+      </style>
+      <div class="report-types" role="group" aria-label="국내산 신고 유형">
+        <button type="button" class="btn btn-secondary" data-mtrace-kind="inbound" aria-pressed="true">매입실적신고</button>
+        <button type="button" class="btn btn-secondary" data-mtrace-kind="bundle" aria-pressed="false">묶음번호 구성</button>
+        <button type="button" class="btn btn-secondary" data-mtrace-kind="packaging" aria-pressed="false">포장실적신고</button>
+        <button type="button" class="btn btn-secondary" data-mtrace-kind="outbound" aria-pressed="false">매출실적신고</button>
+      </div>
       <div class="trace-preview-filter-actions">
-        <label>신고 유형
-          <select id="mtrace-report-kind">
-            <option value="inbound">매입실적</option>
-            <option value="bundle">묶음번호 구성</option>
-            <option value="packaging">포장실적</option>
-            <option value="outbound">매출실적</option>
-          </select>
-        </label>
         <label>축종
           <select id="mtrace-report-species"><option value="pig">돼지</option><option value="cattle">소</option></select>
         </label>
@@ -2371,7 +2380,15 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       </div>
       <p id="mtrace-report-connection" role="status"></p>
       <p id="mtrace-report-message" role="status">위에서 기간을 지정한 뒤 신고할 거래를 조회하세요.</p>
-      <div class="trace-preview-table-wrap" id="mtrace-report-rows"></div>
+      <div class="report-selection" id="mtrace-report-selection" hidden>
+        <button type="button" class="btn btn-secondary btn-sm" id="mtrace-report-select-all">전체선택</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="mtrace-report-select-none">선택해제</button>
+        <span id="mtrace-report-count" aria-live="polite"></span>
+      </div>
+      <div class="report-workspace">
+        <div class="trace-preview-table-wrap" id="mtrace-report-rows"></div>
+        <div class="trace-preview-table-wrap report-detail" id="mtrace-report-detail"></div>
+      </div>
       <form id="mtrace-report-form" hidden></form>
       <details id="mtrace-report-history" hidden><summary>최근 전송 기록</summary><ul></ul></details>
     </details>
@@ -24753,7 +24770,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
 <script src="trace-integration.js?v=20261217meatwatch"></script>
 <script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
-<script src="trace-mtrace-report.js?v=20261217domestic"></script>
+<script src="trace-mtrace-report.js?v=20261217workflow"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>

@@ -3,11 +3,13 @@
   const byId = id=>document.getElementById(id);
   const panel = byId('trace-mtrace-report');
   if(!panel) return;
-  const kind = byId('mtrace-report-kind');
+  const tabs = [...panel.querySelectorAll('[data-mtrace-kind]')];
   const species = byId('mtrace-report-species');
   const connection = byId('mtrace-report-connection');
   const message = byId('mtrace-report-message');
   const list = byId('mtrace-report-rows');
+  const detail = byId('mtrace-report-detail');
+  const selection = byId('mtrace-report-selection');
   const load = byId('mtrace-report-load');
   const check = byId('mtrace-report-status');
   const form = byId('mtrace-report-form');
@@ -15,7 +17,10 @@
   const labels = {inbound:'매입실적', bundle:'묶음번호 구성', packaging:'포장실적', outbound:'매출실적'};
   const statuses = {succeeded:'접수 완료', failed:'기관 반려', sending:'전송 중', correction_required:'접수 확인 필요'};
   const types = {inbound:['입고'], bundle:['입고','사용'], packaging:['생산입고'], outbound:['출고']};
-  let choices = [];
+  let kind = 'inbound';
+  let groups = [];
+  let active = null;
+  let receipts = new Map();
   let revision = 0;
   let mode = null;
   let operatorCode = null;
@@ -28,17 +33,23 @@
   function sendState(){
     const button = form.querySelector('button[type=submit]');
     if(!button) return;
-    button.disabled = sending || !mode || !window.DBMTAuth?.can('trace_integration','api_send');
-    button.textContent = mode === 'T' ? '테스트 전송' : '이력제 신고 전송';
+    button.disabled = sending || !mode || !selectedCount() || !window.DBMTAuth?.can('trace_integration','api_send');
+    button.textContent = mode === 'T' ? '선택 건 테스트 전송' : '선택 건 실적신고 전송';
   }
 
   async function refreshStatus(){
     if(!window.DBMTAuth?.can('trace_integration','view')) return;
+    if(check.disabled) return;
     check.disabled = true;
     try{
       const result = await rpc('status');
-      mode = result.ready ? result.mode : null;
+      const nextMode = result.ready ? result.mode : null;
+      if(mode !== nextMode) receipts.clear();
+      mode = nextMode;
       operatorCode = result.operatorCode;
+      for(const record of result.history || []){
+        if(record.source.startsWith('tx:')) receipts.set(`${record.provider}:${record.kind}:${record.source.slice(3)}`,record);
+      }
       connection.textContent = mode === 'R' ? '운영 전송 연결' : mode === 'T' ? '테스트 전송 연결' : '사업장 신고 API 접속 설정이 필요합니다.';
       const items = (result.history || []).map(record=>{
         const li = document.createElement('li');
@@ -54,14 +65,18 @@
       connection.textContent = '신고 서비스 연결을 확인할 수 없습니다.';
     }finally{
       check.disabled = false;
-      sendState();
+      updateSelection();
     }
   }
 
   function clear(){
     revision++;
-    choices = [];
+    groups = [];
+    active = null;
     list.replaceChildren();
+    detail.replaceChildren();
+    selection.hidden = true;
+    byId('mtrace-report-issues')?.remove();
     form.replaceChildren();
     form.hidden = true;
     load.disabled = false;
@@ -91,11 +106,13 @@
     return input;
   }
 
-  function buildForm(){
+  function buildForm(settings = {}){
     const fields = document.createElement('div');
     fields.className = 'trace-preview-filters';
-    form.replaceChildren(fields);
-    if(kind.value === 'bundle'){
+    const heading = document.createElement('p');
+    heading.textContent = kind === 'bundle' ? '선택한 원육의 묶음 정보' : `${active.date} · ${active.name} 신고 정보`;
+    form.replaceChildren(heading,fields);
+    if(kind === 'bundle'){
       const now = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
       const number = field(fields,'묶음번호','bundleNo','');
       number.placeholder = 'L + 숫자 14자리';
@@ -115,7 +132,7 @@
       if(species.value === 'cattle'){
         field(fields,'쇠고기 묶음 등급 요건을 확인했습니다','confirmedGrade',null,null,'checkbox').required = true;
       }
-    }else if(kind.value === 'packaging'){
+    }else if(kind === 'packaging'){
       if(species.value === 'cattle'){
         field(fields,'가공 차수','processOrder','',[['','선택'],['1','1차'],['2','2차'],['3','3차']]).required = true;
       }
@@ -127,10 +144,16 @@
       field(fields,'반품 여부','returned','',[['','선택'],['N','일반 거래'],['Y','반품']]).required = true;
       if(species.value === 'pig'){
         field(fields,'지육·정육','partType','',[['','선택'],['P','정육'],['T','지육']]).required = true;
-        if(kind.value === 'inbound'){
+        if(kind === 'inbound'){
           field(fields,'매입 구분','purchaseType','',[['','선택'],['511010','자체매입'],['511020','외부매입']]).required = true;
         }
       }
+    }
+    for(const [key,value] of Object.entries(settings)){
+      const input = form.elements.namedItem(key);
+      if(!input) continue;
+      if(input.type === 'checkbox') input.checked = value === true;
+      else input.value = value;
     }
     const submit = document.createElement('button');
     submit.type = 'submit';
@@ -140,28 +163,92 @@
     sendState();
   }
 
-  function render(rows){
+  function tableFor(headings){
     const table = document.createElement('table');
     table.className = 'trace-preview-table';
     const head = table.createTHead().insertRow();
-    for(const text of ['선택','일자','구분','품목','이력번호','중량(KG)','거래처','부위코드','부위명','도체번호']){
+    for(const text of headings){
       const th = document.createElement('th');
       th.textContent = text;
       head.append(th);
     }
-    const body = table.createTBody();
+    return {table,body:table.createTBody()};
+  }
+
+  function saveSettings(){
+    if(!active || form.hidden) return;
+    const target = kind === 'bundle' ? groups[0] : active;
+    target.settings = {...Object.fromEntries(new FormData(form)),confirmedGrade:form.elements.confirmedGrade?.checked === true};
+    target.valid = form.checkValidity();
+  }
+
+  function selectedCount(){
+    return groups.flatMap(group=>group.items).filter(item=>item.check.checked && !item.check.disabled).length;
+  }
+
+  function updateSelection(){
+    for(const group of groups){
+      let count = 0;
+      let available = 0;
+      const state = new Set();
+      for(const item of group.items){
+        const receipt = kind === 'bundle' ? null : receipts.get(`domestic_${species.value}:${kind}:${item.row.transactionId}`);
+        item.check.disabled = !!receipt;
+        if(receipt) item.check.checked = false;
+        if(receipt) state.add(statuses[receipt.status] || receipt.status);
+        else available++;
+        if(item.check.checked) count++;
+        item.statusCell.textContent = receipt ? (statuses[receipt.status] || receipt.status) : '접수 미확인';
+      }
+      group.check.checked = available > 0 && count === available;
+      group.check.indeterminate = count > 0 && count !== available;
+      group.check.disabled = available === 0;
+      group.statusCell.textContent = state.size ? [...state, ...(available ? ['미확인 포함'] : [])].join(' · ') : '접수 미확인';
+    }
+    byId('mtrace-report-count').textContent = `품목 ${selectedCount()}건 선택`;
+    sendState();
+  }
+
+  function setGroup(group, value){
+    for(const item of group.items) if(!item.check.disabled) item.check.checked = value;
+  }
+
+  function displayGroup(group){
+    if(active === group) return;
+    saveSettings();
+    if(active) active.element.classList.remove('report-active');
+    active = group;
+    group.element.classList.add('report-active');
+    const {table,body} = tableFor(['선택','품목','산지','등급','박스','중량(KG)','이력번호','부위코드','부위명','도체번호','접수 상태']);
+    body.append(...group.items.map(item=>item.element));
+    detail.replaceChildren(table);
+    buildForm((kind === 'bundle' ? groups[0] : group).settings);
+  }
+
+  function render(rows){
+    const {table,body} = tableFor(['선택','거래일','거래처·작업','건수','총중량(KG)','접수 상태']);
     const savedTx = new Map((typeof transactions === 'undefined' ? [] : transactions).map(row=>[String(row.id),row]));
     const products = new Map((typeof labelProducts === 'undefined' ? [] : labelProducts).map(row=>[String(row.id),row]));
-    choices = rows.map(row=>{
-      const tr = body.insertRow();
+    const grouped = new Map();
+    for(const row of rows){
       const tx = savedTx.get(String(row.transactionId)) || {};
       const product = products.get(String(tx.labelProductId || tx.productId)) || {};
-      const selected = document.createElement('input');
-      selected.type = kind.value === 'bundle' ? 'checkbox' : 'radio';
-      selected.name = 'mtrace-selected';
-      selected.setAttribute('aria-label', `${row.date} ${row.product} ${row.lot || ''}`);
-      tr.insertCell().append(selected);
-      for(const value of [row.date,row.transactionType,row.product,row.lot,row.weight,row.trader]){
+      const work = String(row.sourceKey || '').startsWith('prod:') ? row.sourceKey : '';
+      const key = JSON.stringify([row.date,row.trader || '',work]);
+      if(!grouped.has(key)){
+        const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
+        grouped.set(key,{date:row.date,name:row.trader || (work ? `작업 ${work.slice(5)}` : '거래처 미등록'),
+          valid:kind === 'packaging' && species.value === 'pig',
+          items:[],settings:{businessNo:trader.regno || '',businessName:trader.fullname || row.trader || ''}});
+      }
+      const tr = document.createElement('tr');
+      const checked = document.createElement('input');
+      checked.type = 'checkbox';
+      checked.setAttribute('aria-label', `${row.product} ${row.lot || ''} 선택`);
+      checked.addEventListener('change',updateSelection);
+      tr.insertCell().append(checked);
+      const grades = tx.livestockGrades;
+      for(const value of [row.product,row.origin,Array.isArray(grades) ? grades.join(', ') : grades,tx.boxCount,row.weight,row.lot]){
         tr.insertCell().textContent = value ?? '';
       }
       const code = tx.nationalPartCode || product.nationalPartCode || '';
@@ -174,18 +261,33 @@
       slaughterNo.size = 5;
       slaughterNo.maxLength = 4;
       slaughterNo.disabled = species.value !== 'pig';
-      selected.addEventListener('change',()=>{
-        const related = ['inbound','outbound'].includes(kind.value);
-        if(!related || !selected.checked) return;
-        const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
-        form.elements.businessNo.value = trader.regno || '';
-        form.elements.businessName.value = trader.fullname || row.trader || '';
-        form.elements.siteType.value = '';
-      });
-      return {row,selected,partCode,partName,slaughterNo};
-    });
+      grouped.get(key).items.push({row,element:tr,check:checked,partCode,partName,slaughterNo,statusCell:tr.insertCell()});
+    }
+    groups = [...grouped.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date)) || a.name.localeCompare(b.name,'ko'));
+    for(const group of groups){
+      const tr = body.insertRow();
+      group.element = tr;
+      const checked = document.createElement('input');
+      checked.type = 'checkbox';
+      checked.setAttribute('aria-label',`${group.date} ${group.name} 선택`);
+      checked.addEventListener('change',()=>{ setGroup(group,checked.checked); updateSelection(); });
+      tr.insertCell().append(checked);
+      group.check = checked;
+      tr.insertCell().textContent = group.date || '';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-secondary btn-sm';
+      button.textContent = group.name;
+      button.addEventListener('click',()=>displayGroup(group));
+      tr.insertCell().append(button);
+      tr.insertCell().textContent = group.items.length;
+      tr.insertCell().textContent = group.items.reduce((sum,item)=>sum + (Number(item.row.weight)||0),0).toFixed(2);
+      group.statusCell = tr.insertCell();
+    }
     list.replaceChildren(table);
-    buildForm();
+    selection.hidden = false;
+    displayGroup(groups[0]);
+    updateSelection();
   }
 
   async function query(){
@@ -206,9 +308,9 @@
       if(current !== revision) return;
       if(!result?.ok) throw Error(result?.message || '거래 조회에 실패했습니다.');
       if(result.hasMore) throw Error('조회 결과가 500건을 초과했습니다. 기간을 좁혀주세요.');
-      const rows = (result.rows || []).filter(row=>row.provider === provider && types[kind.value].includes(row.transactionType));
+      const rows = (result.rows || []).filter(row=>row.provider === provider && types[kind].includes(row.transactionType));
       if(rows.length) render(rows);
-      message.textContent = rows.length ? `${labels[kind.value]} 후보 ${rows.length}건. 전송할 거래를 선택하세요.` : '선택한 조건에 해당하는 거래가 없습니다.';
+      message.textContent = rows.length ? `${labels[kind]} 후보 ${rows.length}건. 거래처·작업을 눌러 품목을 확인하세요.` : '선택한 조건에 해당하는 거래가 없습니다.';
     }catch(error){
       if(current === revision) message.textContent = error.message;
     }finally{
@@ -216,38 +318,100 @@
     }
   }
 
+  form.noValidate = true;
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if(sending || !mode || !window.DBMTAuth?.requireAction('trace_integration','api_send')) return;
-    const entries = choices.filter(choice=>choice.selected.checked).map(choice=>({
-      id:String(choice.row.transactionId),updatedAt:choice.row.updatedAt,partCode:choice.partCode.value.trim(),
-      partName:choice.partName.value.trim(),slaughterNo:choice.slaughterNo.value.trim()
-    }));
-    if(!entries.length){ message.textContent = '신고할 거래를 선택하세요.'; return; }
-    if(entries.length > 100){ message.textContent = '한 묶음에 최대 100건을 선택할 수 있습니다.'; return; }
-    const options = Object.fromEntries(new FormData(form));
-    options.mode = mode;
-    options.returned = options.returned === 'Y';
-    options.confirmedGrade = form.elements.confirmedGrade?.checked === true;
+    byId('mtrace-report-issues')?.remove();
+    saveSettings();
+    const selected = groups.map(group=>({group,items:group.items.filter(item=>item.check.checked && !item.check.disabled)}))
+      .filter(group=>group.items.length);
+    const count = selectedCount();
+    if(!count){ message.textContent = '신고할 거래를 선택하세요.'; return; }
+    if(kind === 'bundle' && count > 100){ message.textContent = '한 묶음에 최대 100건을 선택할 수 있습니다.'; return; }
+    if(kind === 'bundle' && !groups[0].valid){
+      form.reportValidity();
+      message.textContent = '묶음 구성에 필요한 항목을 확인하세요.';
+      return;
+    }
+    const toEntry = item=>({
+      id:String(item.row.transactionId),updatedAt:item.row.updatedAt,partCode:item.partCode.value.trim(),
+      partName:item.partName.value.trim(),slaughterNo:item.slaughterNo.value.trim()
+    });
+    const rawEntries = selected.flatMap(({group,items})=>items.map(item=>({group,entry:toEntry(item)})));
+    const issues = [];
+    const eligible = rawEntries.filter(({group,entry})=>{
+      const reason = kind !== 'bundle' && !group.valid ? '신고 필수 항목 미입력'
+        : !entry.partCode || !entry.partName ? '부위코드·부위명 누락' : '';
+      if(reason) issues.push(`${group.name} (${entry.id}) · ${reason}`);
+      return !reason;
+    });
+    if(!eligible.length || (kind === 'bundle' && issues.length)){
+      message.textContent = `전송할 수 없습니다. ${issues.slice(0,3).join(' / ')}`;
+      return;
+    }
+    const makeOptions = settings=>({...settings,mode,returned:settings.returned === 'Y'});
+    const jobs = kind === 'bundle'
+      ? [{entries:eligible.map(item=>item.entry),options:makeOptions(groups[0].settings),name:groups[0].settings.bundleNo}]
+      : eligible.map(({group,entry})=>({entries:[entry],options:makeOptions(group.settings),name:group.name}));
+    const requestKind = kind;
+    const requestSpecies = species.value;
     const scope = mode === 'T' ? '테스트' : '운영';
-    if(!window.confirm(`${scope} · ${labels[kind.value]} · 선택 거래 ${entries.length}건을 이력제로 전송할까요?`)) return;
+    if(!window.confirm(`${scope} · ${labels[requestKind]} · 품목 ${eligible.length}건 전송${issues.length ? ` (입력 확인 ${issues.length}건 제외)` : ''}`)) return;
     sending = true;
     sendState();
-    kind.disabled = species.disabled = load.disabled = true;
-    message.textContent = '기관으로 전송하고 있습니다.';
+    const locked = [...tabs,species,load,byId('trace-preview-from'),byId('trace-preview-to')];
+    locked.forEach(input=>{ input.disabled = true; });
+    let received = 0;
+    let attempted = 0;
     try{
-      const reply = await rpc('send',{species:species.value,kind:kind.value,entries,options});
-      message.textContent = `${scope} · ${reply.message} · 관리번호 ${reply.refNo}`;
-      await refreshStatus();
-    }catch(error){
-      message.textContent = error.message;
+      for(const job of jobs){
+        attempted++;
+        message.textContent = `${scope} 전송 ${attempted}/${jobs.length} · ${job.name}`;
+        try{
+          const reply = await rpc('send',{species:requestSpecies,kind:requestKind,entries:job.entries,options:job.options});
+          if(requestKind !== 'bundle'){
+            receipts.set(`domestic_${requestSpecies}:${requestKind}:${job.entries[0].id}`,reply);
+            updateSelection();
+          }
+          if(reply.status !== 'succeeded') throw Error(`${reply.message} · 관리번호 ${reply.refNo}`);
+          received++;
+          if(jobs.length === 1 && !issues.length) message.textContent = `${scope} · ${reply.message} · 관리번호 ${reply.refNo}`;
+        }catch(error){
+          issues.push(`${job.name} (${job.entries[0].id}) · ${error.message}`);
+        }
+      }
+      if(jobs.length > 1 || issues.length){
+        message.textContent = `${scope} · ${received}건 접수 완료${issues.length ? ` · 확인 필요 ${issues.length}건` : ''}`;
+        if(issues.length){
+          const issueList = document.createElement('ul');
+          for(const issue of issues){
+            const li = document.createElement('li');
+            li.textContent = issue;
+            issueList.append(li);
+          }
+          message.after(issueList);
+          issueList.id = 'mtrace-report-issues';
+        }
+      }
     }finally{
       sending = false;
-      kind.disabled = species.disabled = load.disabled = false;
+      locked.forEach(input=>{ input.disabled = false; });
+      await refreshStatus();
       sendState();
     }
   });
-  for(const input of [kind,species,byId('trace-preview-from'),byId('trace-preview-to')]) input.addEventListener('change',clear);
+  for(const input of [species,byId('trace-preview-from'),byId('trace-preview-to')]) input.addEventListener('change',clear);
+  for(const tab of tabs){
+    tab.addEventListener('click',()=>{
+      if(sending || tab.dataset.mtraceKind === kind) return;
+      kind = tab.dataset.mtraceKind;
+      tabs.forEach(button=>button.setAttribute('aria-pressed',String(button === tab)));
+      query();
+    });
+  }
+  byId('mtrace-report-select-all').addEventListener('click',()=>{ groups.forEach(group=>setGroup(group,true)); updateSelection(); });
+  byId('mtrace-report-select-none').addEventListener('click',()=>{ groups.forEach(group=>setGroup(group,false)); updateSelection(); });
   panel.addEventListener('toggle',()=>{ if(panel.open) refreshStatus(); });
   check.addEventListener('click',refreshStatus);
   load.addEventListener('click',query);
