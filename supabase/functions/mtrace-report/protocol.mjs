@@ -2,6 +2,30 @@ const items = {inbound:'inItem', bundle:'lotItem', packaging:'packItem', outboun
 export const reportItems = Object.freeze(items);
 export const normalizeLot = value => String(value ?? '').trim().toUpperCase();
 
+export function resolveRecordedBundle({species, operatorCode, rows, workRows}){
+  const workId = rows[0]?.prod_id;
+  if(!workId || rows.some(row => row.type !== '사용' || row.prod_id !== workId)){
+    throw Error('묶음 구성은 같은 생산작업의 원육 사용 건만 선택하세요.');
+  }
+  const selected = new Set(rows.map(row => row.id));
+  const inputs = workRows.filter(row => row.type === '사용');
+  if(inputs.length !== selected.size || inputs.some(row => !selected.has(row.id))){
+    throw Error('생산작업에 연결된 원육 사용 건을 모두 선택하세요.');
+  }
+  const outputs = workRows.filter(row => row.type === '생산입고');
+  const lots = [...new Set(outputs.map(row => normalizeLot(row.lot)))];
+  if(lots.length !== 1 || !/^L[01]\d{13}$/.test(lots[0])){
+    throw Error('생산입고에 연결된 묶음번호가 한 개로 확인되는 작업을 선택하세요.');
+  }
+  const [bundleNo] = lots;
+  if(bundleNo[1] !== (species === 'cattle' ? '0' : '1') ||
+      !/^\d{4}$/.test(operatorCode) || bundleNo.slice(8,12) !== operatorCode){
+    throw Error('생산입고 묶음번호의 축종과 영업자코드를 확인하세요.');
+  }
+  const bundleDate = `20${bundleNo.slice(2,4)}-${bundleNo.slice(4,6)}-${bundleNo.slice(6,8)}`;
+  return {bundleNo,bundleDate};
+}
+
 function check(value, pattern, label){
   const text = String(value ?? '').trim();
   if(!pattern.test(text)) throw Error(`${label}을(를) 확인하세요.`);

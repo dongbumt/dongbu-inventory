@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { buildItem, normalizeLot, parseReceipt, reportItems } from "./protocol.mjs";
+import { buildItem, normalizeLot, parseReceipt, reportItems, resolveRecordedBundle } from "./protocol.mjs";
 
 const env = (key: string) => Deno.env.get(key)?.trim() || "";
 const endpoint = env("MTRACE_REPORT_BASE_URL");
@@ -68,19 +68,32 @@ async function requirePackLineage(row: Source, provider: string) {
   }
 }
 
+async function bundleOptions(rows: Source[], species: string, options: Record<string, unknown>) {
+  const workId = rows[0]?.prod_id;
+  if (!workId || rows.some(row => row.type !== "사용" || row.prod_id !== workId)) {
+    throw Error("묶음 구성은 같은 생산작업의 원육 사용 건만 선택하세요.");
+  }
+  const { data, error } = await db.from("transactions").select("id,type,lot")
+    .eq("prod_id", workId).in("type", ["사용", "생산입고"]).is("deleted_at", null).limit(501);
+  if (error || !data || data.length > 500) throw Error("생산작업의 원육·생산입고 연결 정보를 확인할 수 없습니다.");
+  const operatorCode = env("MTRACE_REPORT_OPERATOR_CODE");
+  const bundle = resolveRecordedBundle({ species, operatorCode, rows, workRows: data });
+  return { ...options, ...bundle, operatorCode };
+}
+
 async function submit(species: string, kind: string, entries: Entry[], options: Record<string, unknown>) {
   const provider = `domestic_${species}`;
-  const source = `mtrace:${mode}:${kind === "bundle" ? `lot:${normalizeLot(options.bundleNo)}` : `tx:${entries[0].id}`}`;
-  if (source.length > 180) throw Error("ERP 원본 번호가 너무 깁니다.");
   const rows = await rowsFor(entries, species, kind);
   if (kind === "packaging") await requirePackLineage(rows[0], provider);
-  if (kind === "bundle" && rows.some(row=>row.type === "사용") &&
-    (rows.some(row=>row.type !== "사용" || !row.prod_id) || new Set(rows.map(row=>row.prod_id)).size !== 1)) {
-    throw Error("원육 투입 내역은 같은 작업의 거래만 함께 선택하세요.");
+  const resolved = kind === "bundle" ? await bundleOptions(rows, species, options) : options;
+  if (kind === "bundle" && resolved.bundleNo !== options.expectedBundleNo) {
+    throw Error("생산입고 묶음번호를 다시 확인한 후 전송하세요.");
   }
+  const source = `mtrace:${mode}:${kind === "bundle" ? `lot:${resolved.bundleNo}` : `tx:${entries[0].id}`}`;
+  if (source.length > 180) throw Error("ERP 원본 번호가 너무 깁니다.");
   const key = await digest(`${provider}|${kind}|${source}`);
   const refNo = `DBMT-${key.slice(0, 32)}`;
-  const item = buildItem({ species, kind, refNo, rows, options:{ ...options, operatorCode:env("MTRACE_REPORT_OPERATOR_CODE") } });
+  const item = buildItem({ species, kind, refNo, rows, options:resolved });
   const itemKey = reportItems[kind as keyof typeof reportItems];
   const snapshot = {
     [itemKey]: item, refNo, sources: rows.map(row => ({ id: row.id, updatedAt: row.updated_at })),
@@ -160,7 +173,8 @@ Deno.serve(async req => {
       const operatorCode = env("MTRACE_REPORT_OPERATOR_CODE");
       return json({ready,mode:ready ? mode : null,operatorCode:/^\d{4}$/.test(operatorCode) ? operatorCode : null,history});
     }
-    if (action !== "send" || !["cattle","pig"].includes(species) || !Object.hasOwn(reportItems,kind) ||
+    const bundlePreview = action === "bundle-preview" && kind === "bundle";
+    if ((!bundlePreview && action !== "send") || !["cattle","pig"].includes(species) || !Object.hasOwn(reportItems,kind) ||
       !options || typeof options !== "object" || !Array.isArray(entries) || !entries.length ||
       entries.length > (kind === "bundle" ? 100 : 1) ||
       !entries.every(entry => typeof entry?.id === "string" && entry.id && entry.id.length <= 150
@@ -170,6 +184,12 @@ Deno.serve(async req => {
     }
     if (!ready) return json({error:"사업장 신고 API 접속 설정이 필요합니다."},503);
     if (options.mode !== mode) return json({error:"신고 모드가 바뀌었습니다. 연결 상태를 다시 확인하세요."},409);
+    if (bundlePreview) {
+      const rows = await rowsFor(entries, species, kind);
+      const resolved = await bundleOptions(rows, species, options);
+      buildItem({ species, kind, refNo:"PREVIEW", rows, options:resolved });
+      return json({ bundleNo:resolved.bundleNo, bundleDate:resolved.bundleDate });
+    }
     return json(await submit(species,kind,entries,options));
   } catch (error) {
     return json({error:error instanceof Error && /[가-힣]/.test(error.message) ? error.message : "신고 요청을 처리하지 못했습니다."},400);

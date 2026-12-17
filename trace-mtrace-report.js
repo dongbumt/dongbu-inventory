@@ -27,7 +27,6 @@
   let revision = 0;
   let loadedRange = null;
   let mode = null;
-  let operatorCode = null;
   let sending = false;
 
   function koreaToday(){
@@ -64,7 +63,6 @@
       const nextMode = result.ready ? result.mode : null;
       if(mode !== nextMode) receipts.clear();
       mode = nextMode;
-      operatorCode = result.operatorCode;
       for(const record of result.history || []){
         if(record.source.startsWith('tx:')) receipts.set(`${record.provider}:${record.kind}:${record.source.slice(3)}`,record);
       }
@@ -79,7 +77,6 @@
       history.querySelector('ul').replaceChildren(...items);
     }catch{
       mode = null;
-      operatorCode = null;
       connection.textContent = '신고 서비스 연결을 확인할 수 없습니다.';
     }finally{
       check.disabled = false;
@@ -132,22 +129,7 @@
     heading.textContent = kind === 'bundle' ? '선택한 원육의 묶음 정보' : `${active.date} · ${active.name} 신고 정보`;
     form.replaceChildren(heading,fields);
     if(kind === 'bundle'){
-      const now = koreaToday();
-      const number = field(fields,'묶음번호','bundleNo','');
-      number.placeholder = 'L + 숫자 14자리';
-      number.maxLength = 15;
-      number.required = true;
-      const dateInput = field(fields,'묶음 구성일','bundleDate',now,null,'date');
-      dateInput.required = true;
-      const serial = field(fields,'일련번호 3자리','serial','');
-      serial.inputMode = 'numeric';
-      serial.maxLength = 3;
-      const makeNumber = ()=>{
-        if(!operatorCode || !dateInput.value || !/^\d{1,3}$/.test(serial.value) || Number(serial.value) < 1) return;
-        number.value = `L${species.value === 'cattle' ? '0' : '1'}${dateInput.value.replace(/-/g,'').slice(2)}${operatorCode}${serial.value.padStart(3,'0')}`;
-      };
-      serial.addEventListener('input',makeNumber);
-      dateInput.addEventListener('change',makeNumber);
+      heading.textContent = '같은 작업의 원육을 모두 선택하세요. 생산입고에 기록된 묶음번호를 전송 전에 표시합니다.';
       if(species.value === 'cattle'){
         field(fields,'쇠고기 묶음 등급 요건을 확인했습니다','confirmedGrade',null,null,'checkbox').required = true;
       }
@@ -382,19 +364,39 @@
     }
     const makeOptions = settings=>({...settings,mode,returned:settings.returned === 'Y'});
     const jobs = kind === 'bundle'
-      ? [{entries:eligible.map(item=>item.entry),options:makeOptions(groups[0].settings),name:groups[0].settings.bundleNo}]
+      ? [{entries:eligible.map(item=>item.entry),options:makeOptions(groups[0].settings),name:''}]
       : eligible.map(({group,entry})=>({entries:[entry],options:makeOptions(group.settings),name:group.name}));
     const requestKind = kind;
     const requestSpecies = species.value;
     const scope = mode === 'T' ? '테스트' : '운영';
-    if(!window.confirm(`${scope} · ${labels[requestKind]}\n신고 기간: ${loadedRange.from} ~ ${loadedRange.to}\n품목 ${eligible.length}건 전송${issues.length ? ` (입력 확인 ${issues.length}건 제외)` : ''}`)) return;
+    const confirmSend = bundle=>window.confirm(`${scope} · ${labels[requestKind]}\n신고 기간: ${loadedRange.from} ~ ${loadedRange.to}${bundle ? `\n묶음번호: ${bundle.bundleNo} (구성일 ${bundle.bundleDate})` : ''}\n품목 ${eligible.length}건 전송${issues.length ? ` (입력 확인 ${issues.length}건 제외)` : ''}`);
+    if(requestKind !== 'bundle' && !confirmSend()) return;
     sending = true;
     sendState();
-    const locked = [...tabs,...presets,species,load,dateFrom,dateTo];
+    const controls = [...tabs,...presets,species,load,dateFrom,dateTo];
+    if(requestKind === 'bundle'){
+      controls.push(byId('mtrace-report-select-all'),byId('mtrace-report-select-none'),
+        ...list.querySelectorAll('button,input'),...detail.querySelectorAll('input'),...form.querySelectorAll('input'));
+    }
+    const locked = controls.filter(input=>!input.disabled);
     locked.forEach(input=>{ input.disabled = true; });
     let received = 0;
     let attempted = 0;
     try{
+      if(requestKind === 'bundle'){
+        const [job] = jobs;
+        message.textContent = '생산입고의 묶음번호를 확인하고 있습니다.';
+        try{
+          const resolved = await rpc('bundle-preview',{species:requestSpecies,kind:requestKind,entries:job.entries,options:job.options});
+          message.textContent = `생산입고 묶음번호 ${resolved.bundleNo} · 구성일 ${resolved.bundleDate}`;
+          if(!confirmSend(resolved)) return;
+          job.name = resolved.bundleNo;
+          job.options.expectedBundleNo = resolved.bundleNo;
+        }catch(error){
+          message.textContent = error.message;
+          return;
+        }
+      }
       for(const job of jobs){
         attempted++;
         message.textContent = `${scope} 전송 ${attempted}/${jobs.length} · ${job.name}`;
