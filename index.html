@@ -56,7 +56,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/expense-stores.css?v=20261013store1">
 <link rel="stylesheet" href="styles/company-master.css?v=20260813m01">
 <link rel="stylesheet" href="styles/cold-storage-request.css?v=20260813d">
-<link rel="stylesheet" href="styles/m02-access-control.css?v=20261104login1">
+<link rel="stylesheet" href="styles/m02-access-control.css?v=20261217permissions1">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=1.9.4">
 <link rel="stylesheet" href="styles/driver-location-map.css?v=20261202route1">
 <script src="vendor/leaflet/leaflet.js?v=1.9.4" defer></script>
@@ -3960,7 +3960,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           </div>
           <div class="m02-permission-wrap" style="margin-top:12px;">
             <table class="m02-permission-table">
-              <thead><tr><th>메뉴</th><th>조회</th><th>등록</th><th>수정</th><th>삭제</th><th>마감</th><th>API전송</th><th>관리</th></tr></thead>
+              <thead><tr><th>메뉴</th><th>조회</th><th>등록</th><th>수정</th><th>삭제</th><th title="외부 기관 신고 또는 이메일·팩스 발송">API전송</th><th title="메뉴별 관리자 전용 기능">관리</th></tr></thead>
               <tbody id="m02-permission-body"></tbody>
             </table>
           </div>
@@ -24770,7 +24770,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
 <script src="trace-integration.js?v=20261217meatwatch"></script>
 <script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
-<script src="trace-mtrace-report.js?v=20261217workflow"></script>
+<script src="trace-mtrace-report.js?v=20261217permissions1"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
@@ -24810,6 +24810,6 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer.js?v=20261215sync1"></script>
 <script src="inventory-sync.js?v=20261216txnorder1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="m02-auth.js?v=20261215dispatch1"></script>
+<script src="m02-auth.js?v=20261217permissions1"></script>
 </body>
 </html>

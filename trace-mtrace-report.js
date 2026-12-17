@@ -33,7 +33,7 @@
   function sendState(){
     const button = form.querySelector('button[type=submit]');
     if(!button) return;
-    button.disabled = sending || !mode || !selectedCount() || !window.DBMTAuth?.can('trace_integration','api_send');
+    button.disabled = sending || !mode || !selectedCount() || !window.DBMTAuth?.can('trace_integration','apiSend');
     button.textContent = mode === 'T' ? '선택 건 테스트 전송' : '선택 건 실적신고 전송';
   }
 
@@ -321,7 +321,7 @@
   form.noValidate = true;
   form.addEventListener('submit',async event=>{
     event.preventDefault();
-    if(sending || !mode || !window.DBMTAuth?.requireAction('trace_integration','api_send')) return;
+    if(sending || !mode || !window.DBMTAuth?.requireAction('trace_integration','apiSend')) return;
     byId('mtrace-report-issues')?.remove();
     saveSettings();
     const selected = groups.map(group=>({group,items:group.items.filter(item=>item.check.checked && !item.check.disabled)}))

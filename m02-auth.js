@@ -2,10 +2,23 @@
   'use strict';
 
   const SESSION_KEY = 'dbmt_erp_user_session_token';
-  const ACTION_KEYS = ['view','create','update','delete','close','apiSend','admin'];
+  const PERMISSION_COLUMNS = ['view','create','update','delete','apiSend','admin'];
   const ACTION_FIELDS = {
     view:'canView', create:'canCreate', update:'canUpdate', delete:'canDelete',
     close:'canClose', apiSend:'canApiSend', admin:'canAdmin'
+  };
+  const SPECIAL_PERMISSIONS = {
+    apiSend:{
+      cold_storage_request:'냉동창고 요청 팩스 발송',
+      document_check:'서류 요청 이메일·팩스 발송',
+      trace_integration:'국내산 묶음번호 등록·이력제 신고 전송'
+    },
+    admin:{
+      access_control:'사용자·역할·메뉴 권한 관리',
+      driver_attendance:'배송기사 계정·근태 위치 관리',
+      mobile_admin:'모바일 관리자 계정 관리',
+      import:'백업 파일 복원'
+    }
   };
   const NAV_MENU = {
     'nav-schedule':'schedule',
@@ -738,23 +751,26 @@
     const body=document.getElementById('m02-permission-body'); if(!body) return;
     const locked=Boolean(options.locked);
     const viewOnly=Boolean(options.viewOnly);
-    const allRow=`<tr class="m02-all-row"><td>전체 선택</td>${ACTION_KEYS.map(action=>
+    const allRow=`<tr class="m02-all-row"><td>전체 선택</td>${PERMISSION_COLUMNS.map(action=>
       `<td><input type="checkbox" data-all-action="${action}" ${(locked || (viewOnly && action!=='view'))?'disabled':''}></td>`).join('')}</tr>`;
-    body.innerHTML=allRow+rows.map(row=>`<tr data-menu-code="${esc(row.menuCode)}"><td>${esc(row.menuName)}</td>${ACTION_KEYS.map(action=>{
+    body.innerHTML=allRow+rows.map(row=>`<tr data-menu-code="${esc(row.menuCode)}"><td>${esc(row.menuName)}</td>${PERMISSION_COLUMNS.map(action=>{
       const field=ACTION_FIELDS[action];
       const supported={
         pda:['view','create'],
         distribution_products:['view','create','update','delete'],
         welstory_management:['view','update']
       }[row.menuCode];
-      const unsupported=supported && !supported.includes(action);
+      const special=SPECIAL_PERMISSIONS[action];
+      const unsupported=special ? !Object.hasOwn(special,row.menuCode) : supported && !supported.includes(action);
       const disabled=locked || unsupported || (viewOnly && action!=='view');
       const checked=unsupported || (viewOnly && action!=='view') ? false : Boolean(row[field]);
-      return `<td><input type="checkbox" data-action="${action}" ${checked?'checked':''} ${disabled?'disabled':''} ${unsupported?'title="이 메뉴에서 사용하지 않는 권한입니다."':''}></td>`;
+      const hint=unsupported?'이 메뉴에서 사용하지 않는 권한입니다.':special?.[row.menuCode];
+      return `<td><input type="checkbox" data-action="${action}" ${checked?'checked':''} ${disabled?'disabled':''} ${hint?'title="'+esc(hint)+'"':''}></td>`;
     }).join('')}</tr>`).join('');
     body.querySelectorAll('[data-all-action]').forEach(box=>{
       const action=box.dataset.allAction;
       const targets=[...body.querySelectorAll(`[data-action="${action}"]:not(:disabled)`)];
+      box.disabled=targets.length===0;
       box.checked=targets.length>0 && targets.every(x=>x.checked);
       box.addEventListener('change',()=>targets.forEach(x=>{x.checked=box.checked;}));
       targets.forEach(x=>x.addEventListener('change',()=>{box.checked=targets.every(y=>y.checked);}));
@@ -801,9 +817,14 @@
 
   function collectPermissions(){
     const body=document.getElementById('m02-permission-body');
+    // Role saves replace the full permission set. Retain hidden and disabled values.
+    const saved=new Map(permissionRowsForRole(selectedRoleId).map(row=>[row.menuCode,row]));
     return [...(body?.querySelectorAll('tr[data-menu-code]') || [])].map(tr=>{
       const out={menuCode:tr.dataset.menuCode};
-      ACTION_KEYS.forEach(action=>{out[ACTION_FIELDS[action]]=Boolean(tr.querySelector(`[data-action="${action}"]`)?.checked);});
+      for(const [action,field] of Object.entries(ACTION_FIELDS)){
+        const box=tr.querySelector(`[data-action="${action}"]:enabled`);
+        out[field]=box ? box.checked : Boolean(saved.get(out.menuCode)?.[field]);
+      }
       return out;
     });
   }
