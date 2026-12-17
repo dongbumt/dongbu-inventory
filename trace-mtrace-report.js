@@ -4,6 +4,9 @@
   const panel = byId('trace-mtrace-report');
   if(!panel) return;
   const tabs = [...panel.querySelectorAll('[data-mtrace-kind]')];
+  const presets = [...panel.querySelectorAll('[data-mtrace-days]')];
+  const dateFrom = byId('mtrace-report-from');
+  const dateTo = byId('mtrace-report-to');
   const species = byId('mtrace-report-species');
   const connection = byId('mtrace-report-connection');
   const message = byId('mtrace-report-message');
@@ -22,9 +25,24 @@
   let active = null;
   let receipts = new Map();
   let revision = 0;
+  let loadedRange = null;
   let mode = null;
   let operatorCode = null;
   let sending = false;
+
+  function koreaToday(){
+    return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+  }
+
+  function setPeriod(days){
+    const today = koreaToday();
+    const start = new Date(`${today}T00:00:00Z`);
+    start.setUTCDate(start.getUTCDate() - days + 1);
+    dateFrom.value = start.toISOString().slice(0,10);
+    dateTo.value = today;
+  }
+
+  setPeriod(1);
 
   function rpc(action, body = {}){
     return sbFunctionRequest('mtrace-report', {sessionToken:window.DBMTAuth.getSessionToken(), action, ...body});
@@ -71,6 +89,7 @@
 
   function clear(){
     revision++;
+    loadedRange = null;
     groups = [];
     active = null;
     list.replaceChildren();
@@ -113,7 +132,7 @@
     heading.textContent = kind === 'bundle' ? '선택한 원육의 묶음 정보' : `${active.date} · ${active.name} 신고 정보`;
     form.replaceChildren(heading,fields);
     if(kind === 'bundle'){
-      const now = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+      const now = koreaToday();
       const number = field(fields,'묶음번호','bundleNo','');
       number.placeholder = 'L + 숫자 14자리';
       number.maxLength = 15;
@@ -291,12 +310,17 @@
   }
 
   async function query(){
-    if(!window.DBMTAuth?.requireAction('trace_integration','view')) return;
+    if(sending || !window.DBMTAuth?.requireAction('trace_integration','view')) return;
     clear();
     const current = revision;
-    const from = byId('trace-preview-from').value;
-    const to = byId('trace-preview-to').value;
-    if(!from || !to || from > to){ message.textContent = '조회 기간을 확인하세요.'; return; }
+    const from = dateFrom.value;
+    const to = dateTo.value;
+    if(!from || !to){ message.textContent = '신고 시작일과 종료일을 입력하세요.'; return; }
+    if(from > to){ message.textContent = '신고 시작일은 종료일보다 늦을 수 없습니다.'; return; }
+    if((Date.parse(to) - Date.parse(from)) / 86400000 > 370){
+      message.textContent = '조회 기간을 1년 이내로 좁혀주세요.';
+      return;
+    }
     load.disabled = true;
     message.textContent = '신고 대상 거래를 조회하고 있습니다.';
     try{
@@ -305,12 +329,14 @@
         p_token:window.DBMTAuth.getSessionToken(),p_provider:'domestic',p_from:from,p_to:to,
         p_query:'',p_status:'all',p_limit:500
       });
-      if(current !== revision) return;
+      if(current !== revision || dateFrom.value !== from || dateTo.value !== to) return;
       if(!result?.ok) throw Error(result?.message || '거래 조회에 실패했습니다.');
       if(result.hasMore) throw Error('조회 결과가 500건을 초과했습니다. 기간을 좁혀주세요.');
-      const rows = (result.rows || []).filter(row=>row.provider === provider && types[kind].includes(row.transactionType));
+      const rows = (result.rows || []).filter(row=>row.provider === provider && types[kind].includes(row.transactionType)
+        && row.date >= from && row.date <= to);
+      loadedRange = {from,to};
       if(rows.length) render(rows);
-      message.textContent = rows.length ? `${labels[kind]} 후보 ${rows.length}건. 거래처·작업을 눌러 품목을 확인하세요.` : '선택한 조건에 해당하는 거래가 없습니다.';
+      message.textContent = `${from} ~ ${to} · ${labels[kind]} 후보 ${rows.length}건`;
     }catch(error){
       if(current === revision) message.textContent = error.message;
     }finally{
@@ -322,6 +348,10 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if(sending || !mode || !window.DBMTAuth?.requireAction('trace_integration','apiSend')) return;
+    if(!loadedRange || loadedRange.from !== dateFrom.value || loadedRange.to !== dateTo.value){
+      message.textContent = '신고 기간이 바뀌었습니다. 거래를 다시 조회하세요.';
+      return;
+    }
     byId('mtrace-report-issues')?.remove();
     saveSettings();
     const selected = groups.map(group=>({group,items:group.items.filter(item=>item.check.checked && !item.check.disabled)}))
@@ -357,10 +387,10 @@
     const requestKind = kind;
     const requestSpecies = species.value;
     const scope = mode === 'T' ? '테스트' : '운영';
-    if(!window.confirm(`${scope} · ${labels[requestKind]} · 품목 ${eligible.length}건 전송${issues.length ? ` (입력 확인 ${issues.length}건 제외)` : ''}`)) return;
+    if(!window.confirm(`${scope} · ${labels[requestKind]}\n신고 기간: ${loadedRange.from} ~ ${loadedRange.to}\n품목 ${eligible.length}건 전송${issues.length ? ` (입력 확인 ${issues.length}건 제외)` : ''}`)) return;
     sending = true;
     sendState();
-    const locked = [...tabs,species,load,byId('trace-preview-from'),byId('trace-preview-to')];
+    const locked = [...tabs,...presets,species,load,dateFrom,dateTo];
     locked.forEach(input=>{ input.disabled = true; });
     let received = 0;
     let attempted = 0;
@@ -401,7 +431,20 @@
       sendState();
     }
   });
-  for(const input of [species,byId('trace-preview-from'),byId('trace-preview-to')]) input.addEventListener('change',clear);
+  species.addEventListener('change',clear);
+  for(const input of [dateFrom,dateTo]){
+    input.addEventListener('input',clear);
+    input.addEventListener('keydown',event=>{
+      if(event.key === 'Enter') query();
+    });
+  }
+  for(const preset of presets){
+    preset.addEventListener('click',()=>{
+      if(sending) return;
+      setPeriod(Number(preset.dataset.mtraceDays));
+      query();
+    });
+  }
   for(const tab of tabs){
     tab.addEventListener('click',()=>{
       if(sending || tab.dataset.mtraceKind === kind) return;

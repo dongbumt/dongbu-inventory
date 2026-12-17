@@ -2372,6 +2372,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <button type="button" class="btn btn-secondary" data-mtrace-kind="outbound" aria-pressed="false">매출실적신고</button>
       </div>
       <div class="trace-preview-filter-actions">
+        <label for="mtrace-report-from">신고 시작일
+          <input type="date" id="mtrace-report-from" required>
+        </label>
+        <label for="mtrace-report-to">신고 종료일
+          <input type="date" id="mtrace-report-to" required>
+        </label>
+        <button type="button" class="btn btn-secondary btn-sm" data-mtrace-days="1">오늘</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-mtrace-days="7">최근 7일</button>
         <label>축종
           <select id="mtrace-report-species"><option value="pig">돼지</option><option value="cattle">소</option></select>
         </label>
@@ -2379,7 +2387,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <button type="button" class="btn btn-secondary" id="mtrace-report-status">연결·접수 확인</button>
       </div>
       <p id="mtrace-report-connection" role="status"></p>
-      <p id="mtrace-report-message" role="status">위에서 기간을 지정한 뒤 신고할 거래를 조회하세요.</p>
+      <p id="mtrace-report-message" role="status">신고 기간을 지정한 뒤 거래를 조회하세요.</p>
       <div class="report-selection" id="mtrace-report-selection" hidden>
         <button type="button" class="btn btn-secondary btn-sm" id="mtrace-report-select-all">전체선택</button>
         <button type="button" class="btn btn-secondary btn-sm" id="mtrace-report-select-none">선택해제</button>
@@ -24770,7 +24778,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
 <script src="trace-integration.js?v=20261217meatwatch"></script>
 <script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
-<script src="trace-mtrace-report.js?v=20261217permissions1"></script>
+<script src="trace-mtrace-report.js?v=20261217reportrange"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
