@@ -7,6 +7,7 @@ const url=new URL(published?'https://dongbumt.github.io/dongbu-inventory/':'http
 const receipt={id:'test-only-1',type:'생산입고',stockRowId:'sourceA',product:'목전지',lot:'QA-1215',origin:'미국산',
   date:'2026-12-10',proddate:'2026-12-10',stockLocation:'가공장',price:4400,weight:349.89,boxCount:20};
 const store={version:1,rows:[],failed:false,checks:0,loads:0,writes:0,conflict:false};
+const history=new Map([['1',[]]]);
 async function serve(route){
   const req=route.request(),u=new URL(req.url());
   if(req.method()!=='GET' || u.origin!==url.origin || !u.pathname.startsWith(url.pathname))return route.abort();
@@ -18,10 +19,24 @@ async function serve(route){
   return file.startsWith(root+path.sep)&&fs.existsSync(file)?route.fulfill({path:file}):route.abort();
 }
 async function rpc(name,args){
-  if(name==='dbmt_erp_check_inventory'){
+  if(name==='dbmt_work_pick' && args.p_action==='stock')return {ok:true,rows:[]};
+  if(name==='dbmt_erp_append_change_logs')return {ok:true};
+  if(name==='dbmt_erp_get_label_products')return {ok:true,revision:'cat1',unchanged:true};
+  if(name==='dbmt_erp_check_inventory_changes'){
     store.checks++;
     if(store.failed)throw Error('test offline');
     const revision=String(store.version),unchanged=args.p_revision===revision;
+    const prior=history.get(args.p_revision);
+    history.set(revision,structuredClone(store.rows));
+    if(!unchanged && prior){
+      const now=new Map(store.rows.map(row=>[String(row.id),row]));
+      const then=new Map(prior.map(row=>[String(row.id),row]));
+      const ids=[...new Set([...now.keys(),...then.keys()])].filter(id=>JSON.stringify(now.get(id))!==JSON.stringify(then.get(id)));
+      return {ok:true,revision,unchanged,delta:true,baseRevision:args.p_revision,
+        transactionIds:ids,transactions:ids.map(id=>now.get(id)).filter(Boolean),
+        transactionPositions:Object.fromEntries(store.rows.map((r,i)=>[String(r.id),i])),
+        transactionRegistrationTimes:store.times,productionIds:[],prod:[]};
+    }
     if(!unchanged)store.loads++;
     return {ok:true,revision,unchanged,transactions:unchanged?null:store.rows,transactionRegistrationTimes:unchanged?null:store.times,prod:unchanged?null:[]};
   }
@@ -42,21 +57,31 @@ async function rpc(name,args){
 }
 async function client(browser,id,errors){
   const page=await browser.newPage({viewport:{width:1350,height:940},timezoneId:'Asia/Seoul',serviceWorkers:'block'});
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(25000);
   page.on('pageerror',error=>errors.push(error.message));
-  page.on('dialog',dialog=>dialog.accept());
+  page.on('dialog',dialog=>{if(process.env.QA_DEBUG)console.log(dialog.message());return dialog.accept();});
+  if(process.env.QA_DEBUG)page.on('console',m=>{if(['warning','error'].includes(m.type()))console.log(m.text().slice(0,165));});
   await page.route('**/*',serve);
   await page.exposeFunction('testLedger',rpc);
   await page.goto(url.href+'?qa='+(published||'dev'));
-  await page.evaluate(id=>{
+  const boot=await page.evaluate(async id=>{
     document.body.classList.remove('erp-auth-locked');
     document.getElementById('m02-login-modal').classList.add('hidden');
     document.querySelectorAll('.tab-panel').forEach(panel=>panel.classList.toggle('active',panel.id===id));
     localStorage.setItem(SUPABASE_ENABLED_KEY,'1');
-    window.DBMTProductCatalog=undefined;
-    window.sbRpc=(name,args)=>testLedger(name,args);
-    DBMTInventorySync.start();
+    const calls=[];
+    window.sbRpc=async (name,args)=>{
+      calls.push([name,args.p_revision]);
+      if(name==='dbmt_erp_get_all')return {inventoryRevision:'1',transactions:[],prod:[],prices:[],
+        productCatalogRevision:'cat1',appData:{labelProducts:[],workOrders:[]}};
+      if(name==='dbmt_erp_get_submaterial_usages')return [];
+      if(name.includes('company'))return {ok:true,rows:[]};
+      return testLedger(name,args);
+    };
+    await window.startAuthenticatedErp();
+    return calls.filter(([name])=>/get_all|inventory|get_label_products|get_work_orders/.test(name));
   },id);
+  assert.deepEqual(boot,[['dbmt_erp_get_all',undefined],['dbmt_erp_check_inventory_changes','1']]);
   await ready(page);
   return page;
 }
@@ -77,7 +102,7 @@ async function testProductionRefresh(page){
   });
   const button=page.locator('#prod-refresh-btn');
   assert.equal(await button.isDisabled(),true);
-  assert.deepEqual(await page.evaluate(()=>productionChecks),[['dbmt_erp_check_inventory','production',true]]);
+  assert.deepEqual(await page.evaluate(()=>productionChecks),[['dbmt_erp_check_inventory_changes','production',true]]);
   assert.equal(await page.evaluate(()=>{releaseProduction();return productionRefresh;}),true);
   assert.equal(await button.isDisabled(),false);
   assert.equal(await page.locator('#prod-note').inputValue(),'생산일보 작성 중');
@@ -194,7 +219,7 @@ async function testRegistrationOrder(page){
     await sale.locator('#t-date').fill('2026-12-15');
     await sale.locator('#t-stock-search-wrap button').click();
     await ready(sale);
-    assert.equal(store.loads,2);
+    assert.equal(store.loads,0,'Reuse the snapshot received at login on both clients');
     store.rows=[receipt];store.version++;
     // No clicks or calls to the controller here. Both clients should poll on their own.
     await Promise.all([stock.locator('#stock-body').getByText('349.89',{exact:false}).first().waitFor(),
@@ -205,6 +230,7 @@ async function testRegistrationOrder(page){
     await sale.locator('#t-trader').fill('가상 거래처');
     await sale.locator('#t-weight').fill('30');
     await sale.locator('#t-box-count').fill('2');
+    await sale.locator('#t-price').fill('7500');
     await sale.locator('#t-note').fill('작성 중');
     await sale.evaluate(()=>{
       initProdForm();
@@ -240,12 +266,15 @@ async function testRegistrationOrder(page){
     assert.equal(await sale.locator('#t-note').inputValue(),'작성 중');
     await ready(sale);
     await sale.evaluate(()=>addTransaction());
-    assert.equal(store.writes,1);
+    assert.equal(store.writes,1,JSON.stringify(await sale.evaluate(()=>({
+      revision:DBMTInventorySync.current(),notice:document.getElementById('t-save-status')?.innerText
+    }))));
     await stock.waitForFunction(()=>stockQuerySnapshot?.rows[0]?.stock===69);
     assert.equal(store.rows.length,2);
     await testTransactionQuery(sale);
     await testRegistrationOrder(sale);
     await testProductionRefresh(sale);
+    assert.equal(store.loads,0,'Local saves and remote changes should not force a full download');
     assert.deepEqual(errors,[]);
     console.log('PASS: two clients, automatic receipt and sale, focus, draft preservation, network recovery, conflict, retry and transaction filtering',published||'local');
   }finally{await browser.close();}

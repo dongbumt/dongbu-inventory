@@ -1,7 +1,8 @@
 (function(){
   'use strict';
-  const state = {rows:[], editing:null, saving:false, loading:false, refreshing:false, request:0, token:''};
-  let draggingId=null, dropDate=null;
+  const POLL_MS=15000, MAX_POLL_MS=120000;
+  const state = {rows:[], editing:null, saving:false, loading:false, request:0, token:''};
+  let draggingId=null, dropDate=null, timer=null, failures=0, read=null;
   const el = id => document.getElementById('ps-' + id);
   const can = action => Boolean(window.DBMTAuth?.isPersonal() && DBMTAuth.can('production_schedule',action));
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -59,10 +60,13 @@
   function applyPermissions({renderCalendar=true}={}){
     const token=window.DBMTAuth?.getSessionToken() || '';
     if(token!==state.token || !can('view')){
+      clearTimeout(timer);
+      read?.controller.abort();
+      read=null;failures=0;
       clearDrag();
       state.token=token;
       state.request++;
-      state.rows=[];state.editing=null;state.loading=false;state.saving=false;state.refreshing=false;
+      state.rows=[];state.editing=null;state.loading=false;state.saving=false;
       clearEditor(todayText());
       el('calendar').innerHTML='';el('summary').textContent='';
       message('');
@@ -100,24 +104,39 @@
   }
   async function load({quiet=false}={}){
     if(state.saving) return;
-    if(quiet&&(state.loading||state.refreshing||draggingId))return;
     applyPermissions({renderCalendar:!quiet});
     if(!can('view')){message('생산일정 조회 권한이 없습니다.',true);return;}
+    const dates=calendarDates(anchorValue());
+    if(read?.request===state.request && read.start===dates[0])return read.promise;
+    clearTimeout(timer);
+    read?.controller.abort();
     if(!quiet)clearDrag();
-    const dates=calendarDates(anchorValue()), request=++state.request, token=state.token;
-    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
-    if(quiet)state.refreshing=true;
-    else{state.loading=true;state.rows=[];render();message('생산일정을 불러오는 중입니다…');}
+    const job=read={request:++state.request,start:dates[0],controller:new AbortController()};
+    job.promise=fetchSchedule(job,dates,quiet);
+    return job.promise;
+  }
+  async function fetchSchedule(job,dates,quiet){
+    const {controller,request}=job,token=state.token;
+    const timeout=setTimeout(()=>controller.abort(),30000);
+    if(!quiet){state.loading=true;state.rows=[];render();message('생산일정을 불러오는 중입니다…');}
     try{
       const result=await sbRpc('dbmt_erp_get_production_schedule',{p_token:token,p_start:dates[0],p_end:dates[dates.length-1]},{signal:controller.signal});
-      if(request!==state.request || token!==DBMTAuth.getSessionToken()) return;
+      if(request!==state.request || token!==DBMTAuth.getSessionToken() || !can('view')) return;
       if(!result?.ok) throw new Error(result?.message||'생산일정을 불러오지 못했습니다.');
+      failures=0;state.loading=false;
       const next=result.events || [];
-      if(JSON.stringify(next)!==JSON.stringify(state.rows)){state.rows=next;render();}
+      if(!el('calendar').children.length || JSON.stringify(next)!==JSON.stringify(state.rows)){state.rows=next;render();}
       if(!quiet)message(state.rows.length?'':'등록된 생산일정이 없습니다. 날짜를 선택해 품목을 추가하세요.');
     }catch(error){
-      if(!quiet&&request===state.request) message(error.message||String(error),true);
-    }finally{clearTimeout(timeout);if(quiet)state.refreshing=false;if(request===state.request){state.loading=false;syncControls();}}
+      if(request!==state.request || token!==DBMTAuth.getSessionToken())return;
+      failures++;
+      if(!quiet) message(error.message||String(error),true);
+    }finally{
+      clearTimeout(timeout);
+      if(read===job){
+        read=null;state.loading=false;syncControls();schedule();
+      }
+    }
   }
   function reset(date){
     if(state.saving) return;
@@ -200,7 +219,7 @@
     el('anchor-date').value=todayText();
     if(typeof updateTraderList==='function') updateTraderList();
     if(!el('date').value) clearEditor(todayText());
-    await load();
+    if(visible())await load();
   }
   el('calendar').addEventListener('click',event=>{
     const button=event.target.closest('button[data-action]');
@@ -246,11 +265,27 @@
     void move(id,date);
   });
   el('calendar').addEventListener('dragend',clearDrag);
-  function refreshVisible(){
-    if(!document.hidden&&document.getElementById('p-production-schedule')?.classList.contains('active')&&can('view'))void load({quiet:true});
+  function visible(){
+    return !document.hidden&&document.getElementById('p-production-schedule')?.classList.contains('active')&&can('view');
   }
-  setInterval(refreshVisible,5000);
-  window.addEventListener('focus',refreshVisible);
+  function schedule(){
+    clearTimeout(timer);
+    if(!visible())return;
+    const delay=POLL_MS*2**Math.min(failures,3);
+    timer=setTimeout(()=>{
+      if(!visible())return;
+      if(delay<MAX_POLL_MS && window.DBMTSyncActivity?.idle()){
+        timer=setTimeout(refreshVisible,MAX_POLL_MS-delay);
+      }else refreshVisible();
+    },delay);
+  }
+  function refreshVisible(){
+    clearTimeout(timer);
+    if(!visible() || read)return;
+    if(draggingId || state.saving){schedule();return;}
+    void load({quiet:true});
+  }
+  for(const name of ['focus','online','dbmt-sync-active'])window.addEventListener(name,refreshVisible);
   document.addEventListener('visibilitychange',refreshVisible);
   document.addEventListener('dbmt-work-orders-changed',refreshVisible);
   window.DBMTProductionSchedule={init,load,save,reset,moveWeek,applyPermissions,

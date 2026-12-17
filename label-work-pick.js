@@ -6,14 +6,27 @@
   dialog.innerHTML='<div style="display:flex;align-items:center;gap:8px"><strong style="flex:1">개봉 잔량 · 70×100 mm</strong><button>새로고침</button><button>닫기</button></div><div role="status"></div>';
   document.body.append(dialog);
   const list=dialog.lastElementChild;
-  const call=(p_action,p_job=null)=>sbRpc('dbmt_work_pick_print',{p_pin:state.pin,p_action,p_job});
-  let busy=false,seq=0;
-  async function refresh(){
+  const call=(p_action,p_job=null,options)=>sbRpc('dbmt_work_pick_print',{p_pin:state.pin,p_action,p_job},options);
+  let busy=false,read=null,timer=0,failures=0;
+  function refreshVisible(){
+    clearTimeout(timer);
+    if(!document.hidden)return refresh();
+  }
+  function refresh(){
     if(!state.pin||busy)return;
-    const n=++seq;
+    if(read?.pin===state.pin)return read.promise;
+    clearTimeout(timer);
+    read?.controller.abort();
+    const job=read={pin:state.pin,controller:new AbortController()};
+    job.promise=fetchQueue(job);
+    return job.promise;
+  }
+  async function fetchQueue(request){
+    const timeout=setTimeout(()=>request.controller.abort(),30000);
+    const current=()=>read===request&&request.pin===state.pin&&!busy;
     try{
-      const {jobs}=await call('list');
-      if(seq!==n||busy)return;
+      const {jobs}=await call('list',null,{signal:request.controller.signal});
+      if(!current())return;
       launch.textContent='잔량 라벨'+(jobs.length?' '+jobs.length:'');
       list.textContent=jobs.length?'':'출력 대기 중인 잔량이 없습니다.';
       jobs.forEach(job=>{
@@ -24,13 +37,24 @@
         btn.textContent='출력';btn.onclick=()=>print(job.id);
         row.append(text,btn);list.append(row);
       });
-    }catch(e){if(n===seq)list.textContent=e.message;}
+      failures=0;
+    }catch(e){
+      if(current()){failures++;list.textContent=e.message;}
+    }finally{
+      clearTimeout(timeout);
+      if(read===request){
+        read=null;
+        if(state.pin&&!document.hidden&&!busy)timer=setTimeout(refreshVisible,30000*2**Math.min(failures,3));
+      }
+    }
   }
   async function print(id){
     if(busy)return;
     const win=window.open('','_blank','width=480,height=640');
     if(!win){alert('잔량 라벨 인쇄 창을 허용해주세요.');return;}
     busy=true;
+    clearTimeout(timer);
+    read?.controller.abort();read=null;
     let claimed=false;
     try{
       const job=await call('claim',id);claimed=true;
@@ -60,7 +84,7 @@
     }catch(e){
       if(claimed)await call('retry',id).catch(()=>{});
       alert('잔량 라벨 출력 확인 필요: '+e.message);
-    }finally{win.close();busy=false;refresh();}
+    }finally{win.close();busy=false;refreshVisible();}
   }
   const [reload,close]=dialog.querySelectorAll('button');
   reload.onclick=refresh;close.onclick=()=>dialog.close();
@@ -68,7 +92,8 @@
     if(!state.pin){setStatus('라벨전용 화면에 먼저 연결해주세요.','warn');return;}
     list.textContent='조회 중';dialog.showModal();refresh();
   };
-  window.DBMTWorkPrint={refresh};
-  setInterval(()=>{if(!document.hidden)refresh();},30000);
-  refresh();
+  window.DBMTWorkPrint={refresh:refreshVisible};
+  document.addEventListener('visibilitychange',refreshVisible);
+  window.addEventListener('online',refreshVisible);
+  refreshVisible();
 })();

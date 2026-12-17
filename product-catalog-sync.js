@@ -1,14 +1,28 @@
 /* Shared catalog only: never reload transactions, production entries or drafts. */
 (function(global){
   'use strict';
-  const POLL_MS=5000;
+  const POLL_MS=60000,IDLE_MS=180000,MAX_RETRY_MS=300000;
   let running=false,ready=false,revision=null,token='',epoch=0,timer=null,read=null,controller=null,writes=0;
+  let lastCheck=0,retryDelay=0;
   const allowed=()=>Boolean(global.DBMTAuth?.isPersonal() && DBMTAuth.getSessionToken());
   const visible=()=>!document.hidden;
   const active=id=>document.getElementById(id)?.classList.contains('active');
   const modalOpen=id=>{const el=document.getElementById(id);return el && !el.classList.contains('hidden');};
   function status(message){const el=document.getElementById('lp-sync-status');if(el)el.textContent=message;}
   function cancelRead(){epoch++;controller?.abort();controller=null;read=null;}
+  // Schedule from completion, so a slow response cannot start a second poll.
+  function schedule(){
+    clearTimeout(timer);
+    if(!running || writes || !visible())return;
+    const interval=global.DBMTSyncActivity?.idle()?IDLE_MS:POLL_MS;
+    const remaining=lastCheck+Math.max(interval,retryDelay)-Date.now();
+    if(remaining>0)timer=setTimeout(schedule,remaining);
+    else void refresh();
+  }
+  function resume(){
+    if(!visible()){clearTimeout(timer);return;}
+    if(running)void refresh();
+  }
   function keepFilters(ids,render){
     const values=ids.map(id=>[document.getElementById(id),document.getElementById(id)?.value]);
     render();
@@ -54,10 +68,12 @@
       refreshSurfaces(refreshStock);
     }
     revision=data.revision;ready=true;
-    status('품목 자동 갱신 중 · 5초 간격');
+    retryDelay=0;
+    status('품목 자동 갱신 중 · 60초 간격');
   }
   function stop(){
-    running=false;ready=false;revision=null;token='';writes=0;cancelRead();clearInterval(timer);timer=null;
+    running=false;ready=false;revision=null;token='';writes=0;cancelRead();clearTimeout(timer);timer=null;
+    lastCheck=0;retryDelay=0;
     status('로그인 후 품목을 자동 갱신합니다.');
   }
   function refresh(force=false){
@@ -65,26 +81,41 @@
     if(token!==DBMTAuth.getSessionToken()){stop();return Promise.resolve(false);}
     if(writes)return Promise.resolve(false);
     if(read)return read;
+    clearTimeout(timer);
     const requestEpoch=epoch,requestToken=token,requestController=new AbortController();controller=requestController;
     const timeout=setTimeout(()=>requestController.abort(),30000);
     const task=(async()=>{
       try{
         const data=await sbRpc('dbmt_erp_get_label_products',{p_token:requestToken,p_revision:force?null:revision},{signal:requestController.signal});
         if(!running || epoch!==requestEpoch || !allowed() || DBMTAuth.getSessionToken()!==requestToken)return false;
+        requestController.signal.throwIfAborted();
         apply(data);return true;
       }catch(error){
-        if(running && epoch===requestEpoch)status('품목 자동 갱신 대기 · 연결 후 다시 확인합니다.');
+        if(running && epoch===requestEpoch){
+          retryDelay=Math.min(MAX_RETRY_MS,(retryDelay || POLL_MS)*2);
+          status('품목 자동 갱신 대기 · 연결 후 다시 확인합니다.');
+        }
         return false;
       }finally{clearTimeout(timeout);if(controller===requestController)controller=null;}
     })();
-    read=task;task.finally(()=>{if(read===task)read=null;});return task;
+    read=task;
+    task.finally(()=>{
+      if(read!==task)return;
+      read=null;lastCheck=Date.now();schedule();
+    });
+    return task;
   }
-  function start(){
+  function start(initialRevision){
     if(!allowed())return Promise.resolve(false);
     const next=DBMTAuth.getSessionToken();
     if(token!==next){stop();token=next;}
     running=true;
-    if(!timer)timer=setInterval(()=>{if(visible())void refresh();},POLL_MS);
+    // The login snapshot has already populated labelProducts at this revision.
+    if(!ready && !writes && !read && typeof initialRevision==='string' && initialRevision && Array.isArray(labelProducts)){
+      apply({ok:true,unchanged:true,revision:initialRevision});
+      lastCheck=Date.now();schedule();
+      return Promise.resolve(true);
+    }
     return refresh(true);
   }
   function beginWrite(){
@@ -101,10 +132,12 @@
     cancelRead();revision=null;
     if(running && allowed())ready=true;
     refreshSurfaces();
+    if(!writes)schedule();
   }
   function applyPermissions(){if(running && (!allowed() || token!==DBMTAuth.getSessionToken()))stop();}
   global.DBMTProductCatalog={start,stop,refresh,beginWrite,changedLocally,applyPermissions,isReady:()=>ready};
-  global.addEventListener('focus',()=>{if(visible())void refresh();});
-  global.addEventListener('online',()=>{if(visible())void refresh();});
-  document.addEventListener('visibilitychange',()=>{if(visible())void refresh();});
+  global.addEventListener('focus',resume);
+  global.addEventListener('online',resume);
+  global.addEventListener('dbmt-sync-active',resume);
+  document.addEventListener('visibilitychange',resume);
 })(window);

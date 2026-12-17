@@ -343,6 +343,11 @@ async function checkPdaBulkOutbound(browser){
   const serverRows=()=>pdaReceipts.concat([...moves.values()]);
   await page.exposeFunction('fixtureServer',(name,body)=>{
     calls.push({name,body});
+    if(name==='dbmt_erp_check_inventory_changes'){
+      const revision=String(1+moves.size);
+      return body.p_revision===revision ? {ok:true,revision,unchanged:true}
+        : {ok:true,revision,unchanged:false,transactions:serverRows(),prod:[]};
+    }
     if(name==='dbmt_erp_get_manual_split_stock')return {ok:true,rows:[]};
     if(name==='dbmt_erp_get_bulk_outbound_raw_stock'){
       const all=Object.values(context.DBMTStockLedger.calculate(serverRows()));
@@ -354,7 +359,8 @@ async function checkPdaBulkOutbound(browser){
           availableWeight:balance.stock,reservedBoxes:0,linkedBoxes:pdaReceipts[i].boxCount,linkedWeight:reservations[i]||0}];
       })};
     }
-    if(name==='dbmt_erp_create_outbound_batch'){
+    if(name==='dbmt_erp_create_outbound_batch_checked'){
+      assert.ok(body.p_revision);
       if(outcome==='rejected')return {ok:false,code:'permission_denied',message:'저장 권한 없음'};
       const alreadySaved=batches.has(body.p_request_id);
       if(!alreadySaved){
@@ -366,7 +372,8 @@ async function checkPdaBulkOutbound(browser){
       const saved=batches.get(body.p_request_id);
       return {ok:true,alreadySaved,transactions:saved.length,transactionIds:saved.map(t=>t.id),rows:saved};
     }
-    if(name==='dbmt_erp_save_transactions'){
+    if(name==='dbmt_erp_save_transactions_checked'){
+      assert.ok(body.p_revision);
       const saved=body.p_rows.map(row=>({...row,_erpRawOutbound:true,_erpRawOutboundRevision:2}));
       saved.forEach(row=>moves.set(row.id,row));
       return {ok:true,updatedErpRawShipments:saved};
@@ -400,7 +407,9 @@ async function checkPdaBulkOutbound(browser){
         if(result.fixtureNetworkError)throw new TypeError('Failed to fetch');
         return result;
       };
+      DBMTInventorySync.start({inventoryRevision:'1',transactions:rows,prod:[]});
     },{rows:serverRows(),fresh});
+    await page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
     await page.locator('#t-type').selectOption('출고');
     await page.locator('#t-date').fill('2026-11-26');
     await page.locator('#bulk-outbound-toggle').click();
@@ -433,7 +442,7 @@ async function checkPdaBulkOutbound(browser){
     await form.trader.fill('QA 거래처');await form.price.fill('7553');
     return form;
   }
-  const creates=()=>calls.filter(c=>c.name==='dbmt_erp_create_outbound_batch');
+  const creates=()=>calls.filter(c=>c.name==='dbmt_erp_create_outbound_batch_checked');
   const sum=(rows,k)=>rows.reduce((a,r)=>a+Math.round(r[k]*100),0)/100;
   const balances=()=>page.evaluate(()=>Object.values(getStockMap()).filter(s=>s.lot==='QA-PDA-LOT').map(s=>[s.stockRowId,s.stock,s.stockBoxes]));
   for(const bulk of [false,true]){

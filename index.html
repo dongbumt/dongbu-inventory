@@ -10585,6 +10585,14 @@ async function savePdaShipmentFromForm(){
   if(!DBMTAuth.can('transactions','update')){toast('거래내역 수정 권한이 없습니다.');return;}
   const snapshots=pdaShipmentEditRows,ids=snapshots.map(row=>String(row.id));
   if(!ids.length||ids.some(id=>transactionPricePendingIds.has(id))){toast('출고 저장 중입니다. 잠시 후 다시 수정해주세요.');return;}
+  const inventoryRevision=await globalThis.DBMTInventorySync?.beforeSave('pda-shipment');
+  if(inventoryRevision===false || snapshots!==pdaShipmentEditRows)return;
+  if(globalThis.DBMTInventorySync && snapshots.some(row=>{
+    const latest=userTransactions.find(item=>String(item.id)===String(row.id));
+    return !latest || DBMTInventorySync.fingerprint(row)!==DBMTInventorySync.fingerprint(latest);
+  })){
+    toast('다른 곳에서 출고 내역이 변경됐습니다. 목록에서 다시 열어주세요.');return;
+  }
   const trader=document.getElementById('t-trader').value.trim(),price=parseTransactionUnitPrice(document.getElementById('t-price'));
   if(!trader){alert('거래처를 선택해주세요.');return;}
   if(price===null||!Number.isFinite(price)||price<0){alert('출고 단가는 0 이상의 숫자로 입력해주세요.');return;}
@@ -10593,7 +10601,7 @@ async function savePdaShipmentFromForm(){
   const button=document.getElementById('t-add-btn');
   ids.forEach(id=>transactionPricePendingIds.add(id));if(button)button.disabled=true;
   try{
-    await saveTransactionRows(rows,null,null,{action:'수정'});
+    await saveTransactionRows(rows,null,null,{action:'수정',inventoryRevision});
     clearTransactionForm({resetType:true});renderTransactions();renderPdaTransactionDetails();
     showTransactionSaveStatus(`PDA 출고 수정 완료 — ${snapshots[0].product} · ${ids.length}박스 · ${trader} · ${price.toLocaleString()}원/KG`);
     toast('PDA 출고 수정 완료');
@@ -17977,7 +17985,7 @@ async function supabaseInit(){
     }
     gsShowSync('✅ 방금 저장한 로컬 변경사항을 우선 반영했습니다');
     DBMT_PERF.record('supabase:total', supabaseStartedAt, {localPriority:true});
-    return data;
+    return {...data,inventoryRevision:null,productCatalogRevision:null};
   }
   const applyStartedAt = performance.now();
   applySupabasePayload(data);
@@ -18004,9 +18012,11 @@ window.startAuthenticatedErp = function(){
     localStorage.setItem(SUPABASE_ENABLED_KEY, '1');
     localStorage.removeItem('dbmt_gs_skip');
     const data = await supabaseInit();
-    DBMTInventorySync.start();
+    DBMTInventorySync.start(data);
     if(window.DBMTWorkOrders) await DBMTWorkOrders.start();
-    if(window.DBMTProductCatalog) void DBMTProductCatalog.start();
+    if(window.DBMTProductCatalog) void DBMTProductCatalog.start(
+      Array.isArray(data.appData?.labelProducts) && data.appData.labelProducts===labelProducts
+        ? data.productCatalogRevision : null);
     document.body.classList.remove('erp-auth-locked');
     document.getElementById('gs-setup')?.classList.add('hidden');
     document.getElementById('gs-overlay')?.classList.add('hidden');
@@ -24831,7 +24841,8 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="temperature-record.js?v=20260908temp1"></script>
 <script src="driver-temperature-office.js?v=20260908temp1"></script>
 <script src="driver-place-label.js?v=20261105place1"></script>
-<script src="production-schedule.js?v=20261020workorders1"></script>
+<script src="sync-activity.js?v=20261217opt1"></script>
+<script src="production-schedule.js?v=20261217opt1"></script>
 <script src="product-specs.js?v=20261216material1"></script>
 <script src="welstory-model.js?v=20261216names1"></script>
 <script src="welstory-print.js?v=20261216names1"></script>
@@ -24841,15 +24852,15 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-catalog-match.js?v=20261215match1"></script>
 <script src="welstory-catalog-review.js?v=20261215match1"></script>
 <script src="welstory-catalog.js?v=20261215match1"></script>
-<script src="welstory-dispatch.js?v=20261216changes1"></script>
+<script src="welstory-dispatch.js?v=20261217opt1"></script>
 <script src="welstory-delivery-model.js?v=20261204weekend"></script>
 <script src="welstory-deliveries.js?v=20261204weekend"></script>
 <script src="expense-stores.js?v=20261216store1"></script>
 <script src="shiplog-print.js?v=20261015fit2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>
-<script src="work-orders-sync.js?v=20261020manual1"></script>
-<script src="product-catalog-sync.js?v=20261106catalog1"></script>
+<script src="work-orders-sync.js?v=20261217opt1"></script>
+<script src="product-catalog-sync.js?v=20261217opt1"></script>
 <script src="vendor/qrcode-generator/qrcode.js"></script>
 <script src="work-order-picks.js?v=20261217"></script>
 <script src="work-order-output-lots.js?v=20261217"></script>
@@ -24863,7 +24874,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer-save.js?v=20261211arrival1"></script>
 <script src="erp-raw-outbound-save.js?v=20261215sync1"></script>
 <script src="bulk-transfer.js?v=20261215sync1"></script>
-<script src="inventory-sync.js?v=20261217retry1"></script>
+<script src="inventory-sync.js?v=20261217opt1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="m02-auth.js?v=20261217permissions1"></script>
 </body>

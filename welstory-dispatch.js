@@ -2,7 +2,7 @@
   'use strict';
   const id='p-welstory-dispatch';
   const tableCols=['품목명','센터·입고장','포장 준비','발주량','박스당 kg','총중량'];
-  const state={snapshot:null,token:'',date:'',sequence:0,timer:0,pending:false};
+  const state={snapshot:null,token:'',date:'',timer:0,pending:null,failures:0};
   const fmt=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:3});
   const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const timestamp=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short',hour12:false});
@@ -31,14 +31,25 @@
     if(!host()||field('date')) return;
     host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
     field('date').value=today();
-    field('date').addEventListener('change',()=>load(true));
-    field('refresh').addEventListener('click',()=>load(true));
+    field('date').addEventListener('change',load);
+    field('refresh').addEventListener('click',load);
     field('excel').addEventListener('click',download);
     field('print').addEventListener('click',printPreview);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&visible())load();});
+    document.addEventListener('visibilitychange',refreshVisible);
+    root.addEventListener('online',refreshVisible);
+  }
+  function refreshVisible(){
+    clearTimeout(state.timer);
+    if(!document.hidden&&visible())return load();
   }
   function reset(){
-    state.sequence++; state.pending=false; state.snapshot=null;
+    clearTimeout(state.timer);
+    state.pending?.controller.abort();
+    state.pending=null;state.failures=0;
+    clearView();
+  }
+  function clearView(){
+    state.snapshot=null;
     for(const k of ['body','added','time','total','coverage','events'])field(k)?.replaceChildren();
     for(const k of ['delta','morning'])if(field(k))field(k).hidden=true;
     for(const k of ['excel','print'])if(field(k))field(k).disabled=true;
@@ -47,7 +58,7 @@
     if(!field('date'))return;
     if(!allowed()||state.token!==token()){
       reset(); state.token=allowed()?token():'';
-      if(!allowed()){clearInterval(state.timer);state.timer=0;status('조회 권한이 없습니다.',true);}
+      if(!allowed())status('조회 권한이 없습니다.',true);
     }
   }
   function renderAllocations(td,value){
@@ -158,24 +169,41 @@
     field('excel').disabled=!s.hasExcel;field('print').disabled=!(s.summary||[]).length;
     status((s.summary||[]).length?(tracked||changes.length?'':'직전 갱신 대비 추가된 품목이 없습니다.'):'출고 예정 발주가 없습니다.');
   }
-  async function load(force=false){
-    applyPermissions();if(!allowed()||!field('date')||(!force&&state.pending))return;
+  function load(){
+    applyPermissions();if(!allowed()||!field('date'))return;
     const date=field('date').value || today(), t=token();
     if(state.date!==date){reset();state.date=date;status('불러오는 중…');}
-    const seq=++state.sequence;state.pending=true;
-    const current=()=>seq===state.sequence&&allowed()&&t===token()&&date===state.date;
+    if(state.pending)return state.pending.promise;
+    clearTimeout(state.timer);
+    const job=state.pending={controller:new AbortController()};
+    job.promise=fetchDispatch(job,date,t);
+    return job.promise;
+  }
+  async function fetchDispatch(job,date,t){
+    const current=()=>job===state.pending&&allowed()&&t===token()&&date===state.date;
+    const timeout=setTimeout(()=>job.controller.abort(),30000);
     try{
-      const r=await sbRpc('dbmt_erp_get_welstory_dispatch',{p_token:t,p_ship_date:date});
+      const r=await sbRpc('dbmt_erp_get_welstory_dispatch',{p_token:t,p_ship_date:date},{signal:job.controller.signal});
       if(!current())return;
       if(!r?.ok){
         if(r?.code==='session_expired'||r?.code==='permission_denied'){reset();status('다시 로그인하거나 조회 권한을 확인해 주세요.',true);return;}
         throw Error('request failed');
       }
       if(r.snapshot){state.snapshot=r.snapshot;render(r.snapshot);}
-      else {reset();status('이 날짜의 검증된 출고표가 아직 없습니다.');}
+      else {clearView();status('이 날짜의 검증된 출고표가 아직 없습니다.');}
+      state.failures=0;
     }catch(e){
-      if(current())status(state.snapshot?'갱신하지 못해 마지막으로 확인된 출고표를 표시합니다.':'출고요청서를 불러오지 못했습니다. 다시 조회해 주세요.',true);
-    }finally{if(seq===state.sequence)state.pending=false;}
+      if(current()){
+        state.failures++;
+        status(state.snapshot?'갱신하지 못해 마지막으로 확인된 출고표를 표시합니다.':'출고요청서를 불러오지 못했습니다. 다시 조회해 주세요.',true);
+      }
+    }finally{
+      clearTimeout(timeout);
+      if(state.pending===job){
+        state.pending=null;
+        if(!document.hidden&&visible()&&allowed())state.timer=setTimeout(refreshVisible,60000*2**Math.min(state.failures,2));
+      }
+    }
   }
   async function download(){
     if(!allowed()||!state.snapshot?.hasExcel)return;
@@ -183,7 +211,7 @@
     try{
       const r=await sbRpc('dbmt_erp_get_welstory_dispatch',{p_token:t,p_ship_date:d,p_excel:true});
       if(!allowed()||t!==token()||d!==state.date)return;
-      if(!r?.ok||r.snapshot?.observedAt!==stamp||!r.excel){await load(true);status('출고표를 다시 확인했습니다. 엑셀 다운로드를 다시 눌러주세요.',true);return;}
+      if(!r?.ok||r.snapshot?.observedAt!==stamp||!r.excel){await load();status('출고표를 다시 확인했습니다. 엑셀 다운로드를 다시 눌러주세요.',true);return;}
       const bytes=Uint8Array.from(atob(r.excel),c=>c.charCodeAt(0));
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       const link=document.createElement('a');link.href=url;link.download=String(r.filename||('출고요청서_'+d+'.xlsx')).replace(/[\\/:*?"<>|]/g,'_');link.click();
@@ -253,8 +281,7 @@
   async function open(reason){
     mount();applyPermissions();if(!allowed())return;
     if(reason==='menu'&&!field('date').value)field('date').value=today();
-    if(!state.timer)state.timer=setInterval(()=>{if(visible()&&!document.hidden)load();},60000);
-    await load();
+    await refreshVisible();
   }
   root.DBMTWelstoryDispatch=Object.freeze({open,applyPermissions});
 })(window);

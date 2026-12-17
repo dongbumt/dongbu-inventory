@@ -34,9 +34,10 @@ const server=http.createServer(async(req,res)=>{
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   const errors=[];
   try{
-    async function client(token){
+    async function client(token,bootstrap=false){
       const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
       page.on('pageerror',error=>errors.push(error.message));await page.goto(url);
+      await page.clock.install();
       await page.evaluate(markup=>{const tpl=document.createElement('template');tpl.innerHTML=markup;for(const id of ['p-labelproducts','p-production','p-transactions','p-stock','p-prices','txn-product-picker-modal','txn-stock-picker-modal'])document.querySelector('main').append(tpl.content.querySelector('#'+id));},html);
       await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
       await page.addScriptTag({content:fs.readFileSync(path.join(root,'stock-locations.js'),'utf8')});
@@ -70,10 +71,18 @@ const server=http.createServer(async(req,res)=>{
         window.setPage=id=>{document.querySelectorAll('.tab-panel').forEach(el=>el.classList.toggle('active',el.id===id));};
       `});
       await page.addScriptTag({content:fs.readFileSync(path.join(root,'product-catalog-sync.js'),'utf8')});
-      assert.equal(await page.evaluate(()=>DBMTProductCatalog.start()),true);
+      if(bootstrap){
+        const reads=calls.length;
+        assert.equal(await page.evaluate(data=>{
+          applySupabasePayload({appData:{labelProducts:data.products}});
+          return DBMTProductCatalog.start(data.revision);
+        },snapshot()),true);
+        assert.equal(calls.length,reads,'A versioned login already includes the current catalog');
+      }else assert.equal(await page.evaluate(()=>DBMTProductCatalog.start()),true);
+      assert.match(await page.locator('#lp-sync-status').textContent(),/60초/);
       return page;
     }
-    const a=await client('qa-a'),b=await client('qa-b');
+    const a=await client('qa-a'),b=await client('qa-b',true);
     async function openProductRegistration(page){
       await page.evaluate(()=>setPage('p-labelproducts'));
       const form = page.locator('#lp-form-card');
@@ -95,17 +104,20 @@ const server=http.createServer(async(req,res)=>{
     });
     assert.match(await b.locator('#tpp-result-body').textContent(),/검색 결과가 없습니다/);
     await save(a,'테스트 신규제품');
+    await b.clock.fastForward(60000);
     await b.waitForFunction(()=>document.getElementById('tpp-result-body').textContent.includes('테스트 신규제품'),null,{timeout:8000});
     assert.equal(await b.locator('#tpp-search-all').inputValue(),'신규');assert.equal(await b.locator('#prod-note').inputValue(),'작성 중인 생산일보');assert.equal(await b.locator('#prod-date').inputValue(),'');
     assert.equal(await b.locator('#qa-production-product').inputValue(),'테스트 기존제품');assert.equal(await b.locator('#prod-out-product-id-fixture').inputValue(),'old');
     await b.evaluate(()=>{closeTxnProductPicker(false);setPage('p-transactions');openTxnProductPicker('신규');});
     await save(a,'테스트 신규원료','원료육');
+    await b.clock.fastForward(60000);
     await b.waitForFunction(()=>document.getElementById('tpp-result-body').textContent.includes('테스트 신규원료'),null,{timeout:8000});
     const eventCount=await b.evaluate(()=>catalogEvents);await b.evaluate(()=>DBMTProductCatalog.refresh());assert.equal(await b.evaluate(()=>catalogEvents),eventCount,'Unchanged polls do not repaint the UI');
     await b.evaluate(()=>closeTxnProductPicker(false));await openProductRegistration(b);
     await b.locator('#lp-name').fill('수정 중인 품목');await b.locator('#lp-shelfdays').fill('');await b.locator('#lp-search').fill('테스트');
     const draft=await b.locator('#p-labelproducts input,#p-labelproducts select,#p-labelproducts textarea').evaluateAll(els=>els.map(el=>[el.id,el.value]));
     await save(a,'테스트 원료육','원료육','raw','변경브랜드');
+    await b.clock.fastForward(60000);
     await b.waitForFunction(()=>document.getElementById('lp-list-wrap').textContent.includes('변경브랜드'),null,{timeout:8000});
     assert.deepEqual(await b.locator('#p-labelproducts input,#p-labelproducts select,#p-labelproducts textarea').evaluateAll(els=>els.map(el=>[el.id,el.value])),draft,'Master edits and intentionally blank fields are preserved');
     await b.evaluate(()=>{setPage('p-stock');stockSearchActivated=true;stockSearchDirty=false;});
@@ -138,6 +150,6 @@ const server=http.createServer(async(req,res)=>{
     await b.evaluate(()=>{DBMTProductCatalog.stop();qaToken='';labelProducts=[];});release();await b.evaluate(()=>pendingCatalog);assert.deepEqual(await b.evaluate(()=>labelProducts),[]);
     assert(calls.every(call=>['dbmt_erp_get_label_products','dbmt_erp_save_label_product'].includes(call.name)),'Only catalog RPCs are used');
     assert.deepEqual(errors,[]);
-    console.log('PASS: two profiles, real 5-second propagation to production and transaction pickers, open search refresh, master drafts/blank dates, unchanged-response no repaint, stock metadata without quantity changes, stale-read/save race, failed saves/reads, late bootstrap and logout isolation, catalog-only RPCs.');
+    console.log('PASS: two profiles, versioned login, 60-second propagation with a virtual clock, open search refresh, master drafts/blank dates, unchanged-response no repaint, stock metadata without quantity changes, stale-read/save race, failed saves/reads, late bootstrap and logout isolation, catalog-only RPCs.');
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

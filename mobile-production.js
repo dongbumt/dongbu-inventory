@@ -2,6 +2,25 @@
   'use strict';
   const plan=id=>document.getElementById('mp-'+id),order=id=>document.getElementById('mw-'+id);
   const state={events:[],orders:[],editing:null,selected:'',saving:false,loading:false,refreshing:false,orderLoading:false,planRequest:0,orderRequest:0};
+  const POLL_MS=15000,IDLE_MS=60000,MAX_RETRY_MS=120000;
+  let timer,lastCheck=0,retryDelay=0,planRead=null;
+  const visible=()=>adminToken&&!document.hidden&&document.getElementById('view-production-plan').classList.contains('active');
+  function cancelRead(){
+    clearTimeout(timer);
+    planRead?.abort();planRead=null;state.refreshing=false;
+  }
+  function schedule(){
+    clearTimeout(timer);
+    if(!visible()||state.saving||state.loading||state.refreshing)return;
+    const interval=window.DBMTSyncActivity?.idle()?IDLE_MS:POLL_MS;
+    const remaining=lastCheck+Math.max(interval,retryDelay)-Date.now();
+    if(remaining>0)timer=setTimeout(schedule,remaining);
+    else void loadPlans({quiet:true});
+  }
+  function refreshVisible(){
+    clearTimeout(timer);
+    if(visible())void loadPlans({quiet:true});
+  }
   const linked=row=>row.source==='work_order';
   async function openWorkOrder(id){
     const row=state.events.find(item=>item.id===id);if(!row||!linked(row)||state.saving)return;
@@ -24,6 +43,7 @@
     state.editing=null;plan('editor').reset();plan('editor').classList.add('hidden');plan('delete').classList.add('hidden');
   }
   function reset(){
+    cancelRead();lastCheck=0;retryDelay=0;
     state.planRequest++;state.orderRequest++;state.events=[];state.orders=[];state.editing=null;state.selected='';
     state.saving=false;state.loading=false;state.refreshing=false;state.orderLoading=false;closeEditor();sync();
     plan('anchor').value='';order('search').value='';order('from').value='';order('to').value='';
@@ -56,17 +76,31 @@
   async function loadPlans({quiet=false}={}){
     if(!adminToken||state.saving)return;
     if(quiet&&(state.loading||state.refreshing))return;
+    cancelRead();
     const range=dates(),token=adminToken,request=++state.planRequest;
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
+    planRead=controller;
     if(quiet)state.refreshing=true;
     else{state.loading=true;state.events=[];renderPlans();message(plan('message'),'생산일정을 불러오는 중…');}
     try{
       const result=await rpc('dbmt_mobile_admin_production_schedule',{p_token:token,p_start:range[0],p_end:range[20]},{signal:controller.signal});
       if(token!==adminToken||request!==state.planRequest)return;
+      controller.signal.throwIfAborted();
       if(!result?.ok)throw new Error(result?.message||'생산일정을 불러오지 못했습니다.');
-      state.events=result.events||[];if(!quiet)message(plan('message'));return true;
-    }catch(error){if(request===state.planRequest&&(!quiet||/로그인이 만료/.test(error.message||'')))await failure(error,token,plan('message'));return false;}
-    finally{clearTimeout(timeout);if(quiet)state.refreshing=false;if(request===state.planRequest){state.loading=false;renderPlans();}}
+      retryDelay=0;state.events=result.events||[];if(!quiet)message(plan('message'));return true;
+    }catch(error){
+      if(request===state.planRequest&&token===adminToken){
+        retryDelay=Math.min(MAX_RETRY_MS,(retryDelay||POLL_MS)*2);
+        if(!quiet||/로그인이 만료/.test(error.message||''))await failure(error,token,plan('message'));
+      }
+      return false;
+    }finally{
+      clearTimeout(timeout);
+      if(request===state.planRequest&&token===adminToken){
+        planRead=null;state.loading=false;state.refreshing=false;
+        lastCheck=Date.now();schedule();renderPlans();
+      }
+    }
   }
   function edit(id=''){
     if(state.saving||state.loading||!adminToken)return;
@@ -82,7 +116,7 @@
     const record={date:plan('date').value,product:plan('product').value.trim(),qty:plan('qty').value===''?null:Number(plan('qty').value),trader:plan('trader').value.trim(),note:plan('note').value.trim(),status:plan('status').value};
     if(!record.product){message(plan('message'),'생산예정 품목을 입력해주세요.',true);return;}
     const previous=state.editing,token=adminToken,request=++state.planRequest;
-    state.saving=true;sync();message(plan('message'),'생산일정을 저장하는 중…');
+    cancelRead();state.saving=true;sync();message(plan('message'),'생산일정을 저장하는 중…');
     try{
       const result=await rpc('dbmt_mobile_admin_save_production_schedule',{p_token:token,p_id:previous?.id||null,p_record:record,p_revision:previous?.revision??null});
       if(token!==adminToken||request!==state.planRequest)return;
@@ -92,19 +126,19 @@
       if(!dates().includes(record.date)){plan('anchor').value=record.date;if(!await loadPlans())return;}else renderPlans();
       message(plan('message'),'생산일정을 저장했습니다.');
     }catch(error){if(request===state.planRequest)await failure(error,token,plan('message'));}
-    finally{if(token===adminToken){state.saving=false;sync();}}
+    finally{if(token===adminToken&&request===state.planRequest){state.saving=false;sync();lastCheck=Date.now();schedule();}}
   }
   async function remove(){
     const row=state.editing;if(!row||state.saving||state.loading||!adminToken)return;
     if(linked(row)||!confirm(`${row.date} ${row.product} 생산일정을 삭제할까요?`))return;
-    const token=adminToken,request=++state.planRequest;state.saving=true;sync();message(plan('message'),'생산일정을 삭제하는 중…');
+    const token=adminToken,request=++state.planRequest;cancelRead();state.saving=true;sync();message(plan('message'),'생산일정을 삭제하는 중…');
     try{
       const result=await rpc('dbmt_mobile_admin_delete_production_schedule',{p_token:token,p_id:row.id,p_revision:row.revision});
       if(token!==adminToken||request!==state.planRequest)return;
       if(!result?.ok)throw new Error(result?.message||'생산일정을 삭제하지 못했습니다.');
       state.events=state.events.filter(item=>item.id!==row.id);state.saving=false;closeEditor();renderPlans();message(plan('message'),'생산일정을 삭제했습니다.');
     }catch(error){if(request===state.planRequest)await failure(error,token,plan('message'));}
-    finally{if(token===adminToken){state.saving=false;sync();}}
+    finally{if(token===adminToken&&request===state.planRequest){state.saving=false;sync();lastCheck=Date.now();schedule();}}
   }
   function sourceInputs(row){
     return Array.isArray(row.sourceInputs)?row.sourceInputs:row.sourceStock?[{sourceStock:row.sourceStock,inputWeight:row.inputWeight}]:[];
@@ -145,7 +179,7 @@
   plan('add').addEventListener('click',()=>edit());plan('cancel').addEventListener('click',closeEditor);plan('editor').addEventListener('submit',save);plan('delete').addEventListener('click',remove);
   order('search').addEventListener('input',renderOrders);order('from').addEventListener('change',loadOrders);order('to').addEventListener('change',loadOrders);order('load').addEventListener('click',loadOrders);
   order('today').addEventListener('click',()=>{order('from').value=localDate();order('to').value=localDate();loadOrders();});
-  function refreshVisible(){if(adminToken&&!document.hidden&&document.getElementById('view-production-plan').classList.contains('active'))void loadPlans({quiet:true});}
-  setInterval(refreshVisible,5000);window.addEventListener('focus',refreshVisible);document.addEventListener('visibilitychange',refreshVisible);
+  for(const event of ['focus','online','dbmt-sync-active'])window.addEventListener(event,refreshVisible);
+  document.addEventListener('visibilitychange',refreshVisible);
   window.DBMTMobileProduction={reset,show(name){if(!adminToken)return;if(name==='production-plan')return loadPlans();if(name==='workorders')return loadOrders();}};
 })();

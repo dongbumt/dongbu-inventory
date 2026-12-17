@@ -771,9 +771,10 @@
       return state.logSummaries.find(row=>String(row.workOrderId)===String(orderId))||{count:0,weight:0};
     }
 
-    async function sbRpc(fnName, body){
+    async function sbRpc(fnName, body, options={}){
       const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
         method: 'POST',
+        signal: options.signal,
         headers: {
           apikey: SUPABASE_PUBLISHABLE_KEY,
           Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
@@ -1669,6 +1670,6 @@
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-split.js?v=20261201locations"></script>
   <script>DBMTLabelWeightSplit.configure({auth:()=>({p_pin:state.pin,p_token:null})});</script>
-  <script src="label-work-pick.js?v=20261217"></script>
+  <script src="label-work-pick.js?v=20261217opt1"></script>
 </body>
 </html>

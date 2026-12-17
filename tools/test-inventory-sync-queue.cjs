@@ -19,13 +19,14 @@ async function fixture(t){
     }
   };
   const calls = [];
+  const events = {};
   const server = {revision:'1',failed:false,gate:null};
   const adjust = {open:false, classList:{contains:name=>name==='hidden' && !adjust.open}};
   const client = vm.createContext({
-    Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,queueMicrotask,
-    navigator:{onLine:true},console:{warn(){}},addEventListener(){},
+    Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,queueMicrotask,structuredClone,
+    navigator:{onLine:true},console:{warn(){}},addEventListener(name,fn){events[name]=fn;},
     document:{
-      hidden:false,addEventListener(){},querySelectorAll:()=>[],querySelector:()=>null,
+      hidden:false,addEventListener(name,fn){events[name]=fn;},querySelectorAll:()=>[],querySelector:()=>null,
       getElementById:id=>id==='stock-adjust-modal' ? adjust : null
     },
     DBMTAuth:{isPersonal:()=>true,getSessionToken:()=>'mock-session',can:()=>true},
@@ -62,8 +63,71 @@ async function fixture(t){
     server.gate = new Promise(resolve=>{release=resolve;});
     return release;
   }
-  return {sync,client,server,calls,adjust,localChange,advance,holdNextRead};
+  return {sync,client,server,calls,adjust,localChange,advance,holdNextRead,events};
 }
+
+test('polls at 15s, slows while idle, wakes promptly and skips hidden tabs',async t=>{
+  const {sync,client,calls,advance,events} = await fixture(t);
+  await advance(14999);
+  assert.equal(calls.length,1);
+  client.DBMTSyncActivity={idle:()=>true};
+  await advance(1);
+  assert.equal(calls.length,2);
+  await advance(119999);
+  assert.equal(calls.length,2);
+  await advance(1);
+  assert.equal(calls.length,3);
+  client.DBMTSyncActivity.idle=()=>false;
+  events['dbmt-sync-active']();
+  await flush();
+  assert.equal(calls.length,4);
+  client.document.hidden=true;
+  events.visibilitychange();
+  await advance(35000);
+  assert.equal(calls.length,4);
+  client.document.hidden=false;
+  events.visibilitychange();
+  await flush();
+  assert.equal(calls.length,5);
+  assert.equal(sync.current(),'1');
+});
+
+test('login baseline, edits, deletions, optimistic rollback and corrupt patch recovery',async t=>{
+  const {sync,client,localChange,advance}=await fixture(t);
+  const seed={inventoryRevision:'9',transactions:[{id:'A',weight:4},{id:'B',weight:1}],prod:[{id:'P'}],
+    transactionRegistrationTimes:{A:1,B:2}};
+  client.userTransactions=seed.transactions;client.userProdEntries=seed.prod;
+  const previous=[];
+  let next={ok:true,unchanged:true,revision:'9'};
+  client.sbRpc=async(name,args)=>{
+    assert.equal(name,'dbmt_erp_check_inventory_changes');
+    previous.push(args.p_revision);
+    return next;
+  };
+  sync.start(seed);
+  await flush();
+  assert.deepEqual(previous,['9']);
+  client.userTransactions[0].weight=99;
+  client.userProdEntries.push({id:'draft'});
+  localChange();
+  await advance(300);
+  assert.equal(client.userTransactions[0].weight,4);
+  assert.equal(client.userProdEntries.length,1);
+  next={ok:true,delta:true,unchanged:false,revision:'11',baseRevision:'9',
+    transactionIds:['B','C'],productionIds:['P','P2'],transactions:[{id:'C',weight:2}],
+    transactionPositions:{C:0},productionPositions:{P2:0},prod:[{id:'P2'}],transactionRegistrationTimes:{C:3}};
+  assert.equal(await sync.check(),true);
+  assert.equal(client.userTransactions.map(r=>r.id).join(','),'C,A');
+  assert.equal(client.userProdEntries.map(r=>r.id).join(','),'P2');
+  assert.deepEqual(client.transactionRegistrationTimes,{A:1,C:3});
+  next={...next,revision:'12',baseRevision:'8'};
+  assert.equal(await sync.beforeSave('production'),false);
+  assert.equal(sync.current(),false);
+  next={ok:true,unchanged:false,revision:'12',transactions:[{id:'D'}],prod:[]};
+  assert.equal(await sync.check(),true);
+  assert.equal(previous.at(-1),null);
+  assert.equal(client.userTransactions[0].id,'D');
+});
 
 test('a production write blocks checks, then triggers one fresh read within 500 ms',async t=>{
   const {sync,client,server,calls,localChange,advance} = await fixture(t);
@@ -154,8 +218,8 @@ test('repeated failures slow automatic polling but never delay a manual retry',a
   assert.equal(await sync.check(),false);
   for(let elapsed=0;calls.length<3 && elapsed<60000;elapsed+=100) await advance(100);
   assert.equal(calls.length,3,'automatic retry after first error');
-  await advance(5100);
-  assert.equal(calls.length,3,'wait longer than the normal poll interval after two errors');
+  await advance(59000);
+  assert.equal(calls.length,3,'wait 60 seconds after two errors');
   server.failed = false;
   server.revision = '2';
   assert.equal(await sync.check(),true);
@@ -166,7 +230,7 @@ test('a slow background check stops claiming freshness, times out and recovers',
   const {sync,client,server,calls,holdNextRead,advance} = await fixture(t);
   const release = holdNextRead();
   server.revision = '2';
-  await advance(8500);
+  await advance(18500);
   assert.equal(sync.state(),'checking');
   assert.equal(sync.current(),false);
   await advance(17000);
@@ -176,6 +240,6 @@ test('a slow background check stops claiming freshness, times out and recovers',
   assert.equal(sync.state(),'error');
   assert.equal(client.userTransactions[0].id,'1');
   server.revision = '3';
-  await advance(5500);
+  await advance(30500);
   assert.equal(sync.current(),'3');
 });

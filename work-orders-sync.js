@@ -1,7 +1,7 @@
 (function(global){
   'use strict';
-  const POLL_MS=5000;
-  let running=false,ready=false,revision=null,versions={},timer=null,read=null,busy=false,epoch=0;
+  const POLL_MS=15000, MAX_POLL_MS=120000;
+  let running=false,ready=false,revision=null,versions={},timer=null,read=null,busy=false,epoch=0,failures=0;
   function allowed(){
     return typeof DBMTAuth==='object' && DBMTAuth.isPersonal() && DBMTAuth.can('workorders','view') && !!getSupabasePassword();
   }
@@ -12,8 +12,28 @@
     const el=document.getElementById('wo-sync-status');
     if(el) el.textContent=message;
   }
-  async function rpc(name,args){
-    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
+  function refreshVisible(){
+    clearTimeout(timer);
+    if(visible())void refresh();
+  }
+  function schedule(){
+    clearTimeout(timer);
+    if(!running || !visible())return;
+    const delay=POLL_MS*2**Math.min(failures,3);
+    timer=setTimeout(()=>{
+      if(!visible())return;
+      if(delay<MAX_POLL_MS && global.DBMTSyncActivity?.idle()){
+        timer=setTimeout(refreshVisible,MAX_POLL_MS-delay);
+      }else void refresh();
+    },delay);
+  }
+  function cancelRead(){
+    clearTimeout(timer);
+    read?.controller.abort();
+    read=null;
+  }
+  async function rpc(name,args,controller=new AbortController()){
+    const timeout=setTimeout(()=>controller.abort(),30000);
     try{return await sbRpc(name,args,{signal:controller.signal});}
     finally{clearTimeout(timeout);}
   }
@@ -28,8 +48,8 @@
       // Refresh only the list, never initialize or reset the draft form.
       if(document.getElementById('p-workorders')?.classList.contains('active')) renderWorkOrders();
     }
-    revision=data.revision;ready=true;
-    status('자동 갱신 중 · 5초 간격');
+    revision=data.revision;ready=true;failures=0;
+    status('자동 갱신 중 · 사용 시 15초 간격');
     const editing=document.getElementById('wo-edit-id')?.value;
     if(editing && global.workOrderEditVersion && versions[editing]!==global.workOrderEditVersion){
       status('편집 중인 작업지시가 다른 PC에서 변경되었습니다. 작성 내용은 유지됩니다.');
@@ -37,50 +57,60 @@
   }
   function refresh(force=false){
     if(!running||!allowed()||busy) return Promise.resolve(false);
-    if(read) return read;
+    if(read) return read.promise;
+    clearTimeout(timer);
     const token=getSupabasePassword(),requestEpoch=epoch;
-    const task=(async()=>{
+    const job=read={controller:new AbortController()};
+    job.promise=(async()=>{
       try{
-        const data=await rpc('dbmt_erp_get_work_orders',{p_token:token,p_revision:force?null:revision});
-        if(!running||epoch!==requestEpoch||getSupabasePassword()!==token) return false;
+        const data=await rpc('dbmt_erp_get_work_orders',{p_token:token,p_revision:force?null:revision},job.controller);
+        if(!running||epoch!==requestEpoch||getSupabasePassword()!==token||!allowed()) return false;
         apply(data);return true;
       }catch(error){
-        if(running&&epoch===requestEpoch) status('자동 갱신 대기 · 연결을 확인하고 다시 불러옵니다.');
+        if(running&&epoch===requestEpoch){
+          failures++;
+          status('자동 갱신 대기 · 연결을 확인하고 다시 불러옵니다.');
+        }
         return false;
+      }finally{
+        if(read===job){read=null;schedule();}
       }
     })();
-    read=task;
-    task.finally(()=>{if(read===task)read=null;});
-    return task;
+    return job.promise;
   }
   function start(){
     if(!allowed()) return Promise.resolve(false);
     running=true;
-    if(!timer) timer=setInterval(()=>{if(visible())void refresh();},POLL_MS);
-    return refresh(true);
+    // Login already loaded appData.workOrders. Fetch row versions on actual menu entry.
+    return visible()?refresh():Promise.resolve(true);
   }
   function stop(){
-    running=false;ready=false;revision=null;versions={};epoch++;read=null;
-    clearInterval(timer);timer=null;status('로그인 후 자동 갱신됩니다.');
+    running=false;ready=false;revision=null;versions={};epoch++;failures=0;busy=false;
+    cancelRead();status('로그인 후 자동 갱신됩니다.');
   }
   async function mutate(name,args,remove=false){
     if(!allowed()) throw new Error('작업지시 권한 또는 로그인 상태를 확인해주세요.');
     if(!ready) throw new Error('서버의 작업지시 목록을 불러온 후 다시 저장해주세요.');
     if(busy) throw new Error('작업지시 저장을 처리하고 있습니다. 잠시 기다려주세요.');
-    busy=true;epoch++;read=null;
+    busy=true;epoch++;cancelRead();
     const requestEpoch=epoch,token=getSupabasePassword();
+    let confirmed=false;
     status(remove?'삭제 중…':'저장 중…');
     try{
       const data=await rpc(name,{...args,p_token:token});
       if(!running||epoch!==requestEpoch||getSupabasePassword()!==token) throw new Error('로그인 상태가 변경되었습니다. 다시 확인해주세요.');
       if(!data?.ok) throw new Error(data?.message || '서버 저장에 실패했습니다.');
-      apply(data);return data;
+      apply(data);confirmed=true;return data;
     }catch(error){
-      status('저장 확인 필요 · 입력 내용은 유지됩니다.');
+      if(epoch===requestEpoch)status('저장 확인 필요 · 입력 내용은 유지됩니다.');
       throw error;
     }finally{
-      busy=false;
-      if(running)void refresh(true);
+      if(epoch===requestEpoch){
+        busy=false;
+        // Confirmed writes already return all rows and edit versions. Reconcile only uncertain writes.
+        if(confirmed)schedule();
+        else void refresh();
+      }
     }
   }
   function write(row,expectedVersion,remove=false){
@@ -94,7 +124,6 @@
   function cancelCarry(id,version){return mutate('dbmt_erp_cancel_work_order_carryover',{p_id:id,p_expected_version:version},true);}
   function versionFor(id){return ready&&Object.prototype.hasOwnProperty.call(versions,String(id))?versions[String(id)]:null;}
   global.DBMTWorkOrders={start,stop,refresh,write,versionFor,isReady:()=>ready,getCarryState,carry,cancelCarry};
-  global.addEventListener('focus',()=>{if(visible())void refresh();});
-  global.addEventListener('online',()=>{if(visible())void refresh(true);});
-  document.addEventListener('visibilitychange',()=>{if(visible())void refresh();});
+  for(const name of ['focus','online','dbmt-sync-active'])global.addEventListener(name,refreshVisible);
+  document.addEventListener('visibilitychange',refreshVisible);
 })(window);

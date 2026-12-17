@@ -1,11 +1,14 @@
 /* Shared ERP ledger. Only replace server rows, never rebuild data-entry forms. */
 (function(global){
   'use strict';
-  const POLL_MS=5000, RESUME_MS=250, MAX_RETRY_MS=30000;
+  const POLL_MS=15000, IDLE_MS=120000, RESUME_MS=250, MAX_RETRY_MS=120000;
   const el=id=>document.getElementById(id);
   const inventoryPages={'p-stock':'stock','p-production':'production','p-transactions':'transactions','p-workorders':'workorders'};
   let running=false,session='',timer,request,status='off',lastOK='',revision=null,scope='';
   let renderedRevision=-1,refreshList=false,stockAccess=false,failures=0;
+  // The editable arrays can contain optimistic local changes. Merge only into
+  // the last confirmed server snapshot, including when a write was rejected.
+  let baseline=null,incremental=false;
   const validating=new Set(),editSources=new Map();
   function access(){
     if(!global.DBMTAuth?.isPersonal() || DBMTAuth.getSessionToken()!==session)return null;
@@ -14,7 +17,7 @@
     const stock=can('transactions')||can('stock'),prod=can('production');
     const menu=preferred && can(preferred) && (preferred!=='workorders'||stock) ? preferred :
       ['stock','transactions','production'].find(can);
-    return menu ? {menu,stock,prod,scope:JSON.stringify([stock,prod])} : null;
+    return menu ? {menu,stock,prod,scope:JSON.stringify([stock,prod,can('transactions')])} : null;
   }
   function display(next,changed=false,reason=''){
     const previous=status;
@@ -85,6 +88,38 @@
     renderTransactions();
     refreshList=false;
   }
+  function patchRows(original,ids,rows,positions){
+    if(!Array.isArray(ids) || !Array.isArray(rows))throw Error('재고 변경 내역 누락');
+    const changed=new Set(ids);
+    if(ids.some(id=>typeof id!=='string') || rows.some(row=>row?.id==null || !changed.has(String(row.id))) ||
+       new Set(rows.map(row=>String(row.id))).size!==rows.length)throw Error('재고 변경 내역 오류');
+    if(!changed.size)return original;
+    // Apply deletions first. Server positions preserve the exact tie-break
+    // order even when the browser and PostgreSQL use different locales.
+    const merged=original.filter(row=>!changed.has(String(row.id)));
+    let last=-1;
+    for(const row of [...rows].sort((a,b)=>positions?.[a.id]-positions?.[b.id])){
+      const index=positions?.[row.id];
+      if(!Number.isSafeInteger(index) || index<=last || index>merged.length)throw Error('재고 정렬 정보 불일치');
+      merged.splice(index,0,row);
+      last=index;
+    }
+    return merged;
+  }
+  function mergeChanges(data,rights,previous){
+    if(!baseline || !previous || data.baseRevision!==previous || previous===data.revision)
+      throw Error('재고 기준 버전 불일치');
+    const times={...baseline.transactionRegistrationTimes};
+    if(rights.stock){
+      if(!Array.isArray(data.transactionIds))throw Error('거래 변경 내역 누락');
+      for(const id of data.transactionIds)delete times[id];
+    }
+    return {
+      transactions:rights.stock?patchRows(baseline.transactions,data.transactionIds,data.transactions,data.transactionPositions):null,
+      prod:rights.prod?patchRows(baseline.prod,data.productionIds,data.prod,data.productionPositions):null,
+      transactionRegistrationTimes:{...times,...data.transactionRegistrationTimes}
+    };
+  }
   function apply(data,rights){
     if((rights.stock ? !Array.isArray(data.transactions) : data.transactions!==null) ||
        (rights.prod ? !Array.isArray(data.prod) : data.prod!==null))throw Error('재고 조회 권한 또는 자료 형식이 바뀌었습니다.');
@@ -127,7 +162,7 @@
   }
   function failed(reason){
     failures++;
-    schedule(Math.min(MAX_RETRY_MS,POLL_MS*2**Math.min(failures-1,3)));
+    schedule(Math.min(MAX_RETRY_MS,POLL_MS*2**Math.min(failures,3)));
     display('error',false,reason);
   }
   function check(background=false){
@@ -146,7 +181,7 @@
       return request.promise;
     }
     const core=localCoreRevision;
-    const previous=scope===rights.scope && renderedRevision===core ? revision : null;
+    const previous=scope===rights.scope && (baseline || renderedRevision===core) ? revision : null;
     const job=request={controller:new AbortController()};
     const timeout=setTimeout(()=>job.controller.abort(),20000);
     const slow=setTimeout(()=>{
@@ -155,7 +190,7 @@
     if(!background || status!=='ready')display('checking');
     job.promise=(async()=>{
       try{
-        const data=await sbRpc('dbmt_erp_check_inventory',{
+        const data=await sbRpc(incremental?'dbmt_erp_check_inventory_changes':'dbmt_erp_check_inventory',{
           p_token:session,p_menu:rights.menu,p_revision:previous
         },{signal:job.controller.signal});
         if(request!==job)return false;
@@ -164,14 +199,25 @@
           localChanged();return false;
         }
         if(!data?.ok || !data.revision || typeof data.unchanged!=='boolean' ||
-           (data.unchanged && (!previous || previous!==data.revision)))throw Error('재고 확인 실패');
-        if(!data.unchanged)apply(data,rights);
+           (data.unchanged && (data.delta || !previous || previous!==data.revision)))throw Error('재고 확인 실패');
+        const changed=!data.unchanged || renderedRevision!==core;
+        if(changed){
+          try{
+            const snapshot=data.unchanged?baseline:data.delta?mergeChanges(data,rights,previous):data;
+            apply(incremental?structuredClone(snapshot):snapshot,rights);
+            if(incremental)baseline=snapshot;
+          }catch(error){
+            // Never advance past an unusable patch. Force a full read next time.
+            baseline=null;revision=null;renderedRevision=-1;
+            throw error;
+          }
+        }
         redrawList();
         revision=data.revision;scope=rights.scope;renderedRevision=localCoreRevision;
         lastOK=new Date().toLocaleTimeString('ko-KR',{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
         failures=0;
-        display('ready',!data.unchanged);
-        schedule(POLL_MS);
+        display('ready',changed);
+        schedule(global.DBMTSyncActivity?.idle()?IDLE_MS:POLL_MS);
         return true;
       }catch(error){
         if(request===job){
@@ -196,12 +242,21 @@
     editSources.set(kind,{id:String(row.id),original:fingerprint(row)});
   }
   async function beforeSave(kind){
-    if(!running)return;
+    if(!running){
+      if(global.DBMTAuth?.isPersonal() && typeof SUPABASE_ENABLED_KEY!=='undefined' &&
+         localStorage.getItem(SUPABASE_ENABLED_KEY)==='1'){
+        toast('재고 확인이 준비되지 않았습니다. 로그인 상태를 확인해주세요.');return false;
+      }
+      return;
+    }
     if(validating.has(kind))return false;
     validating.add(kind);
     const token=session;
     try{
-      if(!await check() || !running || token!==session || blocked() || renderedRevision!==localCoreRevision ||
+      // A poll begun before the Save click cannot validate that click. Wait
+      // for it, then take a fresh read. The server also checks at commit time.
+      if(request)await request.promise;
+      if(!running || token!==session || !await check() || !running || token!==session || blocked() || renderedRevision!==localCoreRevision ||
         status!=='ready' || !revision || access()?.scope!==scope){
         toast('최신 재고를 확인한 뒤 다시 저장해주세요. 입력 내용은 유지됩니다.');return false;
       }
@@ -224,16 +279,27 @@
   }
   function stop(){
     running=false;session='';revision=null;scope='';renderedRevision=-1;
+    baseline=null;incremental=false;
     lastOK='';refreshList=false;editSources.clear();
     failures=0;clearTimeout(timer);cancel();display('off');
   }
-  function start(){
+  function start(login){
     stop();
     session=global.DBMTAuth?.getSessionToken();
-    if(!session || !access())return;
+    const rights=session && access();
+    if(!rights)return;
     running=true;
+    if(login?.inventoryRevision && Array.isArray(login.transactions) && Array.isArray(login.prod)){
+      baseline=structuredClone({
+        transactions:rights.stock?login.transactions:null,prod:rights.prod?login.prod:null,
+        transactionRegistrationTimes:rights.stock?login.transactionRegistrationTimes:null
+      });
+      incremental=true;
+      revision=login.inventoryRevision;scope=rights.scope;renderedRevision=localCoreRevision;
+    }
     void check();
   }
+  global.addEventListener('dbmt-sync-active',retry);
   global.addEventListener('focus',retry);
   global.addEventListener('online',retry);
   global.addEventListener('offline',()=>{if(running){cancel();failed('인터넷 연결을 확인해주세요.');}});

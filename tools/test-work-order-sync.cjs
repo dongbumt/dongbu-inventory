@@ -38,6 +38,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     async function client(){
       const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
+      await page.clock.install();
       await page.goto(url);
       await page.evaluate(text=>{const t=document.createElement('template');t.innerHTML=text;document.body.append(t.content.querySelector('#p-workorders'));document.getElementById('p-workorders').classList.add('active');},html);
       await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
@@ -79,6 +80,7 @@ const server=http.createServer(async(req,res)=>{
     assert.equal(await a.evaluate(()=>messages.length),1);assert.equal(await a.locator('#wo-product').inputValue(),'');
     await a.evaluate(()=>applySupabasePayload({transactions:[],prod:[],appData:{workOrders:[]}}));
     assert.equal(await a.evaluate(()=>workOrders.length),1,'A stale full-ERP recovery cannot separate rows from their edit versions');
+    await b.clock.fastForward(15000);
     await b.waitForFunction(()=>workOrders.length===1,{},{timeout:8000});
     assert.equal(await b.evaluate(()=>workOrderDraftSignature()),draft,'Automatic polling must preserve every draft field including intentionally blank dates');
     await b.evaluate(()=>saveWorkOrder());assert.equal(rows.length,2,'Another PC saving a stale list must retain the first PC row');
@@ -114,6 +116,7 @@ const server=http.createServer(async(req,res)=>{
     failWrite=true;const beforeDelete=rows.length;await b.evaluate(id=>deleteWorkOrder(id),id);
     assert.equal(rows.length,beforeDelete);assert.equal(await b.evaluate(id=>workOrders.some(r=>r.id===id),id),true,'A failed delete must retain the local row');
     failWrite=false;await b.evaluate(id=>deleteWorkOrder(id),id);
+    await a.clock.fastForward(15000);
     await a.waitForFunction(id=>!workOrders.some(r=>r.id===id),id,{timeout:8000});
     assert.equal(rows.some(r=>r.id===id),false,'Deletion automatically reaches another PC');
     // Logout invalidates late reads and prevents more writes.
@@ -121,7 +124,7 @@ const server=http.createServer(async(req,res)=>{
     await a.waitForTimeout(100);await a.evaluate(()=>{DBMTWorkOrders.stop();qaToken='';workOrders=[];});release();await a.evaluate(()=>pendingRead);
     assert.deepEqual(await a.evaluate(()=>workOrders),[]);
     await b.screenshot({path:path.join(artifacts,'work-order-sync.png'),fullPage:true});
-    console.log('PASS: two profiles, automatic 5-second additions/deletions, all draft values preserved, confirmed-save messages, failed save retains draft, stale same-row conflict, lost-response retry, edits during save, stale read suppression, logout invalidation');
+    console.log('PASS: two profiles, automatic 15-second additions/deletions, all draft values preserved, confirmed-save messages, failed save retains draft, stale same-row conflict, lost-response retry, edits during save, stale read suppression, logout invalidation');
     console.log('Artifacts: '+artifacts);
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});
