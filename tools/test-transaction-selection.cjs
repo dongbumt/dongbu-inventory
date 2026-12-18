@@ -269,6 +269,10 @@ const pdaRow=(page,lot)=>page.locator('#t-body tr').filter({has:page.getByText(l
 
 async function testPdaCorrections(page){
   const [first,second,single]=await seedPdaReceipts(page);
+  for(const receipt of [single,first]){
+    const actions=pdaRow(page,receipt.lot).locator('.txn-col-manage button');
+    assert.deepEqual(await actions.allInnerTexts(),['수정','삭제','박스별'],'PDA receipt actions for LOT '+receipt.lot);
+  }
   const date=page.locator('#t-date'),lot=page.locator('#t-lot'),save=page.locator('#t-add-btn');
   const edit=row=>pdaRow(page,row.lot).getByRole('button',{name:'수정',exact:true}).click();
   const correctedLot='990000000003',correctedDate='2026-10-21';

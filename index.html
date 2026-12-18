@@ -12015,9 +12015,15 @@ function renderTransactions(){
     <td class="txn-col-amount" id="txn-amt-${domId}">${pendingCost?'미확정':(amount || (t.type==='출고' && t.price!=='' && t.price!=null))?Math.round(amount).toLocaleString():'-'}</td>
     <td class="txn-col-note">${note}</td>
     <td class="txn-col-manage"><span class="txn-list-actions">
-      ${!isPdaSummary&&DBMTPdaTransactionSummary.isRawReceipt(t) ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openPdaTransactionDetails(${jsArg(t.id)})">박스별</button> ` : ''}${t._receiptUseRows?`<button type="button" class="btn btn-secondary btn-sm" onclick="openEditProdEntry(${jsArg(t._prodId)})">생산일보</button>`:isPdaSummary ? `${t._pdaLabelId||t._pdaReceiptSummary?`<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button> <button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button> `:''}<button type="button" class="btn btn-secondary btn-sm" onclick="openPdaTransactionDetails(${jsArg(t.id)})">박스별</button>` : t._isUser
-         ? (isStockMove && t._pdaAction==='transfer' ? '<span style="font-size:11px;color:#666;">PDA 이동</span>' : `${isStockAdjust || isBoxBaseline ? '' : `<button class="btn btn-sm" style="background:#2980b9;color:#fff;" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>`}<button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>`)
-        : '<span style="font-size:10px;color:#aaa">원본</span>'}
+      ${t._receiptUseRows
+        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openEditProdEntry(${jsArg(t._prodId)})">생산일보</button>`
+        : isPdaSummary
+          ? (t._pdaLabelId || t._pdaReceiptSummary ? `<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button> <button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>` : '')
+          : t._isUser
+            ? (isStockMove && t._pdaAction==='transfer' ? '<span style="font-size:11px;color:#666;">PDA 이동</span>' : `${isStockAdjust || isBoxBaseline ? '' : `<button class="btn btn-sm" style="background:#2980b9;color:#fff;" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>`}<button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>`)
+            : '<span style="font-size:10px;color:#aaa">원본</span>'}
+      ${isPdaSummary || DBMTPdaTransactionSummary.isRawReceipt(t)
+        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openPdaTransactionDetails(${jsArg(t.id)})">박스별</button>` : ''}
     </span></td>
   </tr>`;
   }).join('');
