@@ -299,14 +299,18 @@ function certificateResponse(number: string, key: string, signal: AbortSignal) {
   return fetchEkapeRows(url, 0, signal);
 }
 
-async function gradeDocuments(traceNo: string, gradeKey: string, traceKey: string, signal: AbortSignal) {
-  const documents = new Map<string, {number: string; date: string}>();
+async function gradeDocuments(traceNo: string, gradeKey: string, traceKey: string, signal: AbortSignal, includeSlaughterHouse: boolean) {
+  const documents = new Map<string, {number: string; date: string; slaughterHouse?: string}>();
   function collect(result: OptionResult, field: string, requestedNo: string) {
     for (const row of checkedDocumentRows(result)) {
       if (domesticAnimalNo(cleanTraceNo(row[field])) !== requestedNo) continue;
       const number = (row.issueNo || "").trim();
       const date = isoDate(row.issueDate);
-      if (number || date) documents.set(number+"|"+date, {number, date});
+      const key = number + "|" + date;
+      if ((!number && !date) || documents.has(key)) continue;
+      // Preserve the first certificate and its own slaughterhouse, even for a mixed lot.
+      const slaughterHouse = includeSlaughterHouse ? (row.abattNm || "").trim() : "";
+      documents.set(key, slaughterHouse ? {number, date, slaughterHouse} : {number, date});
     }
   }
 
@@ -407,7 +411,7 @@ Deno.serve(async (req) => {
     }
     const signal = AbortSignal.timeout(20000);
     try {
-      const documents = await gradeDocuments(traceNo, gradeKey, traceServiceKey, signal);
+      const documents = await gradeDocuments(traceNo, gradeKey, traceServiceKey, signal, stockMenu === "stock");
       return json(req, 200, { ok: true, traceNo, documents });
     } catch (error) {
       const message = signal.aborted ? "축산물품질평가원 확인서 조회 시간이 초과되었습니다."

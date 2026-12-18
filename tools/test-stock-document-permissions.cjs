@@ -33,7 +33,9 @@ async function checkHandler(name, providerResponse) {
     const body = await response.json();
     assert.equal(response.status, expectedStatus, name + ' ' + purpose + ' ' + JSON.stringify(body));
     if (expectedStatus === 200) {
-      assert.deepEqual(body, {ok: true, traceNo, documents: [{number: 'DOC1', date: '2026-12-01'}]});
+      const doc = {number: 'DOC1', date: '2026-12-01'};
+      if (name === 'livestock-trace-lookup' && purpose === inventory) doc.slaughterHouse = '가상 축산물공판장';
+      assert.deepEqual(body, {ok: true, traceNo, documents: [doc]});
       assert.equal(providerCalls, callsBefore + 1);
     } else {
       assert.equal(providerCalls, callsBefore);
@@ -60,6 +62,7 @@ Promise.all([
   checkHandler('livestock-trace-lookup', () => new Response(
     '<response><header><resultCode>00</resultCode></header><body><items><item>' +
     '<animalNo>' + traceNo + '</animalNo><issueNo>DOC1</issueNo><issueDate>20261201</issueDate>' +
+    '<abattNm> 가상 축산물공판장 </abattNm><abattDate>20261130</abattDate>' +
     '</item></items></body></response>'
   ))
 ]).then(() => console.log('PASS: both document endpoints enforce separate inventory and Welstory view permissions.'))

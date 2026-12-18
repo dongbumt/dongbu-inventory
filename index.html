@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261219stocklot1">
+<link rel="stylesheet" href="styles/main.css?v=20261219stockhouse1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -1586,7 +1586,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   <p id="stock-documents-context" style="margin:0 0 14px;overflow-wrap:anywhere;"></p>
   <p id="stock-documents-status" role="status"></p>
   <table id="stock-documents-table" hidden>
-    <thead><tr><th id="stock-documents-number" scope="col">발급번호</th><th id="stock-documents-date" scope="col">등록일자</th></tr></thead>
+    <thead><tr>
+      <th id="stock-documents-number" scope="col">발급번호</th>
+      <th id="stock-documents-date" scope="col">등록일자</th>
+      <th id="stock-documents-house" scope="col" hidden>도축장</th>
+    </tr></thead>
     <tbody id="stock-documents-body"></tbody>
   </table>
   <p id="stock-documents-source" hidden style="margin-top:12px;font-size:12px;">자료 제공 · <a target="_blank" rel="noopener noreferrer"></a></p>
@@ -14417,6 +14421,7 @@ async function openStockDocuments(index){
   const domestic = normalizeOriginName(row.origin) === '국내산';
   document.getElementById('stock-documents-number').textContent = domestic ? '발급번호(확인서번호)' : '발급번호(B/L)';
   document.getElementById('stock-documents-date').textContent = domestic ? '등록일자(발급일자)' : '등록일자(수입연월일)';
+  document.getElementById('stock-documents-house').hidden = !domestic;
   const link = source.querySelector('a');
   link.textContent = domestic ? '축산물품질평가원' : '미트워치';
   link.href = domestic ? 'https://www.data.go.kr/data/15057101/openapi.do' : 'https://www.meatwatch.go.kr/';
@@ -14429,6 +14434,7 @@ async function openStockDocuments(index){
     const tr = body.insertRow();
     tr.insertCell().textContent = record.number || '—';
     tr.insertCell().textContent = record.date || '—';
+    if(domestic) tr.insertCell().textContent = record.slaughterHouse || '—';
   }
   status.textContent = '';
   table.hidden = false;

@@ -201,6 +201,7 @@ async function testStockDocuments(page){
     DBMTAuth.getSessionToken=()=>'viewer-session';
     const receipts=[
       ['가상 수입육','호주산','801000000001'], ['가상 국내육','국내산','L02610011234001'],
+      ['도축장 미기록','국내산','120000000001'],
       ['늦은 응답','호주산','801000000002'], ['빈 결과','미국산','801000000003'], ['번호 없음','국내산','']
     ];
     userTransactions=receipts.map(([product,origin,lot])=>({product,origin,lot,date:'2026-09-01',
@@ -215,8 +216,9 @@ async function testStockDocuments(page){
       const documents=params.traceNo==='801000000001' ? [
         {number:'BL-ONE',date:'2026-04-16'}, {number:'BL-TWO',date:'2026-03-07'}
       ] : params.traceNo==='L02610011234001' ? [
-        {number:'CERT-FIRST',date:''}, {number:'CERT-SECOND',date:'2026-05-09'}
-      ] : [];
+        {number:'CERT-FIRST',date:'',slaughterHouse:'가상 축산물공판장'},
+        {number:'CERT-SECOND',date:'2026-05-09',slaughterHouse:'다른 공판장'}
+      ] : params.traceNo==='120000000001' ? [{number:'CERT-NO-HOUSE',date:'2026-07-15'}] : [];
       return {ok:true,documents};
     };
   });
@@ -224,7 +226,7 @@ async function testStockDocuments(page){
   await page.locator('#stock-search-btn').click();
   const buttons=page.locator('#stock-body > tr > td:nth-child(6) .stock-documents-btn');
   await buttons.first().waitFor();
-  assert.equal(await buttons.count(),4);
+  assert.equal(await buttons.count(),5);
   assert(await page.locator('#stock-manage-head').isHidden());
   assert.equal(await page.locator('#stock-body .stock-col-manage').count(),0);
   assert.equal(await page.locator('#stock-body').getByRole('button',{name:'조회',exact:true}).count(),0);
@@ -232,10 +234,12 @@ async function testStockDocuments(page){
   const lotButton=lot=>page.locator('#stock-body').getByRole('button',{name:lot,exact:true});
   const dialog=page.locator('#stock-documents-modal');
   const records=dialog.locator('#stock-documents-body tr');
+  const headings=dialog.locator('th:visible');
   const close=()=>dialog.locator('#stock-documents-close').click();
 
   await lotButton('801000000001').click();
   await records.getByText('BL-TWO',{exact:true}).waitFor();
+  assert.deepEqual(await headings.allTextContents(),['발급번호(B/L)','등록일자(수입연월일)']);
   assert((await dialog.locator('#stock-documents-context').innerText()).includes('801000000001'));
   assert.deepEqual(await records.evaluateAll(rows=>rows.map(row=>[...row.cells].map(cell=>cell.innerText))),
     [['BL-ONE','2026-04-16'],['BL-TWO','2026-03-07']]);
@@ -248,9 +252,18 @@ async function testStockDocuments(page){
   await records.getByText('CERT-FIRST',{exact:true}).waitFor();
   await page.evaluate(()=>releaseDocument());
   assert.equal(await records.count(),1);
-  assert.equal(await records.locator('td').first().innerText(),'CERT-FIRST');
-  assert.match(await records.locator('td').nth(1).innerText(),/^[—-]$/);
-  assert.doesNotMatch(await dialog.innerText(),/OLD-BL|CERT-SECOND|2026-05-09/);
+  assert.deepEqual(await headings.allTextContents(),['발급번호(확인서번호)','등록일자(발급일자)','도축장']);
+  assert.deepEqual(await records.locator('td').allTextContents(),['CERT-FIRST','—','가상 축산물공판장']);
+  assert.doesNotMatch(await dialog.innerText(),/OLD-BL|CERT-SECOND|2026-05-09|다른 공판장/);
+  await close();
+  await lotButton('120000000001').click();
+  await records.getByText('CERT-NO-HOUSE',{exact:true}).waitFor();
+  assert.deepEqual(await records.locator('td').allTextContents(),['CERT-NO-HOUSE','2026-07-15','—']);
+  await close();
+  await lotButton('801000000001').click();
+  await records.getByText('BL-TWO',{exact:true}).waitFor();
+  assert.equal(await headings.count(),2);
+  assert.equal(await records.first().locator('td').count(),2);
   await close();
   await lotButton('801000000003').click();
   await dialog.locator('#stock-documents-status').getByText(/없/).waitFor();
@@ -262,7 +275,7 @@ async function testStockDocuments(page){
   const calls=await page.evaluate(()=>window.documentCalls);
   assert.deepEqual(calls.map(call=>[call.endpoint,call.traceNo]),[
     ['meatwatch-lookup','801000000001'],['meatwatch-lookup','801000000002'],
-    ['livestock-trace-lookup','L02610011234001'],['meatwatch-lookup','801000000003']
+    ['livestock-trace-lookup','L02610011234001'],['livestock-trace-lookup','120000000001'],['meatwatch-lookup','801000000003']
   ]);
   assert(calls.every(call=>call.purpose==='inventory-stock-documents' && call.sessionToken==='viewer-session'));
   console.log('PASS: view-only stock documents, paired import records, first domestic certificate, missing trace, no data and stale dialog response');
