@@ -100,9 +100,6 @@
   }
 
   function field(parent, label, key, value, options, type = 'text'){
-    const wrapper = document.createElement('label');
-    wrapper.className = 'form-group';
-    wrapper.textContent = label;
     const input = document.createElement(options ? 'select' : 'input');
     input.name = key;
     if(options){
@@ -117,8 +114,14 @@
     }
     input.value = value ?? '';
     input.setAttribute('aria-label', label);
-    wrapper.append(input);
-    parent.append(wrapper);
+    if(parent.tagName === 'TD'){
+      parent.append(input);
+    }else{
+      const wrapper = document.createElement('label');
+      wrapper.className = 'form-group';
+      wrapper.append(label,input);
+      parent.append(wrapper);
+    }
     return input;
   }
 
@@ -164,12 +167,19 @@
     sendState();
   }
 
-  function tableFor(headings){
+  function tableFor(tableClass, columns, label){
     const table = document.createElement('table');
-    table.className = 'trace-preview-table';
+    table.className = `trace-preview-table report-table ${tableClass}`;
+    table.setAttribute('aria-label',label);
+    const colgroup = document.createElement('colgroup');
+    table.append(colgroup);
     const head = table.createTHead().insertRow();
-    for(const text of headings){
+    for(const [text,width] of columns){
+      const col = document.createElement('col');
+      if(width) col.style.width = `${width}px`;
+      colgroup.append(col);
       const th = document.createElement('th');
+      th.scope = 'col';
       th.textContent = text;
       head.append(th);
     }
@@ -204,7 +214,8 @@
       group.check.checked = available > 0 && count === available;
       group.check.indeterminate = count > 0 && count !== available;
       group.check.disabled = available === 0;
-      group.statusCell.textContent = state.size ? [...state, ...(available ? ['미확인 포함'] : [])].join(' · ') : '접수 미확인';
+      group.statusCell.title = group.statusCell.textContent = state.size
+        ? [...state, ...(available ? ['미확인 포함'] : [])].join(' · ') : '접수 미확인';
     }
     byId('mtrace-report-count').textContent = `품목 ${selectedCount()}건 선택`;
     sendState();
@@ -220,16 +231,28 @@
     if(active) active.element.classList.remove('report-active');
     active = group;
     group.element.classList.add('report-active');
-    const {table,body} = tableFor(['선택','품목','산지','등급','박스','중량(KG)','이력번호','부위코드','부위명','도체번호','접수 상태']);
+    const {table,body} = tableFor('report-items',[
+      ['선택',44],['품목'],['산지',96],['등급',68],['박스',48],['중량(kg)',78],
+      ['이력번호',143],['부위코드',88],['부위명',126],['도체번호',78],['접수 상태',120]
+    ],`${group.date} ${group.name} 품목`);
     body.append(...group.items.map(item=>item.element));
     detail.replaceChildren(table);
     buildForm((kind === 'bundle' ? groups[0] : group).settings);
   }
 
   function render(rows){
-    const {table,body} = tableFor(['선택','거래일','거래처·작업','건수','총중량(KG)','접수 상태']);
+    const {table,body} = tableFor('report-summary',[
+      ['선택',44],['거래일',110],['거래처·작업'],['건수',62],['총중량(kg)',100],['접수 상태',155]
+    ],'거래처 및 생산작업');
     const savedTx = new Map((typeof transactions === 'undefined' ? [] : transactions).map(row=>[String(row.id),row]));
     const products = new Map((typeof labelProducts === 'undefined' ? [] : labelProducts).map(row=>[String(row.id),row]));
+    const workProducts = new Map();
+    for(const tx of savedTx.values()){
+      const workId = String(tx._prodId || tx.prodId || '');
+      if(tx.type !== '생산입고' || !workId || !tx.product || tx.deletedAt || tx.deleted_at) continue;
+      if(!workProducts.has(workId)) workProducts.set(workId,new Set());
+      workProducts.get(workId).add(tx.product);
+    }
     const grouped = new Map();
     for(const row of rows){
       const tx = savedTx.get(String(row.transactionId)) || {};
@@ -238,7 +261,7 @@
       const key = JSON.stringify([row.date,row.trader || '',work]);
       if(!grouped.has(key)){
         const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
-        grouped.set(key,{date:row.date,name:row.trader || (work ? `작업 ${work.slice(5)}` : '거래처 미등록'),
+        grouped.set(key,{date:row.date,name:row.trader || '거래처 미등록',work,
           valid:kind === 'packaging' && species.value === 'pig',
           items:[],settings:{businessNo:trader.regno || '',businessName:trader.fullname || row.trader || ''}});
       }
@@ -250,22 +273,28 @@
       tr.insertCell().append(checked);
       const grades = tx.livestockGrades;
       for(const value of [row.product,row.origin,Array.isArray(grades) ? grades.join(', ') : grades,tx.boxCount,row.weight,row.lot]){
-        tr.insertCell().textContent = value ?? '';
+        const cell = tr.insertCell();
+        cell.title = cell.textContent = value ?? '';
       }
       const code = tx.nationalPartCode || product.nationalPartCode || '';
       const partCode = field(tr.insertCell(),'부위코드','partCode',code);
       const partName = field(tr.insertCell(),'부위명','partName',tx.nationalPartName || nationalPartNameForCode(code));
-      partCode.size = 8;
-      partName.size = 12;
       partCode.addEventListener('change',()=>{ partName.value = nationalPartNameForCode(partCode.value) || partName.value; });
       const slaughterNo = field(tr.insertCell(),'도체번호','slaughterNo',tx.slaughterNo || '');
-      slaughterNo.size = 5;
       slaughterNo.maxLength = 4;
       slaughterNo.disabled = species.value !== 'pig';
       grouped.get(key).items.push({row,element:tr,check:checked,partCode,partName,slaughterNo,statusCell:tr.insertCell()});
     }
     groups = [...grouped.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date)) || a.name.localeCompare(b.name,'ko'));
+    const workCounts = new Map();
     for(const group of groups){
+      if(group.work){
+        const ordinal = (workCounts.get(group.date) || 0) + 1;
+        workCounts.set(group.date,ordinal);
+        const names = workProducts.get(group.work.slice(5)) || new Set(group.items.map(item=>item.row.product).filter(Boolean));
+        const [first] = names;
+        group.name = `생산작업 ${ordinal}${first ? ` · ${first}` : ''}${names.size > 1 ? ` 외 ${names.size - 1}개` : ''}`;
+      }
       const tr = body.insertRow();
       group.element = tr;
       const checked = document.createElement('input');
@@ -278,7 +307,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'btn btn-secondary btn-sm';
-      button.textContent = group.name;
+      button.title = button.textContent = group.name;
       button.addEventListener('click',()=>displayGroup(group));
       tr.insertCell().append(button);
       tr.insertCell().textContent = group.items.length;
