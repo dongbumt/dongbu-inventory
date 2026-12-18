@@ -53,6 +53,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/welstory-dispatch.css?v=20261215grid2">
 <link rel="stylesheet" href="styles/welstory-deliveries.css?v=20261204">
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
+<link rel="stylesheet" href="styles/management-profit.css?v=20261218profit1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
 <link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
 <link rel="stylesheet" href="styles/work-order-carryover.css?v=20261206add">
@@ -478,6 +479,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
   </div>
 
+  <div class="nav-group" data-nav-group="management">
+    <button type="button" class="nav-group-title" onclick="toggleNavGroup(this)" aria-expanded="false">경영통계</button>
+    <div class="nav-group-items">
+      <div class="nav-tab" onclick="showPage('p-profit-trader',this)" id="nav-profit-trader">📊 거래처별 손익</div>
+      <div class="nav-tab" onclick="showPage('p-profit-product',this)" id="nav-profit-product">📈 제품별 손익</div>
+      <div class="nav-tab" onclick="showPage('p-profit-pending',this)" id="nav-profit-pending">📋 원가 미확정</div>
+    </div>
+  </div>
   <div class="nav-group" data-nav-group="quality">
     <button type="button" class="nav-group-title" onclick="toggleNavGroup(this)" aria-expanded="false">품질·이력관리</button>
     <div class="nav-group-items">
@@ -3396,6 +3405,37 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   </div>
 </div>
 
+<!-- 경영통계 세 메뉴에서 조회 조건과 마지막 조회 결과를 공유한다. -->
+<div class="tab-panel" id="p-profit-trader">
+  <div id="management-profit" class="card" hidden>
+    <div class="section-header">
+      <div class="card-title"><div class="ct-bar"></div><span id="mp-title">거래처별 손익</span></div>
+      <div id="mp-presets">
+        <button type="button" class="btn btn-secondary btn-sm" data-mp-period="current">이번 달</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-mp-period="prev">지난달</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-mp-period="year">올해</button>
+      </div>
+    </div>
+    <form id="mp-filters" autocomplete="off">
+      <label>출고 시작일<input type="date" id="mp-from" required></label>
+      <label>출고 종료일<input type="date" id="mp-to" required></label>
+      <label>거래처<input id="mp-trader" type="search" placeholder="거래처명 검색"></label>
+      <label>제품<input id="mp-product" type="search" placeholder="품목명·브랜드·규격 검색"></label>
+      <div><button type="submit" class="btn btn-primary" id="mp-query">조회</button>
+        <button type="button" class="btn btn-secondary" id="mp-reset">초기화</button></div>
+    </form>
+    <div id="mp-notice" role="status"></div>
+    <div id="mp-summary"></div>
+    <div id="mp-basis"></div>
+    <div class="tbl-wrap" id="mp-list">
+      <table><thead id="mp-head"></thead><tbody id="mp-body"></tbody><tfoot id="mp-total"></tfoot></table>
+    </div>
+    <div id="mp-detail" hidden></div>
+  </div>
+</div>
+<div class="tab-panel" id="p-profit-product"></div>
+<div class="tab-panel" id="p-profit-pending"></div>
+
 <!-- ══════════════════════════════════════════
      견적서 작성
 ══════════════════════════════════════════ -->
@@ -5742,7 +5782,8 @@ function renderPageById(id, reason='menu'){
   const startedAt = performance.now();
   let asyncTask = null;
   try{
-    if(reason==='resume') asyncTask=resumeWorkspacePage(id);
+    if(id?.startsWith('p-profit-')) asyncTask=DBMTManagementProfit.open(id,reason);
+    else if(reason==='resume') asyncTask=resumeWorkspacePage(id);
     else switch(id){
       case 'p-schedule':
         renderScheduleCalendar();
@@ -18098,6 +18139,8 @@ window.startAuthenticatedErp = function(){
     document.getElementById('gs-setup')?.classList.add('hidden');
     document.getElementById('gs-overlay')?.classList.add('hidden');
     if(document.getElementById('p-change-log')?.classList.contains('active')) void loadDataChangeLog();
+    const profitPage=document.querySelector('.tab-panel.active[id^="p-profit-"]');
+    if(profitPage) void DBMTManagementProfit.open(profitPage.id,'menu');
     return data;
   })();
   return authenticatedErpStartPromise.catch(err=>{
@@ -18108,6 +18151,7 @@ window.startAuthenticatedErp = function(){
 };
 
 window.lockErpForLogin = function(reload=false){
+  globalThis.DBMTManagementProfit?.reset();
   globalThis.DBMTOutboundEdit?.reset();
   authenticatedErpStartPromise = null;
   transactionListQueryActive = false;
@@ -24954,7 +24998,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer.js?v=20261215sync1"></script>
 <script src="inventory-sync.js?v=20261217opt1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
+<script src="management-profit-core.js?v=20261218profit1"></script>
+<script src="management-profit.js?v=20261218profit1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
-<script src="m02-auth.js?v=20261218tabs1"></script>
+<script src="m02-auth.js?v=20261218profit1"></script>
 </body>
 </html>

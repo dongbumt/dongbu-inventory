@@ -1,0 +1,49 @@
+#management-profit[hidden],#mp-detail[hidden]{display:none}
+#management-profit{min-width:0;font-variant-numeric:tabular-nums}
+#management-profit .card-title{margin:0}
+#management-profit .ct-bar{background:var(--blue)}
+#mp-presets,#mp-filters>div{display:flex;gap:6px;flex-wrap:wrap}
+#mp-filters{display:grid;grid-template-columns:repeat(2,minmax(145px,.8fr)) repeat(2,minmax(165px,1.4fr)) auto;gap:10px;align-items:end}
+#mp-filters label{margin:0;min-width:0;font-size:11px;font-weight:700;color:var(--color-text-secondary)}
+#mp-filters input{margin-top:5px;min-width:0;width:100%;height:36px}
+#mp-filters .btn{height:36px}
+#mp-notice,#mp-basis,#mp-summary small{font-size:11.5px;color:var(--color-text-secondary);line-height:1.65}
+#mp-notice{margin:12px 0 8px;overflow-wrap:anywhere}
+#mp-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:9px}
+#mp-summary .stat{min-width:0;text-align:left;overflow-wrap:anywhere}
+#mp-summary .stat-val{display:block;line-height:1.55;font-size:18px}
+#mp-summary .mp-pending{font:inherit;border:1px solid var(--color-border-secondary);cursor:pointer}
+#mp-summary .mp-pending:hover,#mp-summary .mp-pending:focus-visible{border-color:var(--blue)}
+#mp-summary .mp-pending .stat-label{color:var(--blue);font-weight:700}
+#mp-basis{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:12px 0 8px}
+#management-profit .mp-warn{color:#965112}
+#management-profit .mp-loss,#management-profit .mp-loss .stat-val{color:var(--color-text-danger)}
+#management-profit .tbl-wrap{max-height:52vh}
+#management-profit table{min-width:895px}
+#management-profit td,#management-profit th{padding:9px 8px;white-space:nowrap;text-align:right}
+#management-profit .mp-left{text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:88px;max-width:285px}
+#management-profit th button,#management-profit td button{border:0;background:none;cursor:pointer;font:inherit;color:inherit;text-align:inherit;padding:0;min-height:22px}
+#management-profit th button{white-space:nowrap}
+#management-profit [data-mp-row]{color:#176697;font-weight:700;overflow-wrap:anywhere}
+#management-profit [data-mp-row]:hover,#management-profit [data-mp-row][aria-expanded=true]{text-decoration:underline}
+#management-profit tr:has([aria-expanded=true]) td{background:#f1f4f7}
+#management-profit td small{display:block;margin-top:2px;font-size:11px}
+#management-profit .mp-check{font-size:11px;color:#965112;display:block;margin-top:3px}
+#management-profit .mp-empty{text-align:center;color:#656e79;padding:24px}
+#management-profit tfoot td{background:#f1f3f6;font-weight:700;position:sticky;bottom:0}
+#mp-detail{margin-top:16px;padding-top:14px;border-top:1px solid var(--border);scroll-margin-top:110px}
+#mp-detail .section-header{font-size:13px;overflow-wrap:anywhere}
+#mp-detail summary{margin:12px 0;cursor:pointer;font-size:12px;font-weight:700}
+@media(max-width:1120px){
+  #mp-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #mp-filters>div{grid-column:1/-1}
+}
+@media(max-width:680px){
+  #mp-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #mp-summary .stat-val{font-size:15px}
+  #mp-summary .stat{padding:9px}
+  #mp-summary .stat:last-child:nth-child(odd){grid-column:1/-1}
+  #management-profit td:first-child,#management-profit th:first-child{position:sticky;left:0;min-width:106px;max-width:135px;z-index:1;background:#f8f9fa}
+  #management-profit th:first-child{z-index:11}
+  #management-profit tfoot td:first-child{z-index:2}
+}

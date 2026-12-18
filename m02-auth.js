@@ -48,6 +48,9 @@
     'nav-costcalc':'cost_calculator',
     'nav-costcompare':'cost_compare',
     'nav-quotation':'quotation',
+    'nav-profit-trader':'management_profit',
+    'nav-profit-product':'management_profit',
+    'nav-profit-pending':'management_profit',
     'nav-welstory-management':'welstory_management',
     'nav-welstory-deliveries':'welstory_management',
     'nav-welstory-catalog':'welstory_management',
@@ -225,6 +228,7 @@
   });
 
   const SELECTOR_POLICIES = Object.freeze([
+    ['#management-profit button','management_profit','view'],
     ['#p-welstory-catalog [data-action="close"]','welstory_management','view'],
     ['#p-welstory-catalog [data-action="remove-memo"]','welstory_management','update'],
     ['#p-customer-ledger [data-ledger-choose],#p-customer-ledger .ledger-row-button','customer_ledger','view'],
@@ -332,6 +336,7 @@
     else window.DBMTTransactionDateSelection?.clear();
     if(typeof window.applyDataChangeLogPermissions === 'function') window.applyDataChangeLogPermissions();
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
+    window.DBMTManagementProfit?.applyPermissions();
     window.DBMTWelstoryManagement?.applyPermissions();
     window.DBMTWelstoryDeliveries?.applyPermissions();
     window.DBMTWelstoryCatalog?.applyPermissions();
@@ -759,6 +764,7 @@
       const supported={
         pda:['view','create'],
         distribution_products:['view','create','update','delete'],
+        management_profit:['view'],
         welstory_management:['view','update']
       }[row.menuCode];
       const special=SPECIAL_PERMISSIONS[action];
