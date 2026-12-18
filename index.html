@@ -23599,11 +23599,12 @@ function collectWorkOrderForm(){
     if(recipe&&(!role||!workOrderBlendStockMatches(role,stock))){
       alert('우민찌(지방15%)의 투입 원료는 미국산 전각과 한우지방을 선택해주세요.');return null;
     }
-    const qty=Number(qtyText);
-    if(!qtyText || !Number.isFinite(qty) || qty<=0 || qty>999999999 || Math.abs(qty*100-Math.round(qty*100))>0.000001){
+    const qty=Number(qtyText),qtyHundredths=Math.round(qty*100);
+    if(!qtyText || !Number.isFinite(qty) || qty<=0 || qty>999999999 || Math.abs(qty*100-qtyHundredths)>0.000001){
       alert('원료육마다 투입량을 0보다 크게, 소수 둘째 자리까지 입력해주세요.');return null;
     }
-    if((recipe||verify)&&qty>parseAppNumber(stock.stock)){
+    // 장부 차감 후 남는 소수점 오차는 투입 단위(0.01kg)로 맞춰 비교합니다.
+    if((recipe||verify)&&qtyHundredths>Math.round(parseAppNumber(stock.stock)*100)){
       alert(`${stock.product}: 현재 재고 ${parseAppNumber(stock.stock).toFixed(2)} KG보다 투입량이 큽니다.`);return null;
     }
     if(recipe)usedRoles.add(role);
@@ -23618,7 +23619,7 @@ function collectWorkOrderForm(){
     let inputs;
     if(stock._workOrderStockRows){
       const saved=row._sourceInputs;
-      if(saved&&Math.round(saved.reduce((sum,item)=>sum+parseAppNumber(item.inputWeight),0)*100)===Math.round(qty*100)&&totalRecordedBoxes(saved)===boxCount){
+      if(saved&&Math.round(saved.reduce((sum,item)=>sum+parseAppNumber(item.inputWeight),0)*100)===qtyHundredths&&totalRecordedBoxes(saved)===boxCount){
         inputs=saved;
       }else{
         try{inputs=DBMTWorkOrderStockGroups.allocate(stock,qty,boxCount).map(item=>({sourceStockKey:item.stock.key,

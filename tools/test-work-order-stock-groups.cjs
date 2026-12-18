@@ -132,6 +132,33 @@ for(let trial=0;trial<150;trial++){
 console.log('PASS: 1137.76KG/50-box mixed remainders, full/partial/zero/unknown counts, per-source capacities, exact ledger posting and cent rounding');
 console.log('PASS: same receipt conditions -> one 101-box choice, exact sums, date/barcode/source preservation, identity boundaries, FIFO partial/full and explicit zero/unknown boxes');
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<main></main>');});
+async function checkFullWeightInput(page){
+  await page.evaluate(()=>{
+    resetFixture();
+    const raw={id:'qa-in',stockRowId:'qa-raw',type:'입고',date:'2026-12-11',product:'목전지',lot:'QA-RAW',
+      stockLocation:'가공장',weight:930.64,boxCount:50,price:4406};
+    transactions=userTransactions=[raw,{...raw,id:'qa-use',date:'2026-12-15',type:'사용',weight:719.87},
+      {...raw,id:'qa-made',stockRowId:'qa-product',type:'생산입고',product:'목전지(작업)',lot:'QA-MADE',weight:2.96,boxCount:1}];
+    stockMap=DBMTStockLedger.calculate(transactions);
+    window.DBMTInventorySync={state:()=> 'ready',beforeSave:async()=>true};
+    const stock=bulkOutboundStockOptions().find(s=>s.stockRowId==='qa-product');
+    workOrders=[{id:'qa-full',date:'2026-12-17',product:stock.product,lot:stock.lot,inputWeight:2.96,inputBoxCount:1,
+      sourceInputs:[{sourceStockKey:stock.key,sourceStock:workOrderStockSnapshot(stock),inputWeight:2.96,boxCount:1}]}];
+    editWorkOrder('qa-full');
+    addWorkOrderSourceRow();
+    selectWorkOrderStock(bulkOutboundStockOptions().find(s=>s.stockRowId==='qa-raw').key,workOrderSourceRows()[1].querySelector('.wo-stock-search'));
+  });
+  const weight=page.locator('#wo-source-rows .wo-input-weight').nth(1);
+  assert.equal(await weight.inputValue(),'210.77');
+  await weight.fill('210.78');
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null);
+  assert.match(await page.evaluate(()=>alerts.pop()),/현재 재고 210\.77 KG보다 투입량이 큽니다/);
+  await weight.fill('210.77');
+  const order=await page.evaluate(async()=>{await saveWorkOrder();delete window.DBMTInventorySync;return workOrders[0];});
+  assert.deepEqual(order.sourceInputs.map(i=>[i.inputWeight,i.boxCount]),[[2.96,1],[210.77,0]]);
+  assert.equal(order.inputWeight,213.73);
+  console.log('PASS: work-order edit accepts the full 930.64 - 719.87 kg remainder at zero boxes and rejects 0.01 kg extra');
+}
 async function checkCarryOrderEdits(page){
   const inherited=await page.evaluate(()=>{
     resetFixture();
@@ -299,6 +326,7 @@ async function checkCarryOrderEdits(page){
     await row(0).locator('.wo-input-weight').fill('1000');
     const editedRemainder=await page.evaluate(()=>collectWorkOrderForm());assert(editedRemainder);assert.equal(editedRemainder.inputWeight,1000);assert.equal(editedRemainder.inputBoxCount,50);
     await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'zero-box-remainders.png')});
+    await checkFullWeightInput(page);
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'work-order-carryover.js'),'utf8')});
     await checkCarryOrderEdits(page);
     assert.deepEqual(await page.evaluate(()=>seed),receipts);assert.deepEqual(errors,[]);
