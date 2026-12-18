@@ -27,6 +27,15 @@
 .workspace-tab:hover{background:#fafbfd;}
 .workspace-tab.is-current{background:#fff;color:#176197;box-shadow:inset 0 3px var(--blue);}
 #workspace-tabs [data-workspace-page]{height:100%;padding:2px 4px 0 7px;flex:1;}
+#workspace-tabs [data-workspace-page][draggable="true"]{cursor:grab;user-select:none;}
+.workspace-tab.is-dragging{opacity:.55;}
+.workspace-tab[data-drop-side]{position:relative;}
+.workspace-tab[data-drop-side]::after{
+  content:"";position:absolute;top:1px;bottom:1px;width:3px;
+  border-radius:2px;background:var(--blue);pointer-events:none;
+}
+.workspace-tab[data-drop-side="left"]::after{left:0;}
+.workspace-tab[data-drop-side="right"]::after{right:0;}
 #workspace-tabs [aria-pressed="true"]{font-weight:700;}
 #workspace-tabs .workspace-key{
   display:inline-block;flex:none;min-width:31px;text-align:center;

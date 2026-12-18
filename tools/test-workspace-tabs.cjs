@@ -62,6 +62,31 @@ async function exercise(page){
     await active(name);
   }
   const shortcut=async(n,name)=>{await page.keyboard.press('Alt+Digit'+n);await active(name)};
+  async function dragTab(from,to,current,cancel=false){
+    const expected=await order(),target=expected.indexOf(to);
+    const start=await tab(from).boundingBox(),end=await tab(to).locator('..').boundingBox();
+    await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+    await page.mouse.down();
+    await page.mouse.move(end.x+end.width/2,end.y+end.height/2,{steps:12});
+    assert.equal(await q('#workspace-tab-list [data-drop-side]').count(),1);
+    if(cancel){
+      await page.mouse.move(end.x+end.width/2,end.y+100,{steps:4});
+    }else{
+      expected.splice(expected.indexOf(from),1);
+      expected.splice(target,0,from);
+    }
+    await page.mouse.up();
+    assert.equal(await q('#workspace-tab-list :is(.is-dragging,[data-drop-side])').count(),0);
+    await active(current);
+    const numbered=expected.map((name,i)=>[name,i<9?'Alt+'+(i+1):String(i+1),i<9?'Alt+'+(i+1):null]);
+    for(const selector of ['[data-workspace-page]','[data-workspace-jump]']){
+      const actual=await q(selector).evaluateAll(nodes=>nodes.map(n=>[
+        (n.dataset.workspacePage||n.dataset.workspaceJump).slice(2),
+        n.querySelector('.workspace-key').textContent,n.getAttribute('aria-keyshortcuts')
+      ]));
+      assert.deepEqual(actual,numbered,selector+' order and shortcuts after dragging '+from+' to '+to);
+    }
+  }
   await active('schedule');
   assert.equal(await q('[data-workspace-close]:visible').count(),0,'The sole tab must stay open');
   await q('#sch-month').fill('2026-01');
@@ -105,6 +130,11 @@ async function exercise(page){
   await lot.fill('DRAFT-');
   await page.keyboard.press('2');
   await active('production');
+  await dragTab('stock','schedule','production',true);
+  await dragTab('production','schedule','production');
+  await shortcut(3,'transactions');
+  await dragTab('production','stock','transactions');
+  await shortcut(4,'production');
   await shortcut(2,'transactions');
   for(const [key,value] of Object.entries({'t-search-trader':'가상 거래처','t-search-date':'2026-01-05','t-filter-type':'입고','t-search-lot':'QA-LOT','t-note':'미저장 메모','t-weight':'7.25','t-price':'7520'})){
     assert.equal(await q('#'+key).inputValue(),value,key);
@@ -134,6 +164,10 @@ async function exercise(page){
   await page.setViewportSize({width:1024,height:768});
   for(const name of ['labelproducts','traders','prices','pangwanbi','costcalc','import'])await open(name);
   assert.equal((await order()).length,10);
+  await shortcut(9,'costcalc');
+  await dragTab('import','costcalc','costcalc');
+  await shortcut(9,'import');
+  await dragTab('import','costcalc','import');
   await shortcut(9,'costcalc');
   await q('[data-workspace-close="p-costcalc"]').click();
   await active('import');
@@ -183,6 +217,6 @@ async function exercise(page){
     await loadErp(page);
     await exercise(page);
     assert.deepEqual(errors,[]);
-    console.log('PASS: ERP workspace tabs, shortcuts, drafts, searches and permissions');
+    console.log('PASS: ERP workspace tabs, drag ordering, shortcuts, drafts, searches and permissions');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -8,7 +8,8 @@
   const toggle=byId('workspace-tabs-toggle');
   if(!bar || !list || !menu || !toggle)return;
 
-  const tabs=new Map();
+  let tabs=new Map();
+  let dragFrom=-1;
   const navigation=id=>byId('nav-'+id.slice(2));
   const allowed=id=>byId(id)?.classList.contains('tab-panel') &&
     navigation(id)?.classList.contains('nav-tab') && global.DBMTAuth?.canOpenPage(id);
@@ -36,6 +37,7 @@
     return button;
   }
   function draw(){
+    dragFrom=-1;
     dropdown(false);
     const active=current();
     const offset=list.scrollLeft;
@@ -54,6 +56,10 @@
       tab.classList.toggle('is-current',active===id);
       const button=pageButton(id,name,++number);
       button.dataset.workspacePage=id;
+      if(tabs.size>1){
+        button.draggable=true;
+        button.title='드래그하여 탭 순서 변경';
+      }
       button.setAttribute('aria-pressed',String(active===id));
       button.setAttribute('aria-controls',id);
       tab.append(button);
@@ -115,6 +121,60 @@
       list.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
     }
   }
+
+  // Count the tabs to the left of the drop, excluding the one being moved.
+  // Moving over a tab's center takes its position in either direction.
+  function dropIndex(x){
+    let index=0;
+    for(let i=0;i<list.children.length;i++){
+      if(i===dragFrom)continue;
+      const rect=list.children[i].getBoundingClientRect();
+      if(x<rect.left+rect.width*(i<dragFrom?0.75:0.25))break;
+      index++;
+    }
+    return index;
+  }
+  function clearMarker(){
+    list.querySelector('[data-drop-side]')?.removeAttribute('data-drop-side');
+  }
+  function endDrag(){
+    clearMarker();
+    list.children[dragFrom]?.classList.remove('is-dragging');
+    dragFrom=-1;
+  }
+  list.addEventListener('dragstart',event=>{
+    const button=event.target.closest('[data-workspace-page]');
+    if(!button?.draggable || !event.dataTransfer)return;
+    dragFrom=[...tabs.keys()].indexOf(button.dataset.workspacePage);
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData('application/x-dbmt-tab',button.dataset.workspacePage);
+    button.parentElement.classList.add('is-dragging');
+  });
+  list.addEventListener('dragover',event=>{
+    if(dragFrom<0)return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='move';
+    const to=dropIndex(event.clientX);
+    clearMarker();
+    if(to!==dragFrom)list.children[to].dataset.dropSide=to<dragFrom?'left':'right';
+  });
+  list.addEventListener('dragleave',event=>{
+    if(!list.contains(event.relatedTarget))clearMarker();
+  });
+  list.addEventListener('dragend',endDrag);
+  list.addEventListener('drop',event=>{
+    if(dragFrom<0)return;
+    event.preventDefault();
+    const from=dragFrom,to=dropIndex(event.clientX);
+    endDrag();
+    if(from===to)return;
+    // Keep each page's scroll offset and leave its panel and draft untouched.
+    const entries=[...tabs];
+    const [moved]=entries.splice(from,1);
+    entries.splice(to,0,moved);
+    tabs=new Map(entries);
+    draw();
+  });
 
   bar.addEventListener('click',event=>{
     const button=event.target.closest('button');
