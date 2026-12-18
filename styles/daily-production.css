@@ -1,0 +1,68 @@
+#p-daily-production {font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#p-daily-production [hidden] {display:none!important}
+#p-daily-production .card,#dp-result {min-width:0}
+#p-daily-production .card-title {margin:0}
+#p-daily-production .ct-bar {background:var(--blue)}
+#p-daily-production .dp-line {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#p-daily-production label {display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px}
+#p-daily-production input,#p-daily-production select {font-size:13px;min-height:34px;padding:6px 8px;max-width:100%}
+#p-daily-production input[type=number] {text-align:right;appearance:textfield}
+#p-daily-production input::-webkit-inner-spin-button {appearance:none}
+#p-daily-production :is(.dp-missing,input:invalid) {border-color:#b97332}
+#dp-date {width:150px}
+#dp-status,#dp-warnings,#dp-staff,#p-daily-production .dp-note,#dp-rate,#p-daily-production small {color:#506379;line-height:1.55;font-size:12px}
+#dp-warnings:not(:empty),#dp-stats {margin-top:10px}
+#p-daily-production .dp-warn {color:#955316}
+#p-daily-production .dp-loss {color:#b4352a}
+#p-daily-production .dp-gain {color:#197549}
+#dp-stats,#dp-limits {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#dp-stats {margin-bottom:14px}
+#p-daily-production .stat-val {font-size:clamp(16px,1.4vw,21px)}
+#p-daily-production .stat {min-width:0;padding:12px 14px}
+#p-daily-production .dp-labor {border:1px solid var(--border);border-radius:8px;padding:13px 14px}
+#p-daily-production .dp-title {font-weight:700;font-size:14px}
+#dp-limits {margin:10px 0;gap:0}
+#dp-limits .stat {border:0;background:transparent;box-shadow:none;padding:0 10px 0 0}
+#dp-limits .stat+.stat {border-left:1px solid var(--border);border-radius:0;padding-left:14px}
+#p-daily-production details {margin-top:12px;font-size:12px;line-height:1.65}
+#p-daily-production summary {cursor:pointer;font-weight:700;color:#355674;padding:6px 0}
+#dp-settings .dp-line {margin:8px 0}
+#dp-days {width:65px}
+#dp-salary {width:117px}
+#dp-expenses {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:4px 18px;margin-top:10px}
+#dp-expenses>div {display:flex;gap:7px;align-items:center;border-bottom:1px solid var(--border);padding:4px 0}
+#dp-expenses span {flex:1}
+#dp-expenses input {width:118px}
+#dp-expenses select {width:118px}
+#p-daily-production .dp-heading {padding:16px 0 6px;justify-content:space-between}
+#p-daily-production .dp-heading .card-title {margin-right:auto}
+#p-daily-production .tbl-wrap {margin:10px 0;max-width:100%;overflow:auto;max-height:none}
+#dp-table {min-width:920px;width:100%}
+#dp-table th,#dp-table td {text-align:right;font-size:12px;padding:8px;vertical-align:middle}
+#dp-table :is(td,th):first-child {text-align:left;white-space:normal;min-width:132px}
+#dp-table small {display:block;font-size:11px;margin-top:2px;white-space:normal}
+#dp-table input {width:100%;max-width:120px;min-width:85px}
+#dp-table .dp-price,#dp-table .dp-op {font-weight:700}
+#dp-table tfoot {background:var(--gray-lt);font-weight:700}
+#p-daily-production .dp-help ul {padding-left:18px;color:#506379}
+@media(max-width:1020px){
+  #dp-stats,#dp-limits {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
+  #dp-limits .stat:nth-child(3) {border-left:none;padding-left:0}
+}
+@media(max-width:600px){
+  #p-daily-production .card {padding:12px}
+  #p-daily-production .section-header {display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+  #dp-expenses>div {flex-wrap:wrap}
+  #dp-expenses span {flex-basis:100%}
+  #dp-expenses select,#dp-expenses input {width:102px}
+  #p-daily-production .stat {padding:8px}
+  #dp-table {min-width:0;display:block}
+  #dp-table thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #dp-table tbody {display:block}
+  #dp-table tr {display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;padding:9px;border-bottom:1px solid var(--border)}
+  #dp-table td {display:block;min-width:0;padding:2px;text-align:left;border:0;white-space:normal}
+  #dp-table tbody td:first-child {grid-column:1/-1}
+  #dp-table td[data-label]::before {content:attr(data-label);display:block;font-size:11px;font-weight:400;color:#506379;margin-bottom:3px}
+  #dp-table input {min-width:0;max-width:none}
+  #dp-table tfoot {display:none}
+}

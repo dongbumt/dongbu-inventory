@@ -53,6 +53,7 @@
     'nav-profit-pending':'management_profit',
     'nav-operating-profit':'management_profit',
     'nav-cost-allocation':'management_profit',
+    'nav-daily-production':'management_profit',
     'nav-welstory-management':'welstory_management',
     'nav-welstory-deliveries':'welstory_management',
     'nav-welstory-catalog':'welstory_management',
@@ -233,6 +234,7 @@
     ['#management-profit button','management_profit','view'],
     ['#ma-save,#ma-revert,#ma-add,#ma-batch,[data-ma-edit],#ma-apply,#ma-delete','management_profit','update'],
     ['#management-allocation button','management_profit','view'],
+    ['#p-daily-production button','management_profit','view'],
     ['#p-welstory-catalog [data-action="close"]','welstory_management','view'],
     ['#p-welstory-catalog [data-action="remove-memo"]','welstory_management','update'],
     ['#p-customer-ledger [data-ledger-choose],#p-customer-ledger .ledger-row-button','customer_ledger','view'],
@@ -342,6 +344,7 @@
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
     window.DBMTManagementProfit?.applyPermissions();
     window.DBMTManagementAllocation?.applyPermissions();
+    window.DBMTDailyProduction?.applyPermissions();
     window.DBMTWelstoryManagement?.applyPermissions();
     window.DBMTWelstoryDeliveries?.applyPermissions();
     window.DBMTWelstoryCatalog?.applyPermissions();
@@ -422,6 +425,7 @@
   }
 
   function canOpenPage(pageId){
+    if(pageId==='p-daily-production' && (!can('production','view') || !can('expense_settings','view')))return false;
     const menuCode = PAGE_MENU[pageId];
     return !menuCode || can(menuCode, 'view');
   }
@@ -436,7 +440,8 @@
       const el = document.getElementById(navId);
       if(!el) return;
       el.dataset.permissionMenu = menuCode;
-      el.style.display = can(menuCode, 'view') ? '' : 'none';
+      const visible=navId==='nav-daily-production'?canOpenPage('p-daily-production'):can(menuCode,'view');
+      el.style.display = visible ? '' : 'none';
     });
     document.querySelectorAll('.nav-group').forEach(group=>{
       const hasVisibleMenu = [...group.querySelectorAll('.nav-tab')]

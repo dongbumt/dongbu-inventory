@@ -55,6 +55,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/management-profit.css?v=20261218profit1">
 <link rel="stylesheet" href="styles/management-allocation.css?v=20261219cost1">
+<link rel="stylesheet" href="styles/daily-production.css?v=20261219day1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
 <link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
 <link rel="stylesheet" href="styles/work-order-carryover.css?v=20261206add">
@@ -488,6 +489,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-profit-pending',this)" id="nav-profit-pending">📋 원가 미확정</div>
       <div class="nav-tab" onclick="showPage('p-operating-profit',this)" id="nav-operating-profit">📊 영업이익 분석</div>
       <div class="nav-tab" onclick="showPage('p-cost-allocation',this)" id="nav-cost-allocation">🧾 비용 배분</div>
+      <div class="nav-tab" onclick="showPage('p-daily-production',this)" id="nav-daily-production">📊 일일 생산 손익분석</div>
     </div>
   </div>
   <div class="nav-group" data-nav-group="quality">
@@ -3545,6 +3547,63 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </div>
 <div class="tab-panel" id="p-cost-allocation"></div>
 
+<div class="tab-panel" id="p-daily-production">
+  <div class="card">
+    <div class="section-header">
+      <div class="card-title"><div class="ct-bar"></div>일일 생산 손익분석</div>
+      <form id="dp-form" class="dp-line">
+        <label>작업일 <input id="dp-date" type="date" required></label>
+        <button type="submit" id="dp-query" class="btn btn-primary btn-sm">조회</button>
+        <button type="button" id="dp-latest" class="btn btn-secondary btn-sm">최근 생산일</button>
+      </form>
+    </div>
+    <div id="dp-status" role="status"></div>
+    <div id="dp-result" hidden>
+      <div id="dp-warnings" class="dp-warn" role="status"></div>
+      <div class="stat-grid" id="dp-stats" aria-live="polite"></div>
+      <section class="dp-labor" aria-label="인건비와 작업 가능 시간">
+        <div class="dp-title" id="dp-labor-title">손익분기점에서 감당할 수 있는 인원과 시간</div>
+        <div id="dp-limits"></div>
+        <div id="dp-staff"></div>
+      </section>
+      <details id="dp-settings">
+        <summary>경비 설정 및 인건비 환산 기준</summary>
+        <div class="dp-line">
+          <label>월 조업일수 <input id="dp-days" type="number" min="1" max="31" step="1" required> 일</label>
+          <label>기준 월급 <input id="dp-salary" type="number" min="1" max="999999999" step="1" required> 원/인</label>
+          <span id="dp-rate"></span>
+        </div>
+        <div class="dp-note">조회 시점의 활성 월경비를 조업일수로 나눕니다. 생산 인건비는 한도 계산 전에 빼지 않습니다. 원가에 포함됐거나 아래에서 따로 넣을 비용은 제외하세요.</div>
+        <div id="dp-expenses"></div>
+      </details>
+      <div class="dp-line dp-heading">
+        <div class="card-title"><div class="ct-bar"></div>품목별 손익분기점 시뮬레이션</div>
+        <button id="dp-fill" class="btn btn-secondary btn-sm" type="button" hidden>빈 판매가에 품목별 손익분기 단가 가정</button>
+        <button id="dp-reset" class="btn btn-secondary btn-sm" type="button">조회값 복원</button>
+      </div>
+      <div class="dp-note">생산량과 단가를 바꾸면 바로 계산됩니다. 변경은 이 화면에서만 유효하며 생산일보와 경비 설정에 저장되지 않습니다.</div>
+      <div class="tbl-wrap">
+        <table id="dp-table" aria-label="일일 생산 품목별 손익분기점">
+          <thead><tr><th>품목 / 규격</th><th>생산량<br>KG</th><th>생산원가<br>원/KG</th><th>추가 변동비<br>원/KG</th><th>예상 판매단가<br>원/KG</th><th>손익분기 단가<br>원/KG</th><th>예상 손익<br>원</th><th>표준 생산성(선택)<br>KG/인시</th></tr></thead>
+          <tbody id="dp-body"></tbody>
+          <tfoot id="dp-total"></tfoot>
+        </table>
+      </div>
+      <div id="dp-basis" class="dp-note"></div>
+      <details class="dp-help"><summary>계산 기준과 주의사항</summary>
+        <ul>
+          <li>생산일보의 생산 작업만 합산합니다. 묶음과 재고 식별번호로 확인한 당일 재투입분은 제외합니다. 생산원가에는 투입 로스가 반영되어 있습니다.</li>
+          <li>예상 판매단가는 작업일까지 최근 30일간 같은 품목의 유상 출고 가중평균입니다. 확인되지 않으면 현재 단가표에서 하나로 확인되는 단가를 사용합니다. 직접 수정할 수 있습니다.</li>
+          <li>당일 순생산량을 전부 판매하는 가정입니다. 실제 출고일 기준 손익은 영업이익 분석에서 확인하세요.</li>
+          <li>손익분기 판매량은 고정비를 KG당 평균 판매단가와 변동원가의 차이로 나눕니다. 품목 비율·단가·고정비가 유지되는 범위에서만 유효합니다.</li>
+          <li>인건비 한도는 매출에서 생산원가, 추가 변동비, 기타 고정비를 차감한 금액입니다. 1명이 1시간 작업하면 1인시입니다. 월급을 조업일수와 8시간으로 나눠 인시로 환산합니다.</li>
+          <li>필요 인원은 모든 생산 품목에 표준 생산성이 있을 때만 추정합니다. 8시간 균등 배치 기준이며 공정 대기, 연장수당과 추가 설비비는 포함하지 않습니다.</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+</div>
+
 <!-- ══════════════════════════════════════════
      견적서 작성
 ══════════════════════════════════════════ -->
@@ -5891,7 +5950,8 @@ function renderPageById(id, reason='menu'){
   const startedAt = performance.now();
   let asyncTask = null;
   try{
-    if(id==='p-operating-profit'||id==='p-cost-allocation') asyncTask=DBMTManagementAllocation.open(id,reason);
+    if(id==='p-daily-production') asyncTask=DBMTDailyProduction.open(reason);
+    else if(id==='p-operating-profit'||id==='p-cost-allocation') asyncTask=DBMTManagementAllocation.open(id,reason);
     else if(id?.startsWith('p-profit-')) asyncTask=DBMTManagementProfit.open(id,reason);
     else if(reason==='resume') asyncTask=resumeWorkspacePage(id);
     else switch(id){
@@ -18277,6 +18337,7 @@ window.startAuthenticatedErp = function(){
     if(profitPage) void DBMTManagementProfit.open(profitPage.id,'menu');
     const allocationPage=document.querySelector('#p-operating-profit.active,#p-cost-allocation.active');
     if(allocationPage) void DBMTManagementAllocation.open(allocationPage.id,'menu');
+    if(document.getElementById('p-daily-production')?.classList.contains('active')) void DBMTDailyProduction.open('menu');
     return data;
   })();
   return authenticatedErpStartPromise.catch(err=>{
@@ -18287,6 +18348,7 @@ window.startAuthenticatedErp = function(){
 };
 
 window.lockErpForLogin = function(reload=false){
+  globalThis.DBMTDailyProduction?.reset();
   globalThis.DBMTManagementAllocation?.reset();
   globalThis.DBMTManagementProfit?.reset();
   globalThis.DBMTOutboundEdit?.reset();
@@ -25139,7 +25201,10 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="management-profit.js?v=20261218profit1"></script>
 <script src="management-allocation-core.js?v=20261219cost1"></script>
 <script src="management-allocation.js?v=20261219cost1"></script>
+<script src="daily-production-core.js?v=20261219day1"></script>
+<script src="daily-production-sources.js?v=20261219day1"></script>
+<script src="daily-production.js?v=20261219day1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
-<script src="m02-auth.js?v=20261219cost1"></script>
+<script src="m02-auth.js?v=20261219day1"></script>
 </body>
 </html>

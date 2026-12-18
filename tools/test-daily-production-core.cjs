@@ -1,0 +1,76 @@
+// All amounts and rates here are fictional. Exercise the operating bounds independently of the UI.
+const assert=require('node:assert/strict');
+require('../daily-production-core.js');
+const {calculate,expenseRows}=globalThis.DBMTDailyModel;
+const records=[
+  {name:'인 건 비',monthlyCost:19800000,active:true},
+  {name:'관리 인건비',monthlyCost:'6,600,000',active:true},
+  {name:'미사용',monthlyCost:3000000,active:false}
+];
+const expenses=expenseRows(records);
+assert.deepEqual(expenses.map(r=>r.kind),['labor','fixed']);
+const items=[[400,7000,8200,16],[250,12000,13600,25],[150,6000,6800,10]]
+  .map(([kg,unit,sell,speed])=>({kg,unit,sell,speed,variable:0}));
+const run=(overrides={})=>calculate({items,expenses,days:22,salary:3300000,...overrides});
+const t=run();
+assert.equal(t.net,-200000);
+assert.equal(t.kg,800);
+assert.equal(t.floor,9875);
+assert.equal(t.goal,960);
+assert.equal(t.gap,160);
+assert.equal(t.plannedHours,48);
+assert.equal(t.budget,700000);
+assert.equal(t.maxPeople,4);
+assert.deepEqual([t.headcount,t.minutes],[5,448]);
+assert.equal(t.dayRate,150000);
+assert.equal(t.maxHours,700000/150000*8);
+assert.equal(t.hours,50);
+assert.equal(t.people,7);
+assert.deepEqual(t.rows.map(r=>r.floor),[8500,12960,8400]);
+assert.equal(t.rows.reduce((s,r)=>s+r.net,0),t.net);
+const noRate=run({items:items.map(r=>({...r,speed:null}))});
+assert.equal(noRate.people,null);
+assert.equal(noRate.hours,null);
+assert.equal(noRate.budget,t.budget);
+assert.deepEqual(noRate.rows.map(r=>r.floor),[8500,13500,7500]);
+const withoutLabor=run({expenses:expenseRows(records.slice(1))});
+assert.equal(withoutLabor.budget,700000);
+assert.equal(withoutLabor.net,null);
+assert.equal(withoutLabor.goal,null);
+assert.equal(withoutLabor.maxPeople,4);
+const noSales=run({items:items.map(r=>({...r,sell:null}))});
+assert.equal(noSales.unpricedFloor,9875);
+assert.equal(noSales.net,null);
+assert.equal(noSales.budget,null);
+assert.equal(noSales.plannedHours,48);
+const partial=run({items:items.map((r,i)=>i?r:{...r,sell:null})});
+assert.equal(partial.unpricedFloor,8700);
+assert.equal(partial.unpricedKg,400);
+assert.equal(partial.goal,null);
+assert.equal(run({items:items.map((r,i)=>i?r:{...r,sell:8700})}).net,0);
+const missing=run({items:items.map(r=>({...r,unit:null}))});
+assert.equal(missing.floor,null);
+assert.equal(missing.net,null);
+assert.equal(missing.goal,null);
+const zero=run({items:items.map(r=>({...r,sell:null,kg:0}))});
+assert.equal(zero.net,null);
+assert.equal(zero.goal,null);
+assert.equal(zero.floor,null);
+const bad=run({items:items.map(r=>({...r,sell:r.unit}))});
+assert.equal(bad.budget,-300000);
+assert.equal(bad.net,-1200000);
+assert.equal(bad.goal,null);
+assert.equal(bad.maxHours,null);
+assert.equal(bad.maxPeople,null);
+const better=run({items:items.map(r=>({...r,sell:r.sell+250}))});
+assert.equal(better.net,0);
+assert.equal(better.goal,800);
+assert.equal(better.maxPeople,6);
+assert.equal(better.maxHours,48);
+assert.equal(run({items:items.map(r=>({...r,kg:r.kg*1.2}))}).net,0);
+assert.equal(run({days:null}).fixed,null);
+assert.equal(run({salary:0}).maxPeople,null);
+assert.equal(run({salary:0}).net,t.net);
+assert.equal(run({expenses:expenses.map(r=>({...r,kind:r.kind==='fixed'?'skip':r.kind}))}).net,100000);
+assert.equal(records[0].monthlyCost,19800000);
+console.log('PASS: price and volume thresholds, hours, staff, expense classification, incomplete and unprofitable days');
