@@ -1180,6 +1180,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
             <option value="재고이동">재고이동</option>
             <option value="박스기준">박스기준</option>
           </select>
+          <input placeholder="거래처명 검색..." id="t-search-trader" aria-label="거래처명 검색" style="width:150px;" autocomplete="off" oninput="markTransactionKeywordSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runTransactionSearch();}">
           <input placeholder="품목명 검색..." id="t-search-product" style="width:150px;" autocomplete="off" oninput="markTransactionKeywordSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runTransactionSearch();}">
           <input placeholder="이력번호 검색..." id="t-search-lot" style="width:150px;" autocomplete="off" oninput="markTransactionKeywordSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runTransactionSearch();}">
           <button type="button" class="btn btn-primary btn-sm" data-txn-query onclick="runTransactionSearch()">조건 조회</button>
@@ -11903,7 +11904,7 @@ function runTransactionRecentSearch(days){
 }
 
 function runTransactionAllSearch(){
-  ['t-search-date','t-search-from','t-search-to','t-search-product','t-search-lot'].forEach(id=>{
+  ['t-search-date','t-search-from','t-search-to','t-search-trader','t-search-product','t-search-lot'].forEach(id=>{
     const element = document.getElementById(id);
     if(element) element.value = '';
   });
@@ -11917,6 +11918,7 @@ function readTransactionSearchFilters(){
     exactDate: document.getElementById('t-search-date')?.value || '',
     dateFrom: document.getElementById('t-search-from')?.value || '',
     dateTo: document.getElementById('t-search-to')?.value || '',
+    traderQ: document.getElementById('t-search-trader')?.value.trim() || '',
     productQ: document.getElementById('t-search-product')?.value.trim() || '',
     lotQ: document.getElementById('t-search-lot')?.value.trim() || '',
     ft: document.getElementById('t-filter-type')?.value || ''
@@ -11926,6 +11928,8 @@ function readTransactionSearchFilters(){
 function getFilteredTransactions(sortDirection='desc'){
   const filters = transactionAppliedFilters ?? readTransactionSearchFilters();
   const {exactDate,dateFrom,dateTo,ft} = filters;
+  const traderKey = name => String(name || '').replace(/\s+/g,'').toLowerCase();
+  const traderQ = traderKey(filters.traderQ);
   const productQ = filters.productQ.toLowerCase();
   const lotQ = filters.lotQ.toLowerCase();
   // 서버가 제공하는 최초 처리 시각은 화면 정렬에만 사용한다. savedAt은 수정 시 바뀐다.
@@ -11946,6 +11950,7 @@ function getFilteredTransactions(sortDirection='desc'){
       (!exactDate||txnDate===exactDate)&&
       (!dateFrom||txnDate>=dateFrom)&&
       (!dateTo||txnDate<=dateTo)&&
+      (!traderQ||traderKey(t.trader).includes(traderQ))&&
       (!productQ||String(t.product||'').toLowerCase().includes(productQ))&&
       (!lotQ||String(t.lot||'').toLowerCase().includes(lotQ));
   }).map(t=>{
@@ -16899,7 +16904,7 @@ function printFilteredTransactions(){
     toast('거래목록을 먼저 조회하세요.');
     return;
   }
-  const {rows:filtered, exactDate, dateFrom, dateTo, productQ, lotQ, ft}=getFilteredTransactions('desc');
+  const {rows:filtered, exactDate, dateFrom, dateTo, traderQ, productQ, lotQ, ft}=getFilteredTransactions('desc');
   const rows=transactionDisplayRows(filtered);
   if(!rows.length){
     toast('현재 검색 조건에 맞는 거래내역이 없습니다.');
@@ -16909,6 +16914,7 @@ function printFilteredTransactions(){
   if(ft) filters.push(`구분: ${ft}`);
   if(exactDate) filters.push(`특정일: ${exactDate}`);
   else if(dateFrom || dateTo) filters.push(`기간: ${dateFrom || '~'} ~ ${dateTo || '~'}`);
+  if(traderQ) filters.push(`거래처: ${traderQ}`);
   if(productQ) filters.push(`품목명: ${productQ}`);
   if(lotQ) filters.push(`이력번호: ${lotQ}`);
   const body=rows.map(t=>{

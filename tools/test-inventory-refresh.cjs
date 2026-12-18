@@ -240,6 +240,36 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual(await products(),expected.slice(0,-1));
     console.log('PASS: registration order by date across manual, bulk, production, PDA and transfer rows, edits, grouping and print');
 
+    await page.evaluate(()=>{
+      const sale={...incoming,date:'2026-11-25',type:'출고',trader:'QA 푸드(용인)',lot:'QA-01'};
+      control.remote=[sale,{...sale,id:'qa-other',trader:'다른 거래처'},{...sale,id:'qa-lot',lot:'QA-02'},
+        {...sale,id:'qa-product',product:'삼겹살'},{...sale,id:'qa-in',type:'입고'},{...sale,id:'qa-before',date:'2026-11-24'}];
+    });
+    const trader=transactionsPanel.getByRole('textbox',{name:'거래처명 검색'});
+    await trader.fill(' qa푸드 ');
+    assert.deepEqual(await products(),expected.slice(0,-1),'Typing a trader leaves the applied list intact');
+    await trader.press('Enter');
+    await page.waitForFunction(()=>inventoryRefreshPromise===null);
+    assert.deepEqual(await rows.locator('.txn-col-trader').allTextContents(),Array(4).fill('QA 푸드(용인)'));
+    await transactionsPanel.locator('#t-filter-type').selectOption('출고');
+    await page.locator('#t-search-product').fill('목전');
+    await page.locator('#t-search-lot').fill('01');
+    await conditionSearch.click();
+    await page.waitForFunction(()=>inventoryRefreshPromise===null);
+    assert.deepEqual(await ids(),['qa-pda']);
+    await trader.fill('다른');
+    await button.click();
+    await page.waitForFunction(()=>inventoryRefreshPromise===null);
+    assert.deepEqual(await ids(),['qa-pda'],'Refresh retains the submitted trader');
+    await transactionsPanel.getByRole('button',{name:'인쇄',exact:true}).click();
+    assert.match(await page.evaluate(()=>printed.filters),/거래처: qa푸드/);
+    assert.equal(await page.evaluate(()=>printed.count),1);
+    await transactionsPanel.getByRole('button',{name:'전체',exact:true}).click();
+    await page.waitForFunction(()=>inventoryRefreshPromise===null);
+    assert.equal(await trader.inputValue(),'');
+    assert.equal((await ids()).length,6);
+    console.log('PASS: trader name search, combined conditions, draft/refresh, printed criteria and reset');
+
     for(const width of [1440,390]){await page.setViewportSize({width,height:900});for(const [id,buttonId] of [['p-transactions','txn-refresh-btn'],['p-stock','stock-refresh-btn'],['p-production','prod-refresh-btn']]){await page.evaluate(showId=>show(showId),id);const icon=page.locator('#'+buttonId);const bounds=await icon.boundingBox();assert(bounds.width===30&&bounds.height===30&&bounds.x>=0&&bounds.x+bounds.width<=width);assert(await icon.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0));await page.locator('#'+id+' .section-header').last().screenshot({path:path.join(artifacts,id+'-'+width+'.png')});}}
     assert.deepEqual(errors,[]);console.log('PASS: server-fresh date/condition searches, draft and result separation, duplicate lookup guard, failure preserving print/CSV, empty result, date rollover, and all three scoped refresh controls');console.log('Artifacts: '+artifacts);
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
