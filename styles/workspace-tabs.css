@@ -1,0 +1,76 @@
+.erp-workspace{flex:1;min-width:0;}
+.erp-workspace>.main{padding-top:16px;}
+.erp-workspace .card{scroll-margin-top:106px;}
+#workspace-tabs{
+  position:sticky;top:64px;z-index:95;
+  display:flex;align-items:center;gap:6px;min-width:0;
+  padding:6px 12px 0;background:#e3eaf1;border-bottom:1px solid var(--border);
+}
+#workspace-tabs[hidden],#workspace-tabs-menu[hidden]{display:none;}
+#workspace-tab-list{
+  display:flex;align-items:stretch;gap:4px;min-width:0;flex:1;
+  overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;
+}
+#workspace-tab-list::-webkit-scrollbar{display:none;}
+#workspace-tabs button{
+  display:flex;align-items:center;gap:5px;
+  font-family:inherit;font-size:11.5px;font-weight:600;line-height:1.3;
+  white-space:nowrap;color:inherit;cursor:pointer;
+  background:transparent;border:0;padding:0;
+}
+#workspace-tabs button:focus-visible{outline:2px solid #176197;outline-offset:-2px;}
+.workspace-tab{
+  display:flex;align-items:center;flex:none;min-width:116px;height:29px;
+  border-radius:6px 6px 0 0;background:#f3f6f9;color:#526679;
+  box-shadow:inset 0 0 0 1px #d7e0ea;
+}
+.workspace-tab:hover{background:#fafbfd;}
+.workspace-tab.is-current{background:#fff;color:#176197;box-shadow:inset 0 3px var(--blue);}
+#workspace-tabs [data-workspace-page]{height:100%;padding:2px 4px 0 7px;flex:1;}
+#workspace-tabs [aria-pressed="true"]{font-weight:700;}
+#workspace-tabs .workspace-key{
+  display:inline-block;flex:none;min-width:31px;text-align:center;
+  border:1px solid #d8e0e9;border-radius:4px;padding:1px 3px;
+  font:600 10px/1.35 "Segoe UI",Arial,sans-serif;background:#fff;color:#51667a;
+}
+#workspace-tabs .is-current .workspace-key,#workspace-tabs [aria-current] .workspace-key{
+  color:#fff;background:#2074ab;border-color:#2074ab;
+}
+#workspace-tabs [data-workspace-close]{
+  justify-content:center;margin:2px 3px 0 0;width:20px;height:21px;
+  color:#627586;font:16px/1 Arial,sans-serif;border-radius:4px;
+}
+#workspace-tabs [data-workspace-close]:hover{background:#dce5ee;color:#1a3348;}
+#workspace-tabs #workspace-tabs-toggle{
+  flex:none;padding:5px 7px;margin-bottom:4px;color:#455e74;border-radius:4px;
+}
+#workspace-tabs #workspace-tabs-toggle:hover,#workspace-tabs #workspace-tabs-toggle[aria-expanded="true"]{background:white;}
+#workspace-tabs-menu{
+  position:absolute;right:10px;top:calc(100% + 3px);padding:5px;
+  min-width:198px;max-height:min(370px,60vh);overflow:auto;
+  background:#fff;border:1px solid var(--border);border-radius:7px;
+  box-shadow:0 6px 20px rgba(25,45,65,.15);
+}
+#workspace-tabs-menu [data-workspace-jump]{width:100%;padding:8px;gap:9px;border-radius:4px;font-size:12px;}
+#workspace-tabs-menu [data-workspace-jump]:hover,#workspace-tabs-menu [aria-current]{background:var(--blue-lt);color:#176197;}
+.nav-group-items .nav-tab.active{background:var(--blue-lt);color:#176197;}
+.nav-tab.workspace-open:not(.active)::after{
+  content:"";margin-left:auto;flex:none;width:5px;height:5px;border-radius:50%;background:var(--blue);
+}
+@media(max-width:1100px){
+  #workspace-tabs{padding:5px 7px 0;gap:4px;}
+  .workspace-tab{min-width:104px;height:28px;}
+  #workspace-tabs [data-workspace-page]{padding-left:5px;padding-right:2px;}
+}
+@media(max-width:768px){
+  #workspace-tabs{top:60px;}
+  .erp-workspace>.main{padding-top:12px;}
+}
+@media(pointer:coarse){
+  .workspace-tab{height:40px;}
+  #workspace-tabs [data-workspace-close]{width:32px;height:34px;}
+  #workspace-tabs-menu [data-workspace-jump]{min-height:40px;}
+}
+@media print{
+  #workspace-tabs{display:none;}
+}

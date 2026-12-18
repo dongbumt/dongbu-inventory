@@ -444,6 +444,7 @@
       if(first) first.click();
       else if(active) active.classList.remove('active');
     }
+    window.DBMTWorkspaceTabs?.syncPermissions();
   }
 
   async function initializeSession(force=false){

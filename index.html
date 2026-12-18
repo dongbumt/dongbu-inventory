@@ -41,6 +41,7 @@ try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
 <link rel="stylesheet" href="styles/main.css?v=20261218stockcount1">
+<link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs1">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
@@ -509,6 +510,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   </div>
 </nav>
 
+<div class="erp-workspace">
+  <div id="workspace-tabs" hidden>
+    <div id="workspace-tab-list" role="group" aria-label="열린 메뉴 탭"></div>
+    <button type="button" id="workspace-tabs-toggle" aria-controls="workspace-tabs-menu" aria-expanded="false">
+      열린 메뉴 <span id="workspace-tabs-count"></span> <span aria-hidden="true">⌄</span>
+    </button>
+    <div id="workspace-tabs-menu" role="group" aria-label="열린 메뉴 전체 목록" hidden></div>
+  </div>
 <main class="main">
 
 <!-- ══════════════════════════════════════════
@@ -2118,10 +2127,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <col style="width:30%;">  <!-- 관리 -->
         </colgroup>
         <thead><tr>
-          <th onclick="priceSort('product')" style="cursor:pointer;user-select:none;">품목명 <span id="ps-product">▲</span></th>
-          <th onclick="priceSort('origin')" style="cursor:pointer;user-select:none;">원산지 <span id="ps-origin"></span></th>
-          <th onclick="priceSort('trader')" style="cursor:pointer;user-select:none;">거래처 <span id="ps-trader"></span></th>
-          <th onclick="priceSort('price')" style="text-align:right;cursor:pointer;user-select:none;">단가 (원/KG) <span id="ps-price"></span></th>
+          <th onclick="priceSort('product')" style="cursor:pointer;user-select:none;">품목명 <span id="price-sort-product">▲</span></th>
+          <th onclick="priceSort('origin')" style="cursor:pointer;user-select:none;">원산지 <span id="price-sort-origin"></span></th>
+          <th onclick="priceSort('trader')" style="cursor:pointer;user-select:none;">거래처 <span id="price-sort-trader"></span></th>
+          <th onclick="priceSort('price')" style="text-align:right;cursor:pointer;user-select:none;">단가 (원/KG) <span id="price-sort-price"></span></th>
           <th style="text-align:center;">관리</th>
         </tr></thead>
         <tbody id="price-body"></tbody>
@@ -2209,7 +2218,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div style="font-size:16px;font-weight:700;margin-bottom:6px;" id="import-done-msg"></div>
       <div style="font-size:12px;color:#888;margin-bottom:20px;" id="import-done-sub"></div>
       <div style="display:flex;gap:10px;justify-content:center;">
-        <button class="btn btn-primary" onclick="showPage('p-transactions',document.querySelector('.nav-tab'))">거래내역 확인</button>
+        <button class="btn btn-primary" onclick="showPage('p-transactions',document.getElementById('nav-transactions'))">거래내역 확인</button>
         <button class="btn btn-secondary" onclick="resetImport()">다른 파일 가져오기</button>
       </div>
     </div>
@@ -3650,11 +3659,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     <div class="form-row" style="align-items:flex-end;">
       <div class="form-group" style="max-width:180px;">
         <label>기간 시작</label>
-        <input type="date" id="cl-from" onchange="renderDataChangeLog()">
+        <input type="date" id="change-log-from" onchange="renderDataChangeLog()">
       </div>
       <div class="form-group" style="max-width:180px;">
         <label>기간 종료</label>
-        <input type="date" id="cl-to" onchange="renderDataChangeLog()">
+        <input type="date" id="change-log-to" onchange="renderDataChangeLog()">
       </div>
       <div class="form-group" style="max-width:220px;">
         <label>메뉴</label>
@@ -4388,6 +4397,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </div>
 
 </main>
+</div><!-- /.erp-workspace -->
 </div><!-- /.app-body -->
 
 <script>
@@ -5690,11 +5700,50 @@ window.addEventListener('resize', () => {
   resizeProductionBoardPreview.timer = setTimeout(resizeProductionBoardPreview, 100);
 });
 
+// Existing tabs keep the original form nodes. Only refresh list data and restart
+// polling that stops when its page is hidden.
+function resumeWorkspacePage(id){
+  switch(id){
+    case 'p-transactions':
+      if(transactionListQueryActive && !document.querySelector('#t-body .txn-date-select-row:checked')){
+        renderTransactions();
+      }
+      updateProductList();
+      updateOriginList();
+      updateTraderList();
+      break;
+    case 'p-production':
+      if(productionListQueryActive) renderProduction();
+      updateOriginList();
+      scheduleProductionPickerWarmup();
+      break;
+    case 'p-stock':
+      if(!stockRenderTimer) prepareStockPage();
+      break;
+    case 'p-workorders':
+      renderWorkOrders();
+      return window.DBMTWorkOrders?.start();
+    case 'p-production-schedule': return DBMTProductionSchedule.load({quiet:true});
+    case 'p-welstory-dispatch': return DBMTWelstoryDispatch.open('resume');
+    case 'p-welstory-management': return DBMTWelstoryManagement.refreshLocal();
+    case 'p-welstory-deliveries': return DBMTWelstoryDeliveries.open('resume');
+    case 'p-welstory-catalog': return DBMTWelstoryCatalog.open('resume');
+    case 'p-labelproducts': renderLabelProducts({preserveDraft:true}); break;
+    case 'p-schedule': renderScheduleCalendar(); break;
+    case 'p-prices': renderPrices(); break;
+    case 'p-invoice': initInvoiceDates(); break;
+    case 'p-traders': renderTraders(); break;
+    case 'p-submaterials': renderSubMaterialStock(); renderSubMaterialUsageHistory(); break;
+    case 'p-change-log': return loadDataChangeLog();
+  }
+}
+
 function renderPageById(id, reason='menu'){
   const startedAt = performance.now();
   let asyncTask = null;
   try{
-    switch(id){
+    if(reason==='resume') asyncTask=resumeWorkspacePage(id);
+    else switch(id){
       case 'p-schedule':
         renderScheduleCalendar();
         break;
@@ -6389,8 +6438,8 @@ function dataChangeMenuOptions(logs){
 }
 
 function filteredDataChangeLogs(logs){
-  const from = document.getElementById('cl-from')?.value || '';
-  const to = document.getElementById('cl-to')?.value || '';
+  const from = document.getElementById('change-log-from')?.value || '';
+  const to = document.getElementById('change-log-to')?.value || '';
   const menu = document.getElementById('cl-menu')?.value || '';
   const q = String(document.getElementById('cl-search')?.value || '').trim().toLowerCase();
   return logs.filter(log => {
@@ -6446,7 +6495,7 @@ function renderDataChangeLog(){
 }
 
 function resetDataChangeLogFilters(){
-  ['cl-from','cl-to','cl-search'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
+  ['change-log-from','change-log-to','cl-search'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
   const menu = document.getElementById('cl-menu'); if(menu) menu.value='';
   renderDataChangeLog();
 }
@@ -7700,14 +7749,21 @@ async function showPage(id, btn){
     if(typeof toast === 'function') toast('이 메뉴를 조회할 권한이 없습니다.');
     return false;
   }
+  const page=document.getElementById(id);
+  if(!page?.classList.contains('tab-panel')) return false;
+  const tabs=globalThis.DBMTWorkspaceTabs;
+  if(page.classList.contains('active') && tabs?.isOpen(id)) return true;
+  const resume=tabs?.enter(id);
+  btn=document.getElementById('nav-'+id.slice(2)) || btn;
   if(id !== 'p-stock') document.getElementById('stock-documents-modal')?.close();
   if(id !== 'p-stock') document.getElementById('stock-note-modal')?.close();
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
+  page.classList.add('active');
   if(btn) btn.classList.add('active');
   activateNavGroup(btn);
-  renderPageById(id, 'menu');
+  renderPageById(id, resume ? 'resume' : 'menu');
+  tabs?.displayed(id);
   globalThis.DBMTInventorySync?.enter(id);
   return true;
 }
@@ -9937,7 +9993,6 @@ function updateOriginList(){
   const origins = [...new Set(prices.map(p=>p.origin).filter(Boolean))].sort();
   const dl = document.getElementById('origin-list');
   if(dl) dl.innerHTML = origins.map(o=>`<option value="${o}">`).join('');
-  autoFillTxnPrice();
 }
 
 function updateTraderList(){
@@ -10134,7 +10189,7 @@ async function updateTxnPrice(id, newPriceStr){
   renderPdaTransactionDetails();
   updateOutProductList();
   if(document.getElementById('p-stock')?.classList.contains('active')) renderStock();
-  if(document.getElementById('p-production')?.classList.contains('active')) initProdForm();
+  if(document.getElementById('p-production')?.classList.contains('active') && productionListQueryActive) renderProduction();
   // 거래명세서 탭이 열려있으면 자동 갱신
   if(document.getElementById('p-invoice').classList.contains('active')){
     initInvoiceDates();
@@ -13972,12 +14027,13 @@ function runStockSearch(){
   showStockQueryState('조회 중...',true);
   const button = document.getElementById('stock-search-btn');
   if(button) button.disabled = true;
+  const stillOpen = () => activePageId()==='p-stock' || globalThis.DBMTWorkspaceTabs?.isOpen('p-stock');
   const request = stockRenderTimer = setTimeout(async()=>{
     const startedAt = performance.now();
     try{
-      if(activePageId() !== 'p-stock') return;
+      if(!stillOpen()) return;
       const confirmed = await globalThis.DBMTInventorySync?.check();
-      if(stockRenderTimer !== request || activePageId() !== 'p-stock') return;
+      if(stockRenderTimer !== request || !stillOpen()) return;
       if(confirmed===false){
         showStockQueryState(inventorySyncNotice() || '최신 재고를 확인하지 못했습니다. 다시 조회해주세요.',true);
         return;
@@ -13987,7 +14043,7 @@ function runStockSearch(){
         query:(document.getElementById('stock-search')?.value || '').trim()
       });
     }catch(error){
-      if(stockRenderTimer !== request || activePageId() !== 'p-stock') return;
+      if(stockRenderTimer !== request || !stillOpen()) return;
       stockSearchDirty = true;
       showStockQueryState('조회 실패');
       console.error('재고현황 조회 실패:', error);
@@ -16459,7 +16515,7 @@ function renderPrices(){
     });
   // 정렬 표시 업데이트
   ['product','origin','trader','price'].forEach(k=>{
-    const el=document.getElementById('ps-'+k);
+    const el=document.getElementById('price-sort-'+k);
     if(el) el.textContent=k===priceSortKey?(priceSortDir==='asc'?'▲':'▼'):'';
   });
 
@@ -24898,6 +24954,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer.js?v=20261215sync1"></script>
 <script src="inventory-sync.js?v=20261217opt1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="m02-auth.js?v=20261217permissions1"></script>
+<script src="workspace-tabs.js?v=20261218tabs1"></script>
+<script src="m02-auth.js?v=20261218tabs1"></script>
 </body>
 </html>
