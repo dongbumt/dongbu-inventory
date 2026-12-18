@@ -7,14 +7,16 @@
 <script src="stock-locations.js?v=20261201"></script>
 <script src="stock-ledger.js?v=20261218stockcount1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
-<script src="pda-transaction-summary.js?v=20261116receipt1"></script>
+<script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
+<script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
+<script src="pda-transaction-summary.js?v=20261218lotexpiry1"></script>
 <script src="transaction-bulk-date.js?v=20261215receipt1"></script>
 <script src="transaction-outbound-edit.js?v=20261215selection1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
 <script src="work-order-blend.js?v=20261214pork1"></script>
-<script src="stock-receipt-view.js?v=20261211arrival1"></script>
+<script src="stock-receipt-view.js?v=20261218lotexpiry1"></script>
 <script src="stock-note-editor.js?v=20261214notes1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
 <script src="label-product-selection.js?v=20261209multispec1"></script>
@@ -12077,13 +12079,15 @@ function renderPdaTransactionDetails(){
     const delta=rows.reduce((sum,row)=>sum+Math.round(Number(row._pdaRawWeightDelta||0)*100),0)/100;
     summary.textContent=`${first.date} · ${first.trader||''} · ${first.product||''} · ${first.lot||''} / ${DBMTPdaTransactionSummary.countBoxes(rows)}박스 · 장부 ${kg.toFixed(2)} KG · ${Math.round(amount).toLocaleString()}원`+
       (delta?` · 스캔 합계 ${(kg-delta).toFixed(2)} KG · 정정 ${delta.toFixed(2)} KG`:'');
+    const expiry=DBMTReceiptExpiry.dateFor(DBMTReceiptExpiry.byLot(transactions),first.lot);
+    if(expiry)summary.textContent+=' · 이력번호 공통 소비기한 '+expiry;
     if(mode==='receipts'){
       document.getElementById('txn-pda-detail-title').textContent='원본 입고 내역';
-      if(head)head.innerHTML='<tr><th>제조일</th><th>소비기한</th><th>지점</th><th>박스수</th><th>장부중량(KG)</th><th>단가</th><th>비고</th><th>관리</th></tr>';
-      body.innerHTML=rows.map(row=>`<tr><td>${htmlEscape(row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(row.expdate||'-')}</td><td>${htmlEscape(DBMTStockLocations.label(getTxnStockLocation(row)))}</td><td style="text-align:right;">${DBMTPdaTransactionSummary.boxCount(row)}</td><td style="text-align:right;">${Number(row.weight||0).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td><td><button type="button" class="btn btn-secondary btn-sm" onclick="closePdaTransactionDetails();loadTxnToForm(${jsArg(row.id)})">수정</button> <button type="button" class="btn btn-danger btn-sm" onclick="deleteTransaction(${jsArg(row.id)})">삭제</button></td></tr>`).join('');
+      if(head)head.innerHTML='<tr><th>제조일</th><th>바코드 기한</th><th>지점</th><th>박스수</th><th>장부중량(KG)</th><th>단가</th><th>원본 비고</th><th>관리</th></tr>';
+      body.innerHTML=rows.map(row=>`<tr><td>${htmlEscape(row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(DBMTReceiptExpiry.barcodeLabel(row))}</td><td>${htmlEscape(DBMTStockLocations.label(getTxnStockLocation(row)))}</td><td style="text-align:right;">${DBMTPdaTransactionSummary.boxCount(row)}</td><td style="text-align:right;">${Number(row.weight||0).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td><td><button type="button" class="btn btn-secondary btn-sm" onclick="closePdaTransactionDetails();loadTxnToForm(${jsArg(row.id)})">수정</button> <button type="button" class="btn btn-danger btn-sm" onclick="deleteTransaction(${jsArg(row.id)})">삭제</button></td></tr>`).join('');
     }else{
-      if(head)head.innerHTML='<tr><th>박스 바코드</th><th>중량(KG)</th><th>단가</th><th>금액</th><th>제조일</th><th>소비기한</th><th>비고</th></tr>';
-      body.innerHTML=rows.flatMap(row=>(Array.isArray(row._pdaRawBoxes)?row._pdaRawBoxes:[{barcode:row._pdaCode,weight:row._pdaRawScannedWeight??row.weight}]).map(box=>`<tr><td style="font-family:monospace;max-width:280px;overflow-wrap:anywhere;">${htmlEscape(String(box.barcode||'').replaceAll(String.fromCharCode(29),'|'))}</td><td style="text-align:right;">${Number(box.weight).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td style="text-align:right;">${Math.round(Number(box.weight)*Number(row.price||0)).toLocaleString()}</td><td>${htmlEscape(box.mfgdate||row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(box.expdate||row.expdate||'-')}</td><td>${htmlEscape(row.note||'-')}</td></tr>`)).join('');
+      if(head)head.innerHTML='<tr><th>박스 바코드</th><th>중량(KG)</th><th>단가</th><th>금액</th><th>제조일</th><th>바코드 기한</th><th>원본 비고</th></tr>';
+      body.innerHTML=rows.flatMap(row=>(Array.isArray(row._pdaRawBoxes)?row._pdaRawBoxes:[{barcode:row._pdaCode,weight:row._pdaRawScannedWeight??row.weight}]).map(box=>`<tr><td style="font-family:monospace;max-width:280px;overflow-wrap:anywhere;">${htmlEscape(String(box.barcode||'').replaceAll(String.fromCharCode(29),'|'))}</td><td style="text-align:right;">${Number(box.weight).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td style="text-align:right;">${Math.round(Number(box.weight)*Number(row.price||0)).toLocaleString()}</td><td>${htmlEscape(box.mfgdate||row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(DBMTReceiptExpiry.barcodeLabel(row,box))}</td><td>${htmlEscape(row.note||'-')}</td></tr>`)).join('');
     }
     return;
   }
@@ -14010,7 +14014,7 @@ function renderStock(){
   stockSearchActivated = true;
   stockSearchDirty = false;
 
-  const allRows = DBMTStockReceiptView.groupRows(DBMTStockLedger.rows(stockMap), userTransactions);
+  const allRows = DBMTStockReceiptView.groupRows(DBMTStockLedger.rows(stockMap), userTransactions, filters.asOfDate);
   let rows = DBMTStockReceiptView.filterRows(allRows, filters);
 
   // 정렬: 클릭한 열 기준 오름차순/내림차순
@@ -14098,7 +14102,7 @@ function renderStock(){
       <td><span class="${cls}">${label}</span><small data-pick-stock="${index}" style="display:block;white-space:normal"></small></td>
       <td class="stock-col-note">${canAdjustStock && canViewDocuments && (grouped || s.stockRowId || s.legacyReceiptId || s.legacyReceiptIds)
         ? `<button type="button" class="stock-note-edit" aria-haspopup="dialog" aria-controls="stock-note-modal" title="재고 비고 수정" onclick="DBMTStockNoteEditor.open(${index})">${htmlEscape(s.stockNote||'비고 입력')}</button>`
-        : htmlEscape(s.stockNote||'')}</td>
+        : htmlEscape(s.stockNote||'')}${s.receiptExpiry?`<small style="display:block;color:#555">소비기한 <time style="white-space:nowrap">${htmlEscape(s.receiptExpiry)}</time></small>`:''}</td>
       ${showManagement ? `<td class="stock-col-manage"><span class="stock-row-actions">${lookupButton}${adjustButton}</span></td>` : ''}
     </tr>${grouped?renderStockReceiptDetails(s,index,canAdjustStock,showManagement):''}`;
   }).join('');
@@ -17099,7 +17103,7 @@ function exportStockCSV(){
     DBMTStockReceiptView.boxText(r.stockBoxes,''),
     r.price||'',
     DBMTStockReceiptView.amount(r) || '',
-    r.stockNote||r.note||''
+    r.receiptExpiry ? DBMTReceiptExpiry.note(r.stockNote||r.note,r.receiptExpiry) : r.stockNote||r.note||''
   ]);
   downloadCSV([header,...rows],`재고현황_${snapshot.filters.asOfDate || '현재'}.csv`);
 }
@@ -24855,7 +24859,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="trace-meatwatch-export.js?v=20261218meatwatchcolumns"></script>
 <script src="trace-mtrace-report.js?v=20261218inbounddetail"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
-<script src="stock-report.js?v=20261218boxes"></script>
+<script src="stock-report.js?v=20261218lotexpiry1"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
 <script src="driver-temperature-office.js?v=20260908temp1"></script>
 <script src="driver-place-label.js?v=20261105place1"></script>

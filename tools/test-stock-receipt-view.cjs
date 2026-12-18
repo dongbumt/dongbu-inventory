@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),os=require('node:os');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const files=['stock-locations.js','stock-ledger.js','work-order-stock-groups.js','stock-receipt-view.js'];
+const files=['stock-locations.js','stock-ledger.js','receipt-expiry.js','work-order-stock-groups.js','stock-receipt-view.js'];
 const receipts=require('./pda-raw-receipt-fixture.cjs').map(row=>({...row,price:5300,amount:Math.round(row.weight*5300)}));
 const pure={};pure.window=pure;for(const file of files)vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),pure);
 const view=pure.window.DBMTStockReceiptView,ledger=pure.DBMTStockLedger;
@@ -84,7 +84,29 @@ assert(poolRows.every(row=>row.legacyReceiptIds?.length===2 && row.stockNote==='
 const undatedRaw=stock([{...laterRaw,date:''}])[0];
 assert.equal(view.displayDate(undatedRaw),'','A missing receipt date does not fall back to the raw manufacturing date');
 vm.runInNewContext(fs.readFileSync(path.join(root,'stock-report.js'),'utf8'),pure);
+const lot='900001234567';
+const dated=receipts.slice(0,2).map((row,i)=>({...row,lot,stockNote:'고객사 A',note:'입고 확인 / 소비기한: 2028-03-0'+(5-i)}));
+const datedOriginal=JSON.stringify(dated);
+const datedBundle=group(dated);
+assert.equal(datedBundle.length,1,'Dates alone must not split a PDA stock bundle');
+assert.equal(datedBundle[0].receiptExpiry,'2028-03-04');
+assert.equal(datedBundle[0].stockNote,'고객사 A');
+assert.equal(view.filterRows(datedBundle,{query:'2028-03-04'}).length,1);
+assert.equal(group([dated[0],{...dated[1],note:'입고 확인'}]).length,1,'A missing date does not change other note text');
+assert.equal(group([dated[0],{...dated[1],note:'다른 용도 / 소비기한: 2028-03-04'}]).length,2);
+assert.equal(group(dated.map(row=>({...row,lot:''}))).length,2,'Missing lot numbers do not share expiry');
+assert.equal(JSON.stringify(dated),datedOriginal);
+const sameLot=[...dated,transfer(dated[0]),{...laterRaw,lot,note:'소비기한: 2028-01-01'},
+  {...made,lot},transfer({...made,lot})];
+const shared=group(sameLot);
+assert.equal(shared.filter(row=>row.receiptExpiry==='2028-01-01').length,3,'Same lot across sites and raw products');
+assert(shared.filter(row=>row.product===made.product).every(row=>!row.receiptExpiry),'Factory products have their own expiry');
+const cutoff='2026-10-22';
+const prior=view.groupRows(ledger.rows(ledger.calculate(sameLot,{asOfDate:cutoff})),sameLot,cutoff);
+assert.equal(prior.filter(row=>row.receiptExpiry==='2028-03-04').length,2,'Later purchases must not affect an earlier view');
 for(const kind of ['stock','count']){
+  const datedReport=pure.window.DBMTStockReport.buildDocument({rows:datedBundle,kind});
+  assert.match(datedReport,/소비기한 2028-03-04/);assert.doesNotMatch(datedReport,/2028-03-05/);
   const report=pure.window.DBMTStockReport.buildDocument({rows:[remaining,...producedRows],kind});
   assert.match(report,/2218.48|2,218.48/);
   assert.match(report,/이력번호 \/ 입고\(생산\)일/);
@@ -322,6 +344,16 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     },made);
     assert.deepEqual(await quantities(summaries.filter({hasText:made.product})),['0.00','2']);
     console.log('PASS: separate sortable KG and box columns, including zero KG with boxes remaining');
+    await page.evaluate(seed=>{
+      userTransactions=seed;transactions=[...seed];invalidateStockMap();
+      document.getElementById('stock-filter-status').value='재고';
+      renderStock();exportStockCSV();
+    },dated);
+    assert.equal(await summaries.count(),1);
+    assert.equal(await summaries.locator('.stock-col-note time').innerText(),'2028-03-04');
+    assert.equal(await summaries.locator('.stock-note-edit').innerText(),'고객사 A');
+    assert.equal(await page.evaluate(()=>csvResult.rows[1].at(-1)),'고객사 A / 소비기한: 2028-03-04');
+    console.log('PASS: lot expiry on raw receipts, transfers, dated stock, A4 and CSV without changing stock notes');
     assert.deepEqual(errors,[]);
     console.log('PASS: desktop one row/details, exact-source adjustment and box baseline, date search, historical/permission locks, grouped CSV');
   }finally{await browser.close()}

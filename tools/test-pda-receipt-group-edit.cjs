@@ -37,7 +37,7 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
       document.body.append(template.content.querySelector('#txn-pda-detail-dialog'));
     },html);
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-    await page.addScriptTag({content:fs.readFileSync(path.join(root,'pda-transaction-summary.js'),'utf8')});
+    for(const file of ['receipt-expiry.js','pda-transaction-summary.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
     for(const file of ['stock-locations.js','stock-ledger.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
     await page.addScriptTag({content:`
       const originals=${JSON.stringify(seed)};

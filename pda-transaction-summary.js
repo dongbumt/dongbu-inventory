@@ -25,9 +25,18 @@
     });
     return value;
   }
-  function note(row){return row._pdaReceiptSummary?row._pdaReceiptNote:[...new Set([row.note,row._pdaStockNote??row.stockNote].map(value=>String(value||'').trim()).filter(Boolean))].join(' / ');}
+  function note(row){
+    const text=row._pdaReceiptSummary?row._pdaReceiptNote:[...new Set([row.note,row._pdaStockNote??row.stockNote].map(value=>String(value||'').trim()).filter(Boolean))].join(' / ');
+    return row._receiptExpiry ? global.DBMTReceiptExpiry.note(text,row._receiptExpiry) : text;
+  }
   function group(rows,locationForRow=row=>row.stockLocation||'가공장',sourceRows=rows){
     const groups=new Map(),result=[];
+    const expiry=global.DBMTReceiptExpiry;
+    const dates=expiry?.byLot(sourceRows);
+    function display(row){
+      const date=dates && row.type==='입고' && expiry.dateFor(dates,row.lot);
+      return date ? {...row,_receiptExpiry:date} : row;
+    }
     const notes=new Map();
     for(const row of sourceRows){
       if(!row.stockRowId||!['입고','생산입고'].includes(row.type))continue;
@@ -54,17 +63,19 @@
     }
     return result.map(row=>{
       if(row._pdaReceiptSummary){
-        if(row._pdaSummaryRows.length===1)return row._pdaSummaryRows[0];
+        if(row._pdaSummaryRows.length===1)return display(row._pdaSummaryRows[0]);
         // Mixed display metadata must not imply all receipts came from the first source.
         for(const field of ['origin','storage','brand','factoryNo','grade','packunit','stockLocation']){
           row[field]=[...new Set(row._pdaSummaryRows.map(item=>String(item[field]||'').trim()).filter(Boolean))].join(' / ');
         }
-        row._pdaReceiptNote=[...new Set(row._pdaSummaryRows.map(item=>note({...item,
-          _pdaStockNote:notes.has(String(item.stockRowId))?notes.get(String(item.stockRowId)):sourceNote(item)})).filter(Boolean))].join(' / ');
-        return row;
+        row._pdaReceiptNote=[...new Set(row._pdaSummaryRows.map(item=>{
+          const text=note({...item,_pdaStockNote:notes.has(String(item.stockRowId))?notes.get(String(item.stockRowId)):sourceNote(item)});
+          return dates && expiry.dateFor(dates,item.lot) ? expiry.withoutExpiry(text) : text;
+        }).filter(Boolean))].join(' / ');
+        return display(row);
       }
       return row._pdaSummaryRows?.length===1
-        ? (row._pdaStockNote?{...row._pdaSummaryRows[0],_pdaStockNote:row._pdaStockNote}:row._pdaSummaryRows[0]):row;
+        ? (row._pdaStockNote?{...row._pdaSummaryRows[0],_pdaStockNote:row._pdaStockNote}:row._pdaSummaryRows[0]):display(row);
     });
   }
   global.DBMTPdaTransactionSummary={group,isOutboundBox,isRawReceipt,boxCount,countBoxes,note};

@@ -4,7 +4,9 @@ const {chromium}=require('playwright');
 const repo=path.resolve(__dirname,'..'),artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-pda-summary-'));
 const index=fs.readFileSync(path.join(repo,'index.html'),'utf8');
 for(const match of index.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Script(match[1]);
-const pure={window:{}};vm.runInNewContext(fs.readFileSync(path.join(repo,'pda-transaction-summary.js'),'utf8'),pure);
+const pure={window:{}};
+vm.runInNewContext(fs.readFileSync(path.join(repo,'vendor/gs1-parser/BarcodeParser.min.js'),'utf8'),pure.window);
+for(const file of ['receipt-expiry.js','pda-transaction-summary.js'])vm.runInNewContext(fs.readFileSync(path.join(repo,file),'utf8'),pure);
 const group=rows=>pure.window.DBMTPdaTransactionSummary.group(rows);
 const rawReceipts=require('./pda-raw-receipt-fixture.cjs');
 const first={id:'tx_pda_01',date:'2026-10-20',type:'출고',trader:'동원홈푸드',traderId:'qa-partner',product:'돈사태(작업)',labelProductId:'qa-product',lot:'L12610134894030',origin:'국내산',storage:'냉동',packunit:'3KG',proddate:'2026-10-13',stockLocation:'가공장',stockRowId:'qa-stock',stockUnitPrice:5000,weight:12,boxCount:1,price:7500,amount:90000,note:'',_isUser:true,_pdaRequestId:'qa-batch',_pdaLabelId:'qa-label-01',_pdaCode:'DB2610201200-ABC120',_pdaAction:'ship'};
@@ -54,6 +56,45 @@ assert.equal(group([{...rawReceipts[0],amount:1},{...rawReceipts[1],amount:2}])[
 const mixedReceipt=group([rawReceipts[0],{...rawReceipts[1],stockLocation:'물류창고',note:'수기 메모',brand:'다른 브랜드'}])[0];
 assert.equal(mixedReceipt.stockLocation,'가공장 / 물류창고');assert.equal(mixedReceipt.brand,'SWIFT / 다른 브랜드');
 assert.equal(pure.window.DBMTPdaTransactionSummary.note(mixedReceipt),'수기 메모');
+// The earliest receipt for a LOT may belong to a different product or day.
+const datedPda=[
+  {...rawReceipts[0],note:'메모 A / 소비기한: 2028-05-15'},
+  {...rawReceipts[1],note:'소비기한: 2028-04-10 / 메모 B'}
+];
+const datedManual={id:'qa-manual',date:'2026-10-19',type:'입고',product:'QA 다른 품목',lot:datedPda[0].lot,
+  weight:12,boxCount:1,price:5000,amount:60000,note:'메모 C / 소비기한: 2028-03-01',meatwatchExpiryDate:'2028-03-01'};
+const datedSources=[...datedPda,datedManual,...['생산입고','출고','입고'].map((type,i)=>({
+  ...datedManual,type,id:'qa-unrelated-'+i,lot:type==='입고'?'QA-OTHER-LOT':datedManual.lot,
+  note:'소비기한: 2027-01-01',meatwatchExpiryDate:'2027-01-01',expdate:'2027-01-01'
+}))];
+const datedBefore=JSON.stringify(datedSources);
+const summaryApi=pure.window.DBMTPdaTransactionSummary;
+const expiry=pure.window.DBMTReceiptExpiry;
+const earliest=rows=>expiry.dateFor(expiry.byLot(rows),datedManual.lot);
+const scan=(ai,day)=>({barcode:'0109506000134352'+ai+day.slice(2).replaceAll('-','')+'3103005230',expdate:day});
+const scans=[scan('15','2027-01-01'),scan('17','2028-02-29'),scan('17','2028-03-05')];
+assert.equal(earliest([{...datedPda[0],_pdaRawBoxes:scans},datedManual]),'2028-02-29');
+assert.equal(earliest([{...datedPda[0],note:'',_pdaRawBoxes:[scans[0]]}]),'','Best before is not a use-by date');
+assert.equal(earliest([{...datedManual,note:'소비기한: 2028.04.01'}]),'2028-04-01','Manual correction supersedes stale lookup');
+assert.equal(earliest([{...datedManual,note:'소비기한: 2027-02-29',meatwatchExpiryDate:''}]),'');
+assert.equal(earliest([{...datedManual,deleted_at:'2026-10-20'},...datedPda]),'2028-04-10');
+assert.equal(expiry.byLot([{...datedManual,lot:'  '}]).size,0);
+function assertEarliest(note){
+  assert.deepEqual(note.match(/소비기한: \d{4}-\d\d-\d\d/g),['소비기한: 2028-03-01']);
+  assert.match(note,/메모 A/);
+}
+const [singleDated]=summaryApi.group([datedPda[0]],undefined,datedSources);
+assertEarliest(summaryApi.note(singleDated));
+assert.equal(singleDated.note,datedPda[0].note);
+const [groupedDated]=summaryApi.group(datedPda,undefined,datedSources);
+assertEarliest(summaryApi.note(groupedDated));
+assert.match(summaryApi.note(groupedDated),/메모 B/);
+assert.deepEqual(Array.from(groupedDated._pdaSummaryRows),datedPda);
+assert.equal(JSON.stringify(datedSources),datedBefore,'A LOT display date must not overwrite the receipt or box records');
+const noEarlierManual={...datedManual,note:'메모 C',meatwatchExpiryDate:''};
+const [plainDated]=summaryApi.group([noEarlierManual],undefined,[...datedPda,noEarlierManual]);
+assert.match(summaryApi.note(plainDated),/소비기한: 2028-04-10/,'A manual receipt also uses earlier PDA dates for the same LOT');
+console.log('PASS: filtered single, grouped PDA and manual receipts share the earliest LOT date without changing the originals');
 console.log('PASS: exact weight/box/amount totals, identity boundaries, manual/receipt isolation, original row preservation and per-box rounding');
 const names=['localDateString','htmlEscape','jsArg','parseOptionalBoxCount','boxCountDisplay','normalizeStockLocation','getTxnStockLocation','transactionDisplayRows','findPdaTransactionSummary','renderTransactions','openPdaTransactionDetails','closePdaTransactionDetails','renderPdaTransactionDetails','updateTxnPrice','exportTransactionsCSV','printFilteredTransactions'];
 names.push('parseTransactionUnitPrice');
@@ -91,7 +132,7 @@ const server=http.createServer((req,res)=>{
       window.openA4ListPrint=(title,filters,count,table)=>{window.__print={title,filters,count,table};};
     });
     page.on('pageerror',error=>errors.push(error.message));await page.goto(base+'fixture.html');
-    for(const file of ['stock-locations.js','pda-transaction-summary.js','label-layout.js'])await page.addScriptTag({url:assets+file});
+    for(const file of ['stock-locations.js','vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js','pda-transaction-summary.js','label-layout.js'])await page.addScriptTag({url:assets+file});
     await page.addScriptTag({content:`
       var userTransactions=[],transactions=[],EXCEL_TRANSACTIONS=[],pdaTransactionDetailIds=[],today='2026-10-20',STOCK_LOCATION_DEFAULT='가공장',SUPABASE_ENABLED_KEY='qa_enabled';
       const transactionPricePendingIds=new Set();
@@ -272,6 +313,30 @@ const server=http.createServer((req,res)=>{
     await page.evaluate(()=>{__fail=false;});await page.locator('#t-body').getByRole('button',{name:'삭제',exact:true}).click();
     await page.waitForFunction(()=>!userTransactions.length);
     assert.deepEqual((await page.evaluate(()=>__saves.at(-1).deleted)).sort(),rawReceipts.map(row=>row.id).sort());
+    await page.evaluate(async rows=>{
+      userTransactions=rows;transactions=[...rows];
+      document.getElementById('t-search-date').value='2026-10-20';
+      document.getElementById('t-filter-type').value='입고';
+      await runTransactionSearch();
+    },datedSources);
+    assert.equal(await page.locator('#t-body tr').count(),1);
+    const displayedNote=await page.locator('#t-body .txn-col-note').textContent();
+    assertEarliest(displayedNote);
+    await page.locator('#p-transactions').getByRole('button',{name:'인쇄',exact:true}).click();
+    assert.equal(await page.evaluate(()=>new DOMParser().parseFromString(__print.table,'text/html').querySelector('tbody tr td:last-child').textContent),displayedNote);
+    await page.locator('#p-transactions').getByRole('button',{name:'CSV 저장',exact:true}).click();
+    // CSV uses ascending dates and can list the original memos in another order.
+    const csvNote=await page.evaluate(()=>__csv.rows.find(row=>row[0]==='2026-10-20')[11]);
+    assertEarliest(csvNote);assert.match(csvNote,/메모 B/);
+    assert.equal(await page.evaluate(()=>JSON.stringify(userTransactions)),datedBefore);
+    await page.evaluate(boxes=>{
+      userTransactions[0]._pdaRawBoxes=boxes;
+      renderTransactions();
+    },scans);
+    await page.locator('#t-body').getByRole('button',{name:'박스별',exact:true}).click();
+    assert.match(await page.locator('#txn-pda-detail-summary').innerText(),/공통 소비기한 2028-02-29/);
+    assert.match(await page.locator('#txn-pda-detail-body').innerText(),/품질유지기한 2027-01-01/);
+    assert.match(await page.locator('#txn-pda-detail-body').innerText(),/소비기한 2028-03-05/);
     assert.deepEqual(errors,[]);console.log('PASS: today/date/range/all/keyword queries; product/raw outbound totals; 101-box raw receipt summary and manufacturing/barcode preservation; atomic price/delete success/failure, print/CSV, permissions and narrow dialog');console.log('Artifacts: '+artifacts);
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;server.close();});

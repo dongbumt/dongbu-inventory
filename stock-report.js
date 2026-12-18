@@ -27,7 +27,7 @@
       <td class="center">${i + 1}</td><td>${cell(root.DBMTStockLocations.label(row.stockLocation))}</td>
       <td><strong>${cell(row.product)}</strong>${row.packunit ? `<span class="detail">${escapeHtml(row.packunit)}</span>` : ''}${row.stockNote ? `<span class="detail">비고: ${escapeHtml(row.stockNote)}</span>` : ''}${row._inventoryStockRows ? '<span class="detail">PDA 입고묶음</span>' : ''}</td>
       <td>${cell(row.brand)}<span class="detail">${cell(row.grade)}</span></td>
-      <td>${cell(row.lot)}${date ? `<span class="detail">${cell(date)}</span>` : ''}</td><td>${cell(row.origin)}</td>
+      <td>${cell(row.lot)}${date ? `<span class="detail">${cell(date)}</span>` : ''}${row.receiptExpiry ? `<div class="expiry">소비기한 ${cell(row.receiptExpiry)}</div>` : ''}</td><td>${cell(row.origin)}</td>
       ${countSheet ? `<td class="number">${qty(row.total_adjust)}</td>
       <td class="number"><strong>${qty(row.stock)}</strong></td>
       <td class="write-cell" aria-label="실재고 기입란"></td><td class="write-cell" aria-label="차이 기입란"></td>` : `
@@ -63,7 +63,8 @@
   thead { display:table-header-group; }
   .number { text-align:right; font-variant-numeric:tabular-nums; }
   .center { text-align:center; }
-  .detail { display:inline; margin-left:1mm; font-size:.85em; color:#444; }
+  .detail,.expiry { font-size:.85em; color:#444; }
+  .detail { display:inline; margin-left:1mm; }
   .count-sheet .write-cell { height:10mm; }
   .warning { margin:2mm 0; font-weight:700; overflow-wrap:anywhere; }
   footer { margin-top:3mm; padding-top:2mm; border-top:1px solid #999; color:#444; overflow-wrap:anywhere; }
