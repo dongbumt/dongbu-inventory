@@ -239,8 +239,12 @@
   #stock-table .stock-receipt-table th{position:static;background:#eee;}
   #stock-table .stock-receipt-actions{width:1%;white-space:nowrap;}
   #stock-table .stock-receipt-actions .btn{min-height:24px;padding:3px 6px;font-size:11px;}
-  #stock-adjust-modes:not([hidden]){display:flex;gap:6px;margin:12px 0;}
-  #stock-adjust-modal section>.form-group{margin-bottom:10px;}
+  #stock-adjust-modal .form-group{min-width:0;}
+  #stock-adjust-modal section input:not([type=date]){text-align:right;}
+  #stock-adjust-modal section input[readonly]{background:#f8f9fa;}
+  #stock-adjust-modal section input[id$="-diff"]{background:#fffbe6;font-weight:700;}
+  #stock-weight-panel{border-top:1px solid var(--border);padding-top:12px;}
+  #stock-box-panel p{font-size:12px;line-height:1.5;color:#526273;margin:0 0 12px;}
 
   #p-submaterials .form-group{min-width:0;}
   #p-submaterials table{font-size:11px;}

@@ -101,8 +101,8 @@ const names=['localDateString','normProdDate','priceKey','priceProductKey','same
   'stockLedgerDateKey','parseOptionalBoxCount','boxCountDisplay','getStockMap','invalidateStockMap','htmlEscape','jsArg',
   'stockCanAdjustCurrent','stockTableColspan','setStockExportEnabled','getStockQueryFilters','stockQueryDescription','renderStock',
   'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','stockPersonalCan','applyStockPermissionState',
-  'closeStockAdjust','openStockAdjust','showStockAdjustMode','calcStockAdjustDiff','saveStockAdjust',
-  'saveStockBoxBaseline','getStockExportSnapshot','exportStockCSV','stockSort'];
+  'closeStockAdjust','openStockAdjust','updateStockAdjustPermissions','calcStockAdjustDiff','saveStockAdjust',
+  'getStockExportSnapshot','exportStockCSV','stockSort'];
 const functions=names.map(name=>{const found=html.match(new RegExp('(?:async )?function '+name+'\\([^]*?\\n\\}'));assert(found,name);return found[0]}).join('\n');
 const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
 (async()=>{
@@ -123,12 +123,21 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
       let canEdit=true,canView=true,canSetBoxes=true,writes=[],messages=[],csvResult=null;
       let transactionWritePending=0,productionWritePending=0,inventoryRefreshPromise=null,labelProductionRefreshPromise=null;
       let _editTxnId=null,_editProdId=null,noteWrites=[],rejectNote=false;
+      let countCalls=[],rejectCount=false;
       const STOCK_LOCATION_DEFAULT='가공장',DBMTAuth={isPersonal:()=>true,can:(section,action)=>section==='transactions'?canSetBoxes:action==='view'?canView:canEdit,getSessionToken:()=> 'fictional-session'};
       const toast=value=>messages.push(value),refreshStockLocationFilter=()=>{},activePageId=()=> 'p-stock';
       const normalizeLabelProductTaxType=value=>value,markLocalCoreChanged=()=>invalidateStockMap(),safeLocalStorageSet=()=>{};
       const makeAppId=prefix=>prefix+'-fictional-'+writes.length,downloadCSV=(rows,name)=>{csvResult={rows,name}},renderTransactions=()=>{};
       const saveTransactionRows=async record=>{writes.push(structuredClone(record));invalidateStockMap()};
       const sbRpc=async(name,args)=>{
+        if(name==='dbmt_erp_save_stock_count_checked'){
+          countCalls.push(structuredClone(args));
+          if(rejectCount)return {ok:false,message:'실사 저장 실패'};
+          const {id,date,product,lot,origin,packunit,proddate,stockLocation,stockRowId,stockArrivalDate,sourceStockKey,stockUnitPrice,price}=args.p_record;
+          const boxTransaction={id:'qa-box-'+id,date,product,lot,origin,packunit,proddate,stockLocation,stockRowId,
+            stockArrivalDate,sourceStockKey,stockUnitPrice,price,type:'박스기준',weight:0,amount:0,boxCountAfter:args.p_box_count};
+          return {ok:true,transaction:args.p_record,boxTransaction};
+        }
         if(name==='dbmt_erp_save_stock_note'){
           noteWrites.push(structuredClone(args));
           if(rejectNote)throw Error('다른 사용자가 비고를 수정했습니다.');
@@ -161,29 +170,24 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     assert.equal(await page.locator('#stock-adj-proddate').inputValue(),receipts[0].proddate);
     assert.equal(await page.locator('#stock-adj-proddate-view').inputValue(),receiptDate);
     assert(await page.locator('#stock-weight-panel').isVisible());
-    assert(await page.locator('#stock-box-panel').isHidden());
-    await page.locator('#stock-mode-box').click();
-    await page.locator('#stock-box-actual').fill('4');
-    await page.locator('#stock-mode-weight').click();
-    await page.locator('#stock-adj-actual').fill('300');await page.locator('#stock-adjust-save').click();
+    assert(await page.locator('#stock-box-panel').isVisible());
+    const boxes=page.locator('#stock-box-actual'),weight=page.locator('#stock-adj-actual'),save=page.locator('#stock-adjust-save');
+    await weight.fill('300');await save.click();
     await page.waitForFunction(()=>writes.length===1&&stockQuerySnapshot.rows[0].stock===2275.60);
     const write=await page.evaluate(()=>writes[0]);assert.equal(write.stockRowId,receipts[0].stockRowId);assert.equal(write.weight,-38.33);
     assert.equal(write.proddate,receipts[0].proddate);
-    assert.equal(write.type,'재고조정');assert.equal(write.boxCountAfter,undefined,'Weight save must ignore an unsubmitted box count');
+    assert.equal(write.type,'재고조정');assert.equal(write.boxCountAfter,undefined);
+    assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stockBoxes),101,'Blank box input keeps the original count');
     await groupAction.click();
     await manageReceipt.click();
-    await page.locator('#stock-adj-actual').fill('1');
-    await page.locator('#stock-mode-box').click();
-    assert(await page.locator('#stock-weight-panel').isHidden());
-    assert(await page.locator('#stock-box-panel').isVisible());
-    assert.equal(await page.locator('#stock-box-actual').inputValue(),'','Do not carry prior box drafts into a reopened dialog');
-    await page.locator('#stock-box-actual').fill('12');await page.locator('#stock-box-save').click();
+    assert.equal(await boxes.inputValue(),'');
+    await boxes.fill('12');await save.click();
     await page.waitForFunction(()=>writes.length===2);
     const boxWrite=await page.evaluate(()=>writes[1]);
     assert.equal(boxWrite.type,'박스기준');assert.equal(boxWrite.weight,0);assert.equal(boxWrite.boxCountAfter,12);
     assert.equal(boxWrite.stockRowId,receipts[0].stockRowId);assert.equal(boxWrite.proddate,receipts[0].proddate);
     assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stockBoxes),99);
-    assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stock),2275.60,'Box baseline must ignore an unsubmitted weight');
+    assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stock),2275.60,'Box-only saves preserve stock weight');
     await page.evaluate(()=>exportStockCSV());
     const csv=await page.evaluate(()=>csvResult);assert.equal(csv.rows.length,2);assert.equal(csv.rows[1][13],'2275.60');assert.equal(csv.rows[1][14],'99');
     assert.equal(csv.rows[0][7],'입고(생산)일');assert.equal(csv.rows[1][7],receiptDate);
@@ -199,7 +203,7 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     assert.equal(await page.getByRole('button',{name:'입고묶음 상세',exact:true}).count(),1);
     await page.evaluate(added=>{
       userTransactions.push(...added);invalidateStockMap();canEdit=true;renderStock();
-    },[made,{...laterRaw,boxCount:null}]);
+    },[made,{...laterRaw,weight:80,boxCount:null}]);
     const dateCells=page.locator('#stock-body>tr:not(.stock-receipt-details)>td:nth-child(6)');
     await dateHeading.click();
     assert.deepEqual(await dateCells.allTextContents(),[receiptDate,made.date,laterRaw.date]);
@@ -220,21 +224,59 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await ordinaryActions.last().click();
     assert.equal(await page.locator('#stock-adj-proddate-view').inputValue(),made.date);
     assert(await page.locator('#stock-weight-panel').isVisible());
-    assert(await page.locator('#stock-mode-box').isHidden()||await page.locator('#stock-mode-box').isDisabled());
-    await page.evaluate(()=>showStockAdjustMode('box'));
-    assert(await page.locator('#stock-box-panel').isHidden(),'Box mode requires transaction creation permission');
-    await page.evaluate(()=>saveStockBoxBaseline());
+    assert(await page.locator('#stock-box-panel').isHidden(),'Changing boxes requires transaction creation permission');
+    await page.evaluate(()=>{document.getElementById('stock-box-actual').value='8';return saveStockAdjust()});
     assert.equal(await page.evaluate(()=>writes.length),2,'Direct save must also honor box permissions');
     await page.evaluate(()=>{closeStockAdjust();canSetBoxes=true});
-    await summaries.filter({hasText:laterRaw.product}).getByRole('button',{name:'재고정리',exact:true}).click();
-    await page.locator('#stock-mode-box').click();
+    const rawRow=summaries.filter({hasText:laterRaw.product}),manageRaw=rawRow.getByRole('button',{name:'재고정리',exact:true});
+    await manageRaw.click();
     assert.equal(await page.locator('#stock-box-current').inputValue(),'미기록');
-    await page.locator('#stock-box-actual').fill('0');
-    await page.locator('#stock-box-save').click();
+    assert.equal(await boxes.inputValue(),'','Reopening must clear the previous box input');
+    await boxes.fill('0');await save.click();
     await page.waitForFunction(()=>writes.length===3);
     const baseline=await page.evaluate(()=>writes[2]);
     assert.equal(baseline.stockRowId,laterRaw.stockRowId);assert.equal(baseline.boxCountAfter,0);
-    assert.match(await summaries.filter({hasText:laterRaw.product}).innerText(),/0 박스/);
+    assert.match(await rawRow.innerText(),/0 박스/);
+    await manageRaw.click();
+    await boxes.fill('8');await save.click();
+    assert.equal(await page.evaluate(()=>writes[3].boxCountAfter),8);
+    assert.match(await rawRow.innerText(),/80\.00\s*8 박스/);
+
+    await page.evaluate(()=>{
+      window.DBMTInventorySync={current:()=> 'qa-rev',state:()=> 'ready'};
+      rejectCount=true;
+    });
+    await manageRaw.click();
+    await weight.fill('70');
+    await page.locator('#stock-adj-note').fill('공동 실사');
+    const beforeCount=await page.evaluate(()=>userTransactions.length);
+    for(const invalid of ['-1','1.5']){
+      await boxes.fill(invalid);await save.click();
+      assert(await save.isVisible());
+      assert.equal(await page.evaluate(()=>countCalls.length),0,'Invalid boxes prevent either change');
+    }
+    await boxes.fill('7');
+    await page.locator('#stock-adjust-modal .edit-modal').screenshot({path:path.join(artifacts,'combined-count.png')});
+    await save.click();
+    assert.equal(await page.evaluate(()=>countCalls.length),1);
+    assert.equal(await page.evaluate(()=>userTransactions.length),beforeCount,'A rejected combined save adds neither row locally');
+    assert.equal(await weight.inputValue(),'70');assert.equal(await boxes.inputValue(),'7');
+    assert.match(await rawRow.innerText(),/80\.00\s*8 박스/);
+    await page.evaluate(()=>rejectCount=false);
+    await save.click();
+    await page.locator('#stock-adjust-modal').waitFor({state:'hidden'});
+    const result=await page.evaluate(()=>({calls:countCalls,singleWrites:writes.length,rows:userTransactions.slice(-2)}));
+    assert.equal(result.singleWrites,4,'Combined save must not issue separate writes');
+    assert.equal(result.calls.length,2,'One combined RPC per save attempt');
+    const request=result.calls.at(-1);
+    assert.equal(request.p_revision,'qa-rev');
+    assert.equal(request.p_record.stockRowId,laterRaw.stockRowId);assert.equal(request.p_record.weight,-10);
+    assert.equal(request.p_box_count,7);
+    assert.match(request.p_record.note,/공동 실사/);assert.match(request.p_box_note,/공동 실사/);
+    assert.deepEqual(result.rows.map(t=>t.type),['재고조정','박스기준']);
+    assert.match(await rawRow.innerText(),/70\.00\s*7 박스/);
+    await page.evaluate(()=>{delete window.DBMTInventorySync;});
+    console.log('PASS: simultaneous weight and box controls, unknown to zero to eight boxes, validation, failed save and atomic retry');
     const noteDialog=page.locator('#stock-note-modal'),noteField=noteDialog.locator('input');
     const noteSave=noteDialog.getByRole('button',{name:'저장',exact:true});
     const noteButton=product=>summaries.filter({hasText:product}).locator('.stock-note-edit');

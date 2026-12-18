@@ -18,7 +18,7 @@ const functions = ['stock-locations.js','stock-ledger.js','work-order-stock-grou
   'stockCanAdjustCurrent','stockTableColspan','setStockExportEnabled','getStockQueryFilters','stockQueryDescription',
   'showStockQueryState','markStockSearchPending','runStockSearch','resetStockAsOfDate','renderStock',
   'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','openStockDocuments',
-  'stockPersonalCan','applyStockPermissionState','closeStockAdjust','openStockAdjust','showStockAdjustMode','saveStockAdjust',
+  'stockPersonalCan','applyStockPermissionState','closeStockAdjust','openStockAdjust','updateStockAdjustPermissions','saveStockAdjust',
   'getStockExportSnapshot','printStockReport','printStockCountSheet','exportStockCSV','stockSort'
 ].map(name => {
   const match = html.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`));

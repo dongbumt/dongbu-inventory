@@ -327,8 +327,7 @@ async function testTransactionFlows(page, artifacts) {
     'parseTransactionUnitPrice', 'selectTxnStock', 'addTransaction', 'addBulkOutboundRow', 'addBulkOutboundRows', 'clearBulkOutbound',
     'selectBulkOutboundStock', 'refreshBulkOutboundPrice', 'updateBulkOutboundAmount',
     'outboundStockSnapshot', 'bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
-    'openStockAdjust', 'closeStockAdjust', 'calcStockAdjustDiff', 'saveStockAdjust',
-    'showStockAdjustMode', 'saveStockBoxBaseline'
+    'openStockAdjust', 'closeStockAdjust', 'updateStockAdjustPermissions', 'calcStockAdjustDiff', 'saveStockAdjust'
   ];
   await page.addScriptTag({content: `
     var _editTxnId=null, bulkOutboundStockOptionsCacheMap=null, bulkOutboundStockOptionsCacheRows=null;
@@ -444,16 +443,17 @@ async function testTransactionFlows(page, artifacts) {
   assert.equal(adjusted.calls[0].body.p_record.stockRowId, 'action-A');
   assert.equal(adjusted.calls[0].body.p_record.stockNote, '삼성 / 3mm');
   assert.equal(adjusted.calls[0].body.p_record.weight, -2);
-  assert.equal(adjusted.rows.find(item => item.stockRowId === 'action-A').stock, 8);
+  const adjustedStock=adjusted.rows.find(item => item.stockRowId === 'action-A');
+  assert.equal(adjustedStock.stock, 8);
+  assert.equal(adjustedStock.stockBoxes, 1, 'Weight-only stock corrections preserve the recorded count');
   assert.equal(adjusted.rows.find(item => item.stockRowId === 'action-B' && item.stockLocation === '가공장').stock, 50);
   await page.evaluate(() => {
     const stock=Object.values(getStockMap()).find(item=>item.stockRowId==='action-A');
     openStockAdjust(stock.product, stock.lot, stock.origin, stock.price, stock.stock, stock.proddate,
       stock.packunit, stock.stockLocation, stock.stockRowId, stock.stockNote, stock.proddate, stock.stockBoxes);
-    showStockAdjustMode('box');
     document.getElementById('stock-box-actual').value='4';
   });
-  await page.evaluate(() => saveStockBoxBaseline());
+  await page.evaluate(() => saveStockAdjust());
   assert.equal(await page.evaluate(() => Object.values(getStockMap()).find(item=>item.stockRowId==='action-A').stockBoxes),4);
   assert.equal(await page.evaluate(() => savedTransactionCalls.at(-1).boxCountAfter),4);
   const dongbu='물류창고(동부축산)';

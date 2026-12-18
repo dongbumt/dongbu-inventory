@@ -70,7 +70,10 @@ async function main(){
         // Background catalog refresh is unrelated to moving the selected stock.
         window.DBMTProductCatalog = undefined;
         window.sbRpc = async (name,body)=>{
-          if(name==='dbmt_erp_save_transactions'){
+          if(name==='dbmt_erp_check_inventory_changes'){
+            return {ok:true,revision:'1',unchanged:false,transactions:structuredClone(userTransactions),prod:[]};
+          }
+          if(name==='dbmt_erp_save_transactions_checked'){
             fixture.edits=structuredClone(body.p_rows);
             return {ok:true};
           }
@@ -89,7 +92,9 @@ async function main(){
           const rows=fixture.committed.get(body.p_request_id);
           return {ok:true,transactions:rows.length,rows:structuredClone(rows),alreadySaved};
         };
+        DBMTInventorySync.start({inventoryRevision:'1',transactions:userTransactions,prod:[]});
       },{seed:receipts,previous});
+      await page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
     }
     await loadFixture();
 
