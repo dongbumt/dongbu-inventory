@@ -235,8 +235,10 @@
   #stock-table .stock-location-badge{display:inline-block;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;font-size:9px;color:#4f5965;border:1px solid #d7dce2;border-radius:4px;padding:1px 4px;background:#f6f7f8;}
   #stock-table .stock-col-note{width:100px;max-width:120px;white-space:normal;overflow-wrap:anywhere;}
   #stock-table td.stock-col-note{color:#444;}
-  #stock-table .stock-note-edit{display:block;width:100%;min-height:24px;padding:2px 0;border:0;background:none;text-align:left;white-space:normal;overflow-wrap:anywhere;font:inherit;color:#275b85;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer;}
-  #stock-table .stock-note-edit:hover,#stock-table .stock-note-edit:focus-visible{text-decoration-style:solid;}
+  #stock-table .stock-note-edit,#stock-table .stock-documents-btn{display:block;width:100%;min-height:24px;padding:2px 0;border:0;background:none;text-align:left;font:inherit;color:#275b85;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer;}
+  #stock-table .stock-note-edit{white-space:normal;overflow-wrap:anywhere;}
+  #stock-table .stock-documents-btn{white-space:nowrap;}
+  #stock-table :is(.stock-note-edit,.stock-documents-btn):is(:hover,:focus-visible){text-decoration-style:solid;}
   #stock-note-modal{margin:auto;border:0;max-width:460px;}
   #stock-note-modal::backdrop{background:rgba(0,0,0,.4);}
   #stock-note-controls{border:0;padding:0;margin:0;min-width:0;}
@@ -245,8 +247,8 @@
   #stock-note-error:empty{display:none;}
   #stock-table .stock-col-manage{width:1%;padding-left:4px;padding-right:4px;text-align:center;white-space:nowrap;position:sticky;right:0;z-index:1;background:#fff;}
   #stock-table th.stock-col-manage{z-index:11;background:var(--gray-lt);}
-  #stock-table .stock-row-actions{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;}
-  #stock-table .stock-row-actions .btn{flex:none;justify-content:center;min-width:36px;min-height:24px;padding:3px 6px;font-size:11px;line-height:1.2;}
+  @media(max-width:600px){#stock-table .stock-col-manage{right:auto;}}
+  #stock-table .stock-col-manage .btn{justify-content:center;min-width:36px;min-height:24px;padding:3px 6px;font-size:11px;line-height:1.2;}
   #stock-table .stock-adjust-btn{min-width:32px;padding:3px 5px;border-radius:5px;background:#3440a0;color:#fff;font-size:10px;}
   #stock-table .stock-receipt-toggle{display:block;margin:4px 0 0;padding:1px 5px;border:1px solid #d7dce2;border-radius:4px;background:#f6f7f8;color:#555;font-size:10px;cursor:pointer;}
   #stock-table .stock-receipt-details[hidden]{display:none;}

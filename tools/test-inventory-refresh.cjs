@@ -80,7 +80,7 @@ const server=http.createServer((req,res)=>{
     await page.evaluate(()=>{show('p-stock');document.getElementById('stock-search').value='목전지';document.getElementById('stock-location-filter').value='가공장';document.getElementById('stock-as-of-date').value='2026-11-11';control.remote=[seed,{...incoming,weight:340}];_stockMapCache=DBMTStockLedger.calculate([seed]);});
     await page.getByRole('button',{name:'재고현황 새로고침',exact:true}).click();await page.waitForFunction(()=>inventoryRefreshPromise===null);
     assert.equal(await page.locator('#stock-body tr').count(),1,await page.evaluate(()=>messages.at(-1)));assert.match(await page.locator('#stock-body').textContent(),/목전지/);
-    assert.deepEqual((await page.locator('#stock-body td').allTextContents()).slice(11,13),['340.00','20']);
+    assert.deepEqual((await page.locator('#stock-body td').allTextContents()).slice(11,13),['20','340.00']);
     assert.equal(await page.locator('#stock-as-of-date').inputValue(),'2026-11-11');assert.equal(await page.locator('#stock-search').inputValue(),'목전지');assert.equal(await page.locator('#stock-location-filter').inputValue(),'가공장');
     await page.locator('#p-stock .section-header').screenshot({path:path.join(artifacts,'stock-refresh.png')});
     const productionFields={'prod-filter-from':'2026-11-10','prod-filter-to':'2026-11-12','prod-filter-product':'가상 생산품','prod-filter-lot':'QA-PROD','prod-date':'2026-11-13','prod-job-no':'9','prod-note':'저장하지 않은 생산일보'};

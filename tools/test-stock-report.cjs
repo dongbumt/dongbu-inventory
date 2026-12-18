@@ -222,27 +222,29 @@ async function testStockDocuments(page){
   });
   await page.locator('#stock-search').fill('');
   await page.locator('#stock-search-btn').click();
-  const buttons=page.locator('#stock-body > tr > td:last-child .stock-documents-btn');
+  const buttons=page.locator('#stock-body > tr > td:nth-child(6) .stock-documents-btn');
   await buttons.first().waitFor();
-  assert.equal(await buttons.count(),5);
-  assert(await page.locator('#stock-manage-head').isVisible());
+  assert.equal(await buttons.count(),4);
+  assert(await page.locator('#stock-manage-head').isHidden());
+  assert.equal(await page.locator('#stock-body .stock-col-manage').count(),0);
+  assert.equal(await page.locator('#stock-body').getByRole('button',{name:'조회',exact:true}).count(),0);
   assert.equal(await page.locator('#stock-body .stock-adjust-btn').count(),0);
-  const open=product=>page.locator('#stock-body > tr').filter({hasText:product}).getByRole('button',{name:'조회',exact:true}).click();
+  const lotButton=lot=>page.locator('#stock-body').getByRole('button',{name:lot,exact:true});
   const dialog=page.locator('#stock-documents-modal');
   const records=dialog.locator('#stock-documents-body tr');
   const close=()=>dialog.locator('#stock-documents-close').click();
 
-  await open('가상 수입육');
+  await lotButton('801000000001').click();
   await records.getByText('BL-TWO',{exact:true}).waitFor();
   assert((await dialog.locator('#stock-documents-context').innerText()).includes('801000000001'));
   assert.deepEqual(await records.evaluateAll(rows=>rows.map(row=>[...row.cells].map(cell=>cell.innerText))),
     [['BL-ONE','2026-04-16'],['BL-TWO','2026-03-07']]);
   await close();
-  await open('늦은 응답');
+  await lotButton('801000000002').click();
   await page.waitForFunction(()=>!!window.releaseDocument);
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
-  await open('가상 국내육');
+  await lotButton('L02610011234001').press('Enter');
   await records.getByText('CERT-FIRST',{exact:true}).waitFor();
   await page.evaluate(()=>releaseDocument());
   assert.equal(await records.count(),1);
@@ -250,13 +252,13 @@ async function testStockDocuments(page){
   assert.match(await records.locator('td').nth(1).innerText(),/^[—-]$/);
   assert.doesNotMatch(await dialog.innerText(),/OLD-BL|CERT-SECOND|2026-05-09/);
   await close();
-  await open('빈 결과');
+  await lotButton('801000000003').click();
   await dialog.locator('#stock-documents-status').getByText(/없/).waitFor();
   assert.equal(await records.count(),0);
   await close();
-  await open('번호 없음');
-  assert.match(await dialog.locator('#stock-documents-status').innerText(),/이력번호/);
-  await close();
+  const missing=page.locator('#stock-body > tr').filter({hasText:'번호 없음'}).locator('td').nth(5);
+  assert.equal(await missing.innerText(),'-');
+  assert.equal(await missing.locator('button').count(),0);
   const calls=await page.evaluate(()=>window.documentCalls);
   assert.deepEqual(calls.map(call=>[call.endpoint,call.traceNo]),[
     ['meatwatch-lookup','801000000001'],['meatwatch-lookup','801000000002'],
