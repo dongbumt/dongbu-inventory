@@ -73,7 +73,40 @@ const root=path.resolve(__dirname,'..'),artifacts=fs.mkdtempSync(path.join(os.tm
     await scan(raw2);await scan(raw);await submit();await wait('재고이동 완료');
     assert.deepEqual(writes.at(-1).p_items.map(i=>i.sourceId),['src2','src1']);
     await page.click('.pda-operations a');await page.waitForURL(/pda-work.html/);
-    await page.locator('#operations').waitFor();assert.deepEqual(errors,[]);
+    await page.locator('#operations').waitFor();
+    const layout=()=>page.evaluate(()=>{
+      const rect=el=>{
+        const {x,y,width,height}=el.getBoundingClientRect();
+        return [x,y,width,height];
+      };
+      const tabs=[...document.querySelectorAll('#operations :is(a,span)')];
+      return {
+        shell:[...document.querySelectorAll('.pda-header,.brand,.header-actions,.header-actions button,#operations')].map(rect),
+        logo:document.querySelector('.brand img').naturalWidth,
+        buttons:tabs.map(el=>[el.textContent,rect(el),getComputedStyle(el).fontSize]),
+        active:tabs.findIndex(el=>el.matches('[aria-current],input:checked+span')),
+        overflow:document.documentElement.scrollWidth>innerWidth
+      };
+    });
+    for(const [width,height] of [[320,533],[390,844],[788,1020]]){
+      await page.setViewportSize({width,height});
+      let baseline;
+      for(const [i,url] of ['pda.html','pda-raw.html?mode=outbound','pda-raw.html?mode=transfer','pda-work.html','pda-raw.html'].entries()){
+        await page.goto('http://localhost/'+url);
+        await page.locator(i===3?'#home':'#workspace').waitFor();
+        const {active,overflow,...header}=await layout();
+        assert.equal(active,i%4);assert(!overflow);assert(header.logo>0);
+        baseline??=header;
+        assert.deepEqual(header,baseline,'PDA header and tab layout: '+width+' '+url);
+        await page.screenshot({path:path.join(artifacts,width+'-'+i+'.png')});
+        if(i===3){
+          await page.click('#draft');await page.locator('#scan:focus').waitFor();
+          await page.screenshot({path:path.join(artifacts,width+'-scan.png')});
+          assert.deepEqual(await layout(),{...baseline,active:3,overflow:false});
+        }
+      }
+    }
+    assert.deepEqual(errors,[]);
     console.log('PASS: 320px navigation, product + manual/SM raw shipment, duplicate, atomic retry, multi-source movement, rejection and history',artifacts);
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

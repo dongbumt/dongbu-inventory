@@ -43,7 +43,7 @@
     const transfer=state.mode==='transfer';
     $('items').innerHTML=state.items.map((item,index)=>`<li><div class="scan-product">${esc(item.product)}</div><strong class="scan-weight">${kg(item.weight)} KG</strong><div class="scan-meta"><span class="scan-action">${action(item)}</span> · ${esc(item.origin)} · ${esc(item.storage)}<br>LOT ${esc(item.lot)} · 소비기한 ${esc(item.expdate)}</div><div class="scan-code">${esc(item.code)}</div><button class="scan-remove" type="button" data-remove="${index}" aria-label="${esc(item.product)} 목록에서 제외" title="목록에서 제외" ${busy?'disabled':''}>×</button></li>`).join('');
     $('item-count').textContent=state.items.length;
-    $('total').textContent=`${state.items.length}개 · ${kg(state.items.reduce((sum,item)=>sum+Number(item.weight),0))} KG`;
+    $('total').textContent=`${state.items.length}박스 · ${kg(state.items.reduce((sum,item)=>sum+Number(item.weight),0))} KG`;
     $('save-detail').textContent=state.pending?'저장 응답 확인 필요':state.scanning?'바코드 조회 중':'';
     $('save').textContent=state.saving?'저장 확인 중':state.pending?'같은 요청 재시도':transfer?'재고이동 확인':state.mode==='outbound'?'출고 확인':'입고 확인';
     $('save').disabled=!state.canSave||busy&&!state.pending||state.saving||!state.items.length||!navigator.onLine;
@@ -63,7 +63,7 @@
     DBMTPdaTransferRoutes.showLocations($('location'),data.locations||[]);$('location').value=factory;
     direction.select(factory,warehouse);renderPartners();
     $('work-date').value=today();$('work-date').max=today();
-    $('login-form').hidden=true;$('workspace').hidden=false;$('save-bar').hidden=false;$('history-open').hidden=false;$('logout').hidden=false;
+    $('login-form').hidden=true;$('operations').hidden=$('workspace').hidden=$('save-bar').hidden=$('history-open').hidden=$('logout').hidden=false;
     $('user-name').textContent=state.user.displayName||state.user.loginId;
     try{
       const saved=JSON.parse(storage.get(PENDING+'_'+state.user.id)||'null');
@@ -94,14 +94,15 @@
     if(!state.pending&&state.items.length&&!confirm('저장하지 않은 스캔 목록을 비우고 로그아웃할까요?'))return;
     try{await rpc('dbmt_erp_logout',{p_token:state.token});}catch(_){}
     storage.remove(SESSION);state.token='';state.user=null;state.items=[];state.pending=null;state.scans=[];
-    $('workspace').hidden=true;$('save-bar').hidden=true;$('login-form').hidden=false;$('history-open').hidden=true;$('logout').hidden=true;$('user-name').textContent='';status('');$('login-id').focus();
+    $('operations').hidden=$('workspace').hidden=$('save-bar').hidden=$('history-open').hidden=$('logout').hidden=true;
+    $('login-form').hidden=false;$('user-name').textContent='';status('');$('login-id').focus();
   });
   for(const radio of document.querySelectorAll('[name="mode"]'))radio.addEventListener('change',event=>{
     if(state.scanning||state.scans.length||state.items.length&&!confirm('스캔 목록을 비우고 작업구분을 바꿀까요?')){render();return;}
     if(event.target.value!=='inbound'){
       const mode=event.target.value;
       state.items=[];render();
-      location.assign('pda-raw.html?mode='+mode+'&v=20261218mix1');
+      location.assign('pda-raw.html?mode='+mode+'&v=20261219ui1');
       return;
     }
     state.mode='inbound';state.items=[];$('settings-panel').open=true;status('');render();focusScan();

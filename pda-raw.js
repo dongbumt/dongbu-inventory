@@ -237,7 +237,8 @@
     direction.select(warehouse,factory);
     resetRule();$('rule').value='';
     renderProducts();renderPartners();$('work-date').value=today();$('work-date').max=today();
-    $('user-name').textContent=state.user.displayName||state.user.loginId;$('login-form').hidden=true;$('workspace').hidden=false;$('save-bar').hidden=false;$('history-open').hidden=false;$('logout').hidden=false;
+    $('user-name').textContent=state.user.displayName||state.user.loginId;$('login-form').hidden=true;
+    $('operations').hidden=$('workspace').hidden=$('save-bar').hidden=$('history-open').hidden=$('logout').hidden=false;
     const saved=storage.get(PENDING+state.user.id);
     if(saved){
       try{const pending=JSON.parse(saved);if(pending.userId!==state.user.id||!pending.body||!['inbound','outbound','transfer'].includes(pending.body.p_mode)||!Array.isArray(pending.items))throw Error();
@@ -264,7 +265,8 @@
   $('logout').addEventListener('click',async()=>{
     if((state.pending||state.items.length)&&!confirm('저장 여부가 불명확한 요청은 같은 계정의 처리이력에서 확인해주세요. 로그아웃할까요?'))return;
     const token=state.token;state.epoch++;state.token='';state.user=null;state.mode='inbound';state.items=[];state.queue=[];state.pending=null;state.lastManual=[];state.history=[];$('manual-label-list').replaceChildren();$('history-list').replaceChildren();
-    storage.remove(SESSION);$('workspace').hidden=true;$('save-bar').hidden=true;$('login-form').hidden=false;$('history-open').hidden=true;$('logout').hidden=true;status('');
+    storage.remove(SESSION);$('operations').hidden=$('workspace').hidden=$('save-bar').hidden=$('history-open').hidden=$('logout').hidden=true;
+    $('login-form').hidden=false;$('user-name').textContent='';status('');
     rpc('dbmt_erp_logout',{p_token:token}).catch(()=>{});
   });
   for(const link of document.querySelectorAll('.pda-kind-mini a,.pda-operations a'))link.addEventListener('click',event=>{
@@ -276,7 +278,7 @@
     state.mode=event.target.value;bindOpen=false;state.lastManual=[];resetRule();status('');
     $('partner-search').value='';$('note').value='';$('barcode').value='';
     $('settings-panel').open=true;
-    history.replaceState(null,'','?mode='+state.mode+'&v=20261218mix1');
+    history.replaceState(null,'','?mode='+state.mode+'&v=20261219ui1');
     renderPartners();render();
     if(previous==='transfer'||state.mode==='transfer'){
       $('lot').value='';loadSources();$('settings-panel').open=true;

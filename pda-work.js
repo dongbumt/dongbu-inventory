@@ -40,7 +40,7 @@
     finally{busy=false;focusScan();}
   }
   function focusScan(){
-    if(office||$('panel').open||$('part').open||pending)return;
+    if(office||document.querySelector('dialog[open]')||pending)return;
     if(!$('work').hidden&&!$('entry').hidden)$('scan').focus({preventScroll:true});
     else if(!$('home').hidden)$('qr').focus({preventScroll:true});
   }
@@ -85,8 +85,9 @@
     $('view').textContent=details?'품목별 합계':'박스별 내역';
     $('recent').innerHTML=rows.length&&!details?showBox(rows.at(-1),rows.length-1):'';
     $('items').innerHTML=details?rows.map(showBox).reverse().join(''):[...groups].map(([k,g])=>line(k,g.n+'박스 · '+kg(g.kg))).join('');
+    $('item-count').textContent=rows.length;
     $('total').textContent=rows.length+'박스 · '+kg(rows.reduce((s,r)=>s+r.kg,0));
-    $('progress').textContent=pending?'전송 결과 확인 필요':queued?queued+'건 조회 중':order?'작업지시 투입':'미지정 묶음';
+    $('save-detail').textContent=pending?'전송 결과 확인 필요':queued?queued+'건 조회 중':order?'작업지시 투입':'미지정 묶음';
     $('save').disabled=!rows.length||!!queued;$('save').textContent=pending?'결과 재확인':order?'투입 확정':'묶음 저장';
     $('back').disabled=$('scan').disabled=$('manual').disabled=!!pending;
     const linked=data.batches.map((b,i)=>order&&b.orderId===order.id?batchRow(b,i):'').join('');
@@ -114,7 +115,7 @@
       order=saved.order;rows=saved.rows;pending=saved.pending;$('name').value=saved.name;
       render();status('저장 전 목록을 복구했습니다.','warning');
     }else await reload(office?params.get('id'):null);
-    $('login').hidden=true;
+    $('login').hidden=true;$('history-open').hidden=office;
   }
   $('login').onsubmit=e=>{e.preventDefault();run(async()=>{
     const s=await rpc('dbmt_erp_login',{p_login_id:$('login-id').value.trim(),p_login_password:$('password').value});
@@ -128,6 +129,53 @@
     sessionStorage.removeItem(sessionKey);
     await rpc('dbmt_erp_logout',{p_token:token}).catch(()=>{});location.reload();
   });
+  // Load batch and box details only when expanded. Never replace the active scan list.
+  function historyRow(label,load){
+    const row=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');
+    row.className='history-row';summary.textContent=label;row.append(summary,body);
+    row.ontoggle=async()=>{
+      if(!row.open||body.hasChildNodes())return;
+      body.textContent='조회 중';
+      try{
+        const entries=await load();
+        body.replaceChildren(...(entries.length?entries:['내역이 없습니다.']));
+      }catch(e){body.textContent=e.message;}
+    };
+    return row;
+  }
+  function historyBatch(b){
+    const dt=new Date(b.dt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});
+    return historyRow(`${dt} · ${b.name||'PDA 투입'} · ${b.count}박스 · ${kg(b.kg)}`,async()=>{
+      const {items}=await call('detail',{batch:b.batch});
+      return items.map(r=>{
+        const box=document.createElement('small');
+        box.textContent=[r.info.product,r.info.lot,kg(r.kg),r.code].filter(Boolean).join(' · ');
+        return box;
+      });
+    });
+  }
+  $('history-open').onclick=async()=>{
+    const date=order?.date||$('date').value;
+    const list=document.createElement('div');
+    list.textContent='조회 중';$('history-list').replaceChildren(list);$('history-dialog').showModal();
+    try{
+      const {orders,batches}=await call('list',{date});
+      const entries=orders.filter(o=>o.picked).map(o=>historyRow(
+        [o.title||o.product,'작업 전체 '+kg(o.kg),o.done?'생산완료':'투입 예약'].join(' · '),async()=>{
+          const res=await call('list',{date,orderId:o.id});
+          return res.batches.filter(b=>b.orderId===o.id).map(historyBatch);
+        }));
+      const heading=document.createElement('h2');heading.textContent=date+' 작업지시';
+      list.replaceChildren(heading,...(entries.length?entries:['투입 내역이 없습니다.']));
+      const drafts=batches.filter(b=>!b.orderId);
+      if(drafts.length){
+        const draftHeading=document.createElement('h2');draftHeading.textContent='미지정 묶음';
+        list.append(draftHeading,...drafts.map(historyBatch));
+      }
+    }catch(e){list.textContent=e.message;}
+  };
+  $('history-close').onclick=()=>$('history-dialog').close();
+  $('history-dialog').onclose=focusScan;
   $('date').onchange=$('refresh').onclick=()=>run(()=>reload());
   $('qrForm').onsubmit=e=>{
     e.preventDefault();const id=$('qr').value.trim().replace(/^(?:\]Q\d)?WO:/i,'');$('qr').value='';

@@ -31,19 +31,23 @@ const root=path.resolve(__dirname,'..');
         return reply(a==='list'?{jobs:[job]}:job);
       }
       if(a==='list')return reply({canScan:true,canEdit:true,orders:[order],batches:[batch],open:[other]});
+      if(a==='detail')return reply({items:[{info,kg:batch.kg,code}]});
       if(a==='lookup')return reply({item:{unit:'r:1',info,available:d.code===alias?5:20,code,revision:'1'}});
       if(a==='search')return reply({items:[{...info,kg:20,code}]});
       if(a==='submit'){
         saved.push(d);if(saved.length===1)return route.abort();
         return reply({count:1,kg:d.items[0].kg});
       }
-      if(a==='attach'){batch.orderId=d.orderId;return reply({});}
+      if(a==='attach'){batch.orderId=d.orderId;order.picked=true;order.kg=batch.kg;return reply({});}
       return reply({});
     });
     const fill=(id,v)=>page.fill('#'+id,v),enter=id=>page.press('#'+id,'Enter');
     const wait=s=>page.locator('#status').filter({hasText:s}).waitFor();
     await page.goto('http://localhost/pda-work.html');
     await fill('login-id','qa');await fill('password','0000');await enter('password');
+    await page.click('#history-open');await page.click('#history-list summary');
+    await page.locator('#history-list small').filter({hasText:code}).waitFor();
+    await page.click('#history-close');await page.locator('#qr:focus').waitFor();
     await fill('qr','WO:wo-1');await enter('qr');
     await fill('scan',code);await enter('scan');await wait('20.00');
     await fill('scan',code);await enter('scan');await wait('이미 스캔');
@@ -56,7 +60,13 @@ const root=path.resolve(__dirname,'..');
     assert.deepEqual(saved[0],saved[1]);assert.equal(saved[0].items[0].print,true);
     assert.equal(saved[0].items[0].kg,15);assert.equal(saved[0].orderId,'wo-1');
     await page.click('[data-action=attach]');await wait('반영');
-    await page.click('[data-action=use]');await wait('5.00');await page.click('[data-action=remove]');
+    await page.click('[data-action=use]');await wait('5.00');
+    await page.click('#history-open');await page.click('#history-list summary');
+    await page.click('#history-list details details summary');
+    await page.locator('#history-list small').filter({hasText:code}).waitFor();
+    await page.click('#history-close');await page.locator('#scan:focus').waitFor();
+    assert.match(await page.innerText('#total'),/1박스 · 5.00 KG/);
+    await page.click('[data-action=remove]');
     await page.click('#back');await page.click('#draft');await fill('name','다음날 작업');
     await page.click('#manual');await fill('query','돈등심');await enter('query');await page.click('[data-action=match]');
     await wait('20.00');await page.click('[data-action=part]');await fill('weight','7.25');await page.click('#apply');
@@ -71,6 +81,8 @@ const root=path.resolve(__dirname,'..');
     },order);
     const frame=page.frameLocator('iframe[title="PDA 투입 내역"]');
     await frame.locator('#linked [data-action=detach]').waitFor();
+    assert(await frame.locator('#operations').isHidden());
+    assert(await frame.locator('.pda-header').isHidden());
     assert(await frame.locator('#scan').isHidden());
     const popup=page.waitForEvent('popup');
     await page.evaluate(()=>DBMTWorkPicks.qr('wo-1'));
