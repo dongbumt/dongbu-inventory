@@ -30,9 +30,9 @@ const server=http.createServer((req,res)=>{
       let data;
       if(name==='dbmt_erp_login'||name==='dbmt_erp_session')data={ok:true,token:'qa-token',user};
       else if(name==='dbmt_erp_logout')data=true;
-      else if(name==='dbmt_pda_bootstrap'){
+      else if(name==='dbmt_pda_bootstrap'||name==='dbmt_pda_raw_bootstrap'){
         if(!canView){await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({code:'42501',message:'PDA 입출고 조회·등록 권한을 확인해주세요.'})});return;}
-        data={ok:true,locations:['가공장','물류창고','물류창고(동부축산)'],partners:[{id:'qa-partner',name:'테스트 매출처'}],canSave};
+        data={ok:true,locations:['가공장','물류창고','물류창고(동부축산)'],partners:[{id:'qa-partner',name:'테스트 매출처',tradeType:'매출'}],canSave};
       }
       else if(name==='dbmt_pda_lookup'){
         lookups.push(body.p_code);if(lookupDelay)await new Promise(resolve=>setTimeout(resolve,lookupDelay));
@@ -63,7 +63,7 @@ const server=http.createServer((req,res)=>{
         }
         if(failAfterSave){failAfterSave=false;await route.abort();return;}
         data=saved.get(body.p_request_id);
-      }else if(name==='dbmt_pda_history')data={ok:true,rows:[...saved.values()].map(r=>({id:r.requestId,created_at:r.savedAt,request:requests.get(r.requestId),result:r}))};
+      }else if(name==='dbmt_pda_history'||name==='dbmt_pda_mixed_history')data={ok:true,rows:[...saved.values()].map(r=>({id:r.requestId,created_at:r.savedAt,request:requests.get(r.requestId),result:r}))};
       else throw Error('Unexpected remote request: '+name);
       await route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
     });
@@ -93,7 +93,8 @@ const server=http.createServer((req,res)=>{
     commitDelay=100;await page.evaluate(()=>{const button=document.getElementById('save');button.click();button.dispatchEvent(new Event('click'));});
     assert(await page.locator('#confirm-dialog').isHidden());await page.waitForFunction(()=>document.getElementById('status').textContent.startsWith('저장 완료'));commitDelay=0;
     assert.equal(commits.length,1);assert.equal(saved.size,1);assert.equal(await page.locator('#items li').count(),0);
-    await page.locator('[name=mode][value=outbound]').check();
+    await page.locator('[name=mode][value=outbound]').click();
+    await page.waitForURL(/pda-raw.html.*mode=outbound/);await page.locator('#workspace').waitFor();await instrumentSound();
     const partnerSearch=page.locator('#partner-search'),partner=page.locator('#partner');
     await partnerSearch.fill('ㄱㄴㄷ');assert.equal(await partner.locator('option[value="qa-partner"]').count(),0);
     await partnerSearch.fill('ㅁㅊㅊ');assert.equal(await partner.locator('option[value="qa-partner"]').count(),1);
@@ -109,7 +110,7 @@ const server=http.createServer((req,res)=>{
     await page.locator('#save').click();await page.waitForFunction(()=>document.getElementById('status').textContent.startsWith('저장 완료'));
     assert.equal(commits.at(-1).p_request_id,requestId);assert.equal(saved.size,2,'Lost response/reload/retry must not duplicate the saved batch');
     assert.match(await page.locator('#status').textContent(),/마이너스 재고.*\n.*-3\.00/s);assert.equal(await page.locator('#status').getAttribute('class'),'warning');
-    await page.locator('[name=mode][value=inbound]').check();await page.locator('#location').selectOption('물류창고');await scan();assert.match(await page.locator('#items').textContent(),/반입/);
+    await page.locator('[name=mode][value=inbound]').check();await page.locator('#receipt-kind a').click();await page.waitForURL(/\/pda.html/);await page.locator('#workspace').waitFor();await instrumentSound();await page.locator('#location').selectOption('물류창고');await scan();assert.match(await page.locator('#items').textContent(),/반입/);
     await page.locator('#save').click();assert(await page.locator('#confirm-dialog').isHidden());await page.waitForFunction(()=>document.getElementById('status').textContent.startsWith('저장 완료'));assert.equal(saved.size,3);
     await scan();assert.equal(await page.locator('#items li').count(),0);assert.match(await page.locator('#status').textContent(),/이미 입고 확인/);
     current={...fixture};await page.locator('#settings-summary').click();await page.locator('#location').selectOption('가공장');await scan();denyCommit=true;
@@ -127,7 +128,9 @@ const server=http.createServer((req,res)=>{
       assert(item.y+item.height<=footer.y,'First scanned item must be visible above the save bar');
       assert(await page.locator('.brand img').evaluate(img=>img.complete&&img.naturalWidth>0));
     }
-    await page.locator('#clear-items').click();await page.locator('[name=mode][value=outbound]').check();
+    await page.locator('#clear-items').click();await page.locator('[name=mode][value=outbound]').click();
+    await page.waitForURL(/pda-raw.html.*mode=outbound/);await page.locator('#workspace').waitFor();await instrumentSound();
+    await partner.selectOption('qa-partner');
     current={...fixture,productionPending:true,productionCost:null,costStatus:'pending'};await scan();
     assert.match(await page.locator('#items').textContent(),/가출고 · 원가 미확정/);await page.locator('#save').click();
     assert.match(await page.locator('#confirm-items').textContent(),/가출고 · 원가 미확정/);

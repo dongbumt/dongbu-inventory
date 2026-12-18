@@ -4,19 +4,19 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
-  <title>동부엠티 ERP · PDA 원료육 입출고</title>
+  <title>동부엠티 ERP · PDA 입출고</title>
   <link rel="stylesheet" href="styles/pda.css?v=20261110correct1">
-  <link rel="stylesheet" href="styles/pda-kind.css?v=20261217">
+  <link rel="stylesheet" href="styles/pda-kind.css?v=20261218mix1">
   <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6" defer></script>
   <script src="pda-sound.js?v=20261014sound2" defer></script>
   <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1" defer></script>
   <script src="pda-search.js?v=20261124initials1" defer></script>
   <script src="stock-locations.js?v=20261201warehouses1" defer></script>
   <script src="pda-transfer-routes.js?v=20261201warehouses1" defer></script>
-  <script src="pda-raw.js?v=20261201warehouses1" defer></script>
+  <script src="pda-raw.js?v=20261218mix1" defer></script>
 </head>
 <body>
-  <header class="pda-header"><div class="brand"><img src="assets/company-logo.png" alt="동부엠티" width="30" height="30"><div><strong>동부엠티 ERP</strong><h1 class="pda-kind-mini" aria-label="입출고 품목구분"><a href="pda.html?v=20261201warehouses1">제품</a><span aria-current="page">원료육</span><a href="pda-work.html?v=20261217">작업투입</a></h1></div></div><div class="header-actions"><span id="user-name"></span><button id="history-open" type="button" hidden>이력</button><button id="logout" type="button" hidden>로그아웃</button></div></header>
+  <header class="pda-header"><div class="brand"><img src="assets/company-logo.png" alt="동부엠티" width="30" height="30"><div><strong>동부엠티 ERP</strong><h1>PDA 입출고</h1></div></div><div class="header-actions"><span id="user-name"></span><button id="history-open" type="button" hidden>이력</button><button id="logout" type="button" hidden>로그아웃</button></div></header>
   <main>
     <div id="status" role="status" aria-live="polite"></div>
     <form id="login-form" class="login-form">
@@ -26,11 +26,18 @@
       <button class="primary" id="login-submit" type="submit">로그인</button>
     </form>
     <section id="workspace" hidden>
-      <fieldset class="mode-tabs raw-mode-tabs"><legend class="sr-only">작업구분</legend><label><input type="radio" name="mode" value="inbound" checked><span>입고</span></label><label><input type="radio" name="mode" value="outbound"><span>출고</span></label><label><input type="radio" name="mode" value="transfer"><span>재고이동</span></label></fieldset>
+      <fieldset class="mode-tabs pda-operations"><legend class="sr-only">작업구분</legend>
+        <label><input type="radio" name="mode" value="inbound" checked><span>입고</span></label>
+        <label><input type="radio" name="mode" value="outbound"><span>출고</span></label>
+        <label><input type="radio" name="mode" value="transfer"><span>재고이동</span></label>
+        <a href="pda-work.html?v=20261218mix1">작업투입</a>
+      </fieldset>
+      <nav class="pda-kind-mini" aria-label="입고 구분" id="receipt-kind"><a href="pda.html?v=20261218mix1">제품 입고·반입</a><span aria-current="page">원료육 입고</span></nav>
       <details id="settings-panel" open><summary id="settings-summary">작업 설정</summary><div class="settings">
         <label>작업일<input type="date" id="work-date" required></label><label id="location-field">재고 지점<select id="location" required></select></label>
         <label id="transfer-route" class="raw-wide" hidden>이동 방향<select id="transfer-direction"></select></label>
         <div class="partner-fields" id="partner-fields"><label><span id="partner-label">입고 거래처</span><input type="search" id="partner-search" placeholder="거래처명·초성 검색" autocomplete="off"></label><select id="partner" aria-label="거래처"><option value="">거래처 선택</option></select></div>
+        <button type="button" class="raw-wide" id="bind-toggle" aria-expanded="false" hidden>미등록·훼손 박스 재고 연결</button>
         <div class="raw-wide raw-format-setting"><label>바코드 구분<select id="rule"><option value="">자동</option><option value="gs1">규격(GS1)</option><option value="sm">비규격</option></select></label><button id="rule-reset" type="button" title="다음 비규격 스캔의 판독형식 다시 선택" aria-label="판독형식 다시 선택">↻</button><span id="rule-meta" class="raw-help"></span></div>
         <div id="inbound-fields" class="raw-wide settings">
           <label id="receive-kind-field">입고 방식<select id="receive-kind"><option value="new">신규 입고</option><option value="bind">기존 재고 연결</option></select></label>
@@ -43,9 +50,10 @@
           <label class="raw-wide">이력번호<input id="lot" maxlength="100" autocomplete="off" placeholder="별도 이력번호 바코드 스캔 또는 직접 입력"></label>
         </div>
       </div></details>
-      <form id="scan-form" class="scan-form"><label for="barcode">원료육 박스 바코드</label><div class="scan-input"><input id="barcode" name="barcode" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"><button id="scan-submit" class="primary" type="submit">조회</button></div><div class="raw-scan-actions"><button id="damaged-open" type="button">바코드 훼손 수기입고</button><label class="manual-toggle"><input id="manual-entry" type="checkbox">번호 직접입력</label></div></form>
+      <form id="scan-form" class="scan-form"><label for="barcode" id="scan-label">원료육 박스 바코드</label><div class="scan-input"><input id="barcode" name="barcode" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"><button id="scan-submit" class="primary" type="submit">조회</button></div><div class="raw-scan-actions"><button id="damaged-open" type="button">바코드 훼손 수기입고</button><label class="manual-toggle"><input id="manual-entry" type="checkbox">번호 직접입력</label></div></form>
       <button id="manual-labels-open" class="raw-label-button" type="button" hidden>수기입고 바코드</button>
-      <div class="queue-heading"><h2>스캔 목록 <span id="item-count">0</span></h2><button id="clear-items" type="button">비우기</button></div>
+      <div class="queue-heading"><h2>스캔 목록 <span id="item-count">0</span></h2><div><button id="refresh-items" type="button" hidden>다시 조회</button><button id="clear-items" type="button">비우기</button></div></div>
+      <details id="groups" hidden><summary id="group-title">품목별 합계</summary><div id="summary"></div></details>
       <ol id="items" class="scan-list"></ol>
       <label class="note-field">비고<input id="note" maxlength="500" autocomplete="off"></label>
     </section>

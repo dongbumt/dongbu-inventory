@@ -135,7 +135,7 @@ const server=http.createServer((req,res)=>{
           saved.set(body.p_request_id,{body:{...body,p_mode:'transfer',p_location:from,toLocation:to},transferBody:body,result:data});
         }
         if(loseResponse){loseResponse=false;return route.abort();}
-      }else if(name==='dbmt_pda_raw_history')data={ok:true,rows:[...saved].map(([id,value])=>({id,created_at:value.result.savedAt,request:{mode:value.body.p_mode,date:value.body.p_date,location:value.body.p_location,toLocation:value.body.toLocation,sourceId:value.body.p_source_id},result:value.result}))};
+      }else if(name==='dbmt_pda_raw_history'||name==='dbmt_pda_mixed_history')data={ok:true,rows:[...saved].map(([id,value])=>({id,created_at:value.result.savedAt,request:{mode:value.body.p_mode,date:value.body.p_date,location:value.body.p_location,toLocation:value.body.toLocation,sourceId:value.body.p_source_id},result:value.result}))};
       else{blocked.push(name);return route.abort();}
       return route.fulfill({headers,contentType:'application/json',body:JSON.stringify(data)});
     });
@@ -332,6 +332,7 @@ const server=http.createServer((req,res)=>{
     assert(await partner.isHidden(),'Internal movement needs no sale or purchase partner');
     await scan(warehouseScan.code);await idle();
     assert.equal(await page.locator('#items li').count(),0,'Movement requires a selected ERP stock source');
+    await page.locator('#bind-toggle').click();
     await productSearch.fill('DE123');await productSelect.selectOption(product.id);
     const sourceSelect=page.locator('#source');
     const warehouseOption=sourceSelect.locator('option[value="qa-warehouse"]');
@@ -426,6 +427,7 @@ const server=http.createServer((req,res)=>{
     console.log('PASS: warehouse manual receipt selected in PDA, exact tracked/new/manual scans, movement-only RPC, idempotent reload/retry, destination scan and history, 320/390/480/1280px');
 
     await transferMode.check();
+    await page.locator('#bind-toggle').click();
     await warehouseOption.waitFor({state:'attached'});
     await sourceSelect.selectOption(warehouseSource.id);
     await transferDirection.selectOption('가공장|물류창고');
@@ -523,6 +525,7 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual(balances(warehouseSource),[38.49,27.01]);
 
     canSave=false;await page.reload();await page.locator('#workspace').waitFor({state:'visible'});assert.match(await page.locator('#status').innerText(),/조회만/);
+    await page.locator('[name="mode"][value="inbound"]').check();
     assert(await page.locator('#damaged-open').isDisabled());
     await page.locator('#product').selectOption(product.id);await page.locator('#lot').fill('QA-READONLY');await scan(extra.code);await choose();
     await idle();assert.equal(await page.locator('dialog[open]').count(),0);assert(await page.locator('#save').isDisabled());
@@ -535,7 +538,7 @@ const server=http.createServer((req,res)=>{
     assert.match(productPdaUrl.pathname,/\/pda\.html$/);
     const stored=await page.evaluate(()=>({...sessionStorage}));assert.deepEqual(Object.keys(stored),['dbmt_pda_session_token'],'Never persist a draft or business data outside pending retries');
     await page.locator('#logout').click();assert(await page.locator('#workspace').isHidden());
-    assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);assert(calls.every(name=>name.startsWith('dbmt_pda_raw_')||['dbmt_erp_login','dbmt_erp_session','dbmt_erp_logout'].includes(name)),'Raw screen never calls product commit');
+    assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);assert(calls.every(name=>name.startsWith('dbmt_pda_raw_')||name==='dbmt_pda_mixed_history'||['dbmt_erp_login','dbmt_erp_session','dbmt_erp_logout'].includes(name)),'Raw screen never calls product commit');
     console.log('PASS: one-click GS1/SM/LB/new/bound receipt without a dialog, original calculated weights, double-submit/storage failure guards, retained outbound confirmation, separate traceability, no writes while scanning, duplicate/stale guards, lost-response reload/retry, readonly/offline, cancellation history and 320/390/480/1280px');
     console.log('Artifacts: '+artifacts);
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

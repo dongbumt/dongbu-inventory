@@ -5,17 +5,23 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>동부엠티 ERP · 작업지시 투입</title>
   <link rel="stylesheet" href="styles/pda.css?v=20261217">
-  <link rel="stylesheet" href="styles/pda-kind.css?v=20261217">
+  <link rel="stylesheet" href="styles/pda-kind.css?v=20261218mix1">
   <link rel="stylesheet" href="styles/pda-work.css?v=20261217">
   <script src="pda-sound.js?v=20261014sound2" defer></script>
-  <script src="pda-work.js?v=20261217" defer></script>
+  <script src="pda-work.js?v=20261218mix1" defer></script>
 </head>
 <body>
   <header class="pda-header">
-    <div><strong>동부엠티 ERP</strong><h1 class="pda-kind-mini"><a href="pda.html">제품</a><a href="pda-raw.html">원료육</a><span aria-current="page">작업투입</span></h1></div>
+    <div><strong>동부엠티 ERP</strong><h1>PDA 작업투입</h1></div>
     <div class="header-actions"><span id="user-name"></span><button id="logout" hidden>로그아웃</button></div>
   </header>
   <main>
+    <nav id="operations" class="mode-tabs pda-operations" aria-label="작업구분" hidden>
+      <a href="pda.html?v=20261218mix1">입고</a>
+      <a href="pda-raw.html?mode=outbound&amp;v=20261218mix1">출고</a>
+      <a href="pda-raw.html?mode=transfer&amp;v=20261218mix1">재고이동</a>
+      <span aria-current="page">작업투입</span>
+    </nav>
     <div id="status" role="status"></div>
     <form id="login" class="login-form" hidden>
       <h2>작업지시 투입</h2>

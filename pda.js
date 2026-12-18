@@ -50,6 +50,7 @@
     for(const el of document.querySelectorAll('.settings input,.settings select,.mode-tabs input,#note,#manual-entry,#scan-submit,#barcode'))el.disabled=locked;
     $('transfer-direction').disabled=busy||state.items.length>0;
     $('clear-items').disabled=busy||!state.items.length;$('refresh-items').disabled=busy||!state.items.length;$('logout').disabled=state.saving;
+    $('receipt-kind').hidden=state.mode!=='inbound';
     $('partner-fields').hidden=state.mode!=='outbound';
     $('location-field').hidden=transfer;$('transfer-route').hidden=!transfer;
     $('settings-summary').textContent=[$('work-date').value,transfer?direction.label:locationLabel($('location').value),state.mode==='outbound'?$('partner').selectedOptions[0]?.textContent:transfer?'재고이동':''].filter(Boolean).join(' · ');
@@ -97,13 +98,19 @@
   });
   for(const radio of document.querySelectorAll('[name="mode"]'))radio.addEventListener('change',event=>{
     if(state.scanning||state.scans.length||state.items.length&&!confirm('스캔 목록을 비우고 작업구분을 바꿀까요?')){render();return;}
-    state.mode=event.target.value;state.items=[];$('settings-panel').open=true;status('');render();focusScan();
+    if(event.target.value!=='inbound'){
+      const mode=event.target.value;
+      state.items=[];render();
+      location.assign('pda-raw.html?mode='+mode+'&v=20261218mix1');
+      return;
+    }
+    state.mode='inbound';state.items=[];$('settings-panel').open=true;status('');render();focusScan();
   });
   $('partner-search').addEventListener('input',renderPartners);
   for(const id of ['work-date','location','partner','transfer-direction'])$(id).addEventListener('change',render);
   $('manual-entry').addEventListener('change',()=>{$('barcode').inputMode=$('manual-entry').checked?'text':'none';focusScan();});
-  for(const link of document.querySelectorAll('.pda-kind-mini a'))link.addEventListener('click',event=>{
-    if(state.saving||state.scanning||state.scans.length||(state.items.length||state.pending)&&!confirm('스캔 목록이 남아 있습니다. 화면을 이동할까요? 저장 응답 확인 중인 요청은 제품 화면에서 같은 계정으로 재시도해주세요.'))event.preventDefault();
+  for(const link of document.querySelectorAll('.pda-kind-mini a,.pda-operations a'))link.addEventListener('click',event=>{
+    if(state.saving||state.scanning||state.scans.length||(state.items.length||state.pending)&&!confirm('저장하지 않은 스캔 목록은 비워집니다. 화면을 이동할까요? 저장 응답 확인 중인 요청은 제품 화면에서 같은 계정으로 재시도해주세요.'))event.preventDefault();
   });
   function transferItemError(item){
     if(item.productionPending)return '생산완료 후 재고이동할 수 있습니다.';

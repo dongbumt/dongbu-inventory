@@ -108,7 +108,7 @@
     storeKey='dbmt_work_pick_'+session.user.id;
     const saved=!office&&JSON.parse(localStorage.getItem(storeKey)||'null');
     $('user-name').textContent=session.user.displayName||session.user.loginId;
-    $('logout').hidden=office;
+    $('logout').hidden=$('operations').hidden=office;
     if(saved){
       data=await call('list',{date:$('date').value,orderId:saved.order?.id});
       order=saved.order;rows=saved.rows;pending=saved.pending;$('name').value=saved.name;
@@ -121,6 +121,9 @@
     if(!s.token)throw Error('로그인 정보를 확인해주세요.');
     token=s.token;sessionStorage.setItem(sessionKey,token);$('password').value='';await start(s);
   });};
+  $('operations').onclick=e=>{
+    if(busy||queued||(rows.length&&!confirm('스캔 목록은 이 기기에 임시 보관됩니다. 다른 작업으로 이동할까요?')))e.preventDefault();
+  };
   $('logout').onclick=()=>run(async()=>{
     sessionStorage.removeItem(sessionKey);
     await rpc('dbmt_erp_logout',{p_token:token}).catch(()=>{});location.reload();
