@@ -1537,7 +1537,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <th onclick="stockSort('total_use')" style="text-align:right;cursor:pointer;user-select:none;">총사용(KG) <span id="ss-total_use"></span></th>
           <th onclick="stockSort('total_out')" style="text-align:right;cursor:pointer;user-select:none;">총출고(KG) <span id="ss-total_out"></span></th>
           <th onclick="stockSort('total_adjust')" style="text-align:right;cursor:pointer;user-select:none;">조정(KG) <span id="ss-total_adjust"></span></th>
-          <th onclick="stockSort('stock')" style="text-align:right;cursor:pointer;user-select:none;">재고<br>(KG / 박스) <span id="ss-stock"></span></th>
+          <th onclick="stockSort('stock')" style="text-align:right;cursor:pointer;user-select:none;">재고(KG) <span id="ss-stock"></span></th>
+          <th onclick="stockSort('stockBoxes')" style="text-align:right;cursor:pointer;user-select:none;">박스수 <span id="ss-stockBoxes"></span></th>
           <th onclick="stockSort('price')" style="text-align:right;cursor:pointer;user-select:none;">단가 <span id="ss-price"></span></th>
           <th onclick="stockSort('stock_amount')" style="text-align:right;cursor:pointer;user-select:none;">재고금액 <span id="ss-stock_amount"></span></th>
           <th>상태</th>
@@ -13873,8 +13874,8 @@ function stockCanAdjustCurrent(){
   return stockPersonalCan('update') && !document.getElementById('stock-as-of-date')?.value;
 }
 
-function stockTableColspan(){
-  return stockPersonalCan('view') || stockCanAdjustCurrent() ? 17 : 16;
+function stockTableColspan(showManagement=stockPersonalCan('view') || stockCanAdjustCurrent()){
+  return showManagement ? 18 : 17;
 }
 
 function setStockExportEnabled(enabled){
@@ -14024,6 +14025,8 @@ function renderStock(){
       return _dir * String(a[k]||'').localeCompare(String(b[k]||''),'ko');
     if(k==='stock_amount')
       return _dir * (DBMTStockReceiptView.amount(a) - DBMTStockReceiptView.amount(b));
+    if(k==='stockBoxes' && (a.stockBoxes==null || b.stockBoxes==null))
+      return Number(a.stockBoxes==null) - Number(b.stockBoxes==null);
     return _dir * ((a[k]||0) - (b[k]||0));
   });
   const undatedCount = filters.asOfDate ? userTransactions.filter(t=>
@@ -14035,7 +14038,7 @@ function renderStock(){
   const queryNote = document.getElementById('stock-query-note');
   if(queryNote) queryNote.textContent = [stockQueryDescription(filters), warning].filter(Boolean).join(' ');
   // 정렬 표시(▲▼) 업데이트
-  ['stockLocation','product','brand','grade','lot','displayDate','origin','price','total_in','total_use','total_out','total_adjust','stock','stock_amount'].forEach(k=>{
+  ['stockLocation','product','brand','grade','lot','displayDate','origin','price','total_in','total_use','total_out','total_adjust','stock','stockBoxes','stock_amount'].forEach(k=>{
     const el=document.getElementById('ss-'+k);
     if(el) el.textContent = k===stockSortKey ? (stockSortDir==='asc'?'▲':'▼') : '';
   });
@@ -14061,7 +14064,7 @@ function renderStock(){
       showStockQueryState(inventorySyncNotice(),true);
       return;
     }
-    b.innerHTML=`<tr><td colspan="${showManagement ? 17 : 16}" style="text-align:center;padding:20px;color:#888">항목 없음</td></tr>`;
+    b.innerHTML=`<tr><td colspan="${stockTableColspan(showManagement)}" style="text-align:center;padding:20px;color:#888">항목 없음</td></tr>`;
     return;
   }
   b.innerHTML=rows.map((s,index)=>{
@@ -14088,7 +14091,8 @@ function renderStock(){
       <td style="text-align:right">${(s.total_use||0).toFixed(2)}</td>
       <td style="text-align:right">${(s.total_out||0).toFixed(2)}</td>
       <td style="text-align:right;color:${(s.total_adjust||0)<0?'#e74c3c':(s.total_adjust||0)>0?'#3440a0':'#888'}">${(s.total_adjust||0).toFixed(2)}</td>
-      <td style="${stkStyle}">${stk.toFixed(2)}<br><small style="font-weight:400;color:#666">${s.stockBoxes===null?'박스 미기록':`${DBMTStockReceiptView.boxText(s.stockBoxes)} 박스`}</small></td>
+      <td style="${stkStyle}">${stk.toFixed(2)}</td>
+      <td style="text-align:right;font-weight:700">${DBMTStockReceiptView.boxText(s.stockBoxes,'미기록')}</td>
       <td style="text-align:right">${s.price?Number(s.price).toLocaleString():'-'}</td>
       <td style="text-align:right;font-weight:700;">${stockAmount?stockAmount.toLocaleString():'-'}</td>
       <td><span class="${cls}">${label}</span><small data-pick-stock="${index}" style="display:block;white-space:normal"></small></td>
@@ -14107,7 +14111,7 @@ function stockManagementButtons(s){
 }
 
 function renderStockReceiptDetails(s,index,canAdjust,showManagement){
-  return `<tr id="stock-receipt-${index}" class="stock-receipt-details" hidden><td colspan="${showManagement?17:16}">
+  return `<tr id="stock-receipt-${index}" class="stock-receipt-details" hidden><td colspan="${stockTableColspan(showManagement)}">
     <div class="stock-receipt-caption">PDA 입고일 ${htmlEscape(s.inboundDate||'-')} · 원본 재고 ${s._inventoryStockRows.length}건${canAdjust?' · 아래 원본 재고별로 정리할 수 있습니다.':''}</div>
     <div class="stock-receipt-scroll"><table class="stock-receipt-table"><thead><tr><th>No.</th><th>총입고(KG)</th><th>총사용(KG)</th><th>총출고(KG)</th><th>조정(KG)</th><th>재고(KG)</th><th>박스수</th>${canAdjust?'<th>관리</th>':''}</tr></thead>
     <tbody>${s._inventoryStockRows.map((source,i)=>`<tr${DBMTStockReceiptView.hasNegative(source)?' class="stock-ng"':''}>
@@ -24851,7 +24855,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="trace-meatwatch-export.js?v=20261218meatwatchcolumns"></script>
 <script src="trace-mtrace-report.js?v=20261218inbounddetail"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
-<script src="stock-report.js?v=20261201locations"></script>
+<script src="stock-report.js?v=20261218boxes"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
 <script src="driver-temperature-office.js?v=20260908temp1"></script>
 <script src="driver-place-label.js?v=20261105place1"></script>

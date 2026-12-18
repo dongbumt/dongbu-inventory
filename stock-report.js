@@ -14,12 +14,6 @@
   const amount = row => Number.isFinite(row._inventoryAmount) ? row._inventoryAmount : Math.round(number(row.stock) * number(row.price));
   const status = row => number(row.stock) < -.005 ? '마이너스' :
     (row._inventoryStockRows || [row]).some(source=>source.stock<-.005 || source.stockBoxes<0) ? '일부 부족' : number(row.stock) > 0.01 ? '정상' : '소진';
-  const stockBoxDetail = row => {
-    const value = row.stockBoxes;
-    return value === null || value === undefined || value === '' || !Number.isSafeInteger(Number(value))
-      ? '<span class="detail">박스 미기록</span>'
-      : `<span class="detail">${Number(value).toLocaleString('ko-KR')} 박스</span>`;
-  };
 
   function buildDocument({companyName='주식회사 동부엠티', filters={}, rows=[], warning='', queriedAt='', kind='stock'}={}){
     const countSheet = kind === 'count';
@@ -39,7 +33,9 @@
       <td class="write-cell" aria-label="실재고 기입란"></td><td class="write-cell" aria-label="차이 기입란"></td>` : `
       <td class="number">${qty(row.total_in)}</td><td class="number">${qty(row.total_use)}</td>
       <td class="number">${qty(row.total_out)}</td><td class="number">${qty(row.total_adjust)}</td>
-      <td class="number"><strong>${qty(row.stock)}</strong>${stockBoxDetail(row)}</td><td class="number">${money(row.price)}</td>
+      <td class="number"><strong>${qty(row.stock)}</strong></td>
+      <td class="number">${root.DBMTStockReceiptView.boxText(row.stockBoxes,'미기록')}</td>
+      <td class="number">${money(row.price)}</td>
       <td class="number"><strong>${money(amount(row))}</strong></td>
       <td class="center">${status(row)}</td>`}
     </tr>`;
@@ -63,6 +59,7 @@
   table { width:100%; border-collapse:collapse; table-layout:fixed; }
   th,td { border:1px solid #888; padding:.6mm .7mm; vertical-align:middle; overflow-wrap:anywhere; }
   th { background:#f2f2f2; text-align:center; font-weight:700; }
+  .report:not(.count-sheet) th { word-break:keep-all; }
   thead { display:table-header-group; }
   .number { text-align:right; font-variant-numeric:tabular-nums; }
   .center { text-align:center; }
@@ -87,9 +84,9 @@
   <div class="conditions">지점: ${escapeHtml(root.DBMTStockLocations.label(filters.location) || '전체 지점')} / 상태: ${escapeHtml(filters.status || '전체(소진포함)')} / 검색: ${escapeHtml(filters.query || '전체')} · 중량: KG${countSheet ? ' · 실재고·차이: 현장 기입' : ' / 금액: 원'}</div>
   <table aria-label="${countSheet ? '재고 실사조사표' : '기준일 재고현황'}">
     ${countSheet ? `<colgroup><col style="width:3%"><col style="width:7%"><col style="width:24%"><col style="width:9%"><col style="width:17%"><col style="width:6%"><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:9%"></colgroup>
-    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고(생산)일</th><th>원산지</th><th>조정</th><th>현재고</th><th>실재고</th><th>차이</th></tr></thead>` : `<colgroup><col style="width:3%"><col style="width:7%"><col style="width:18%"><col style="width:7%"><col style="width:12%"><col style="width:5%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:8%"><col style="width:4%"></colgroup>
-    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고(생산)일</th><th>원산지</th><th>총입고</th><th>총사용</th><th>총출고</th><th>조정</th><th>재고<br>KG / 박스</th><th>단가</th><th>재고금액</th><th>상태</th></tr></thead>`}
-    <tbody>${stockRows || `<tr><td colspan="${countSheet ? 10 : 14}" class="center">선택한 기준일과 조회조건에 해당하는 재고가 없습니다.</td></tr>`}</tbody>
+    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고(생산)일</th><th>원산지</th><th>조정</th><th>현재고</th><th>실재고</th><th>차이</th></tr></thead>` : `<colgroup><col style="width:3%"><col style="width:7%"><col style="width:18%"><col style="width:7%"><col style="width:11%"><col style="width:5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:6%"><col style="width:4.5%"><col style="width:5%"><col style="width:7.5%"><col style="width:4%"></colgroup>
+    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고(생산)일</th><th>원산지</th><th>총입고</th><th>총사용</th><th>총출고</th><th>조정</th><th>재고<br>(KG)</th><th>박스수</th><th>단가</th><th>재고금액</th><th>상태</th></tr></thead>`}
+    <tbody>${stockRows || `<tr><td colspan="${countSheet ? 10 : 15}" class="center">선택한 기준일과 조회조건에 해당하는 재고가 없습니다.</td></tr>`}</tbody>
   </table>
   ${warning ? `<div class="warning">${escapeHtml(warning)}</div>` : ''}
   <footer>${countSheet ? '현재고는 조회 기준일의 장부 재고입니다. 실재고와 차이는 현장 실사 후 기입하세요.' : '현재 저장된 거래의 거래일 기준으로 계산한 재고입니다. 기준일 이후 거래는 날짜별 조회에서 제외됩니다.'}${queriedAt ? `<br>조회 시각: ${escapeHtml(queriedAt)}` : ''}</footer>

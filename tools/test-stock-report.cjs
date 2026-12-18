@@ -296,6 +296,9 @@ async function testBrowser(){
     await popup.waitForFunction(()=>document.documentElement.dataset.printReady === 'true');
     assert.equal(await popup.locator('h1').innerText(), '재고현황');
     assert.equal(await popup.locator('tbody tr').count(), 3);
+    assert.deepEqual((await popup.locator('thead th').allTextContents()).slice(10,13), ['재고(KG)','박스수','단가']);
+    assert.equal(await popup.locator('tbody tr:first-child td').count(),15);
+    assert.equal(await popup.locator('tbody tr:first-child td').nth(11).innerText(),'미기록');
     assert.ok((await popup.locator('article').innerText()).includes('455,000원'));
     await popup.close();
     const countPopupEvent = page.waitForEvent('popup');
@@ -329,7 +332,7 @@ async function testBrowser(){
     const model = {filters:{asOfDate:'2026-09-05',status:'재고'},rows,queriedAt:'2026. 9. 7. 오전 10:00:00'};
     const attack = '<script>window.INJECTED=true</script><img src=x onerror=alert(1)>';
     const cases = [
-      ['normal', model],
+      ['normal', {...model,rows:[{...rows[0],stock:0,stockBoxes:12},...rows.slice(1)]}],
       ['medium', {...model,rows:Array.from({length:15},(_,i)=>({...rows[i%rows.length],lot:`0000000000${i}`}))}],
       ['long', {...model,rows:Array.from({length:60},(_,i)=>({...rows[i%rows.length],lot:`TEST-LOT-${String(i).padStart(4,'0')}`,product:'긴 품목명과 포장규격 줄바꿈 확인용 테스트 원료육'}))}],
       ['count', {...model,kind:'count',rows:Array.from({length:30},(_,i)=>({...rows[i%rows.length],lot:`COUNT-LOT-${String(i).padStart(4,'0')}`}))}],
@@ -352,6 +355,8 @@ async function testBrowser(){
       })));
       assert.ok(pages.every(sheet=>sheet.height<=188*96/25.4+2 && sheet.rows>0 && sheet.header),
         `${name}: page boundary or repeated heading ${JSON.stringify(pages)}`);
+      if(name==='normal')assert.deepEqual((await page.locator('tbody tr:first-child td').allTextContents()).slice(10,12),['0.00','12']);
+      if(name==='empty')assert.equal(await page.locator('tbody td').getAttribute('colspan'),'15');
       if(name==='count'){
         assert.ok(pages.length>1, 'Count sheet should paginate');
         assert.deepEqual(await page.locator('thead').first().locator('th').allTextContents(),
