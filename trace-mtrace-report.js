@@ -261,7 +261,7 @@
       const key = JSON.stringify([row.date,row.trader || '',work]);
       if(!grouped.has(key)){
         const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
-        grouped.set(key,{date:row.date,name:row.trader || '거래처 미등록',work,
+        grouped.set(key,{date:row.date,name:row.trader || (work ? `작업 ${work.slice(5)}` : '거래처 미등록'),work,
           valid:kind === 'packaging' && species.value === 'pig',
           items:[],settings:{businessNo:trader.regno || '',businessName:trader.fullname || row.trader || ''}});
       }
