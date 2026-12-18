@@ -1,0 +1,287 @@
+// A real ERP shell with synthetic sales, monthly expenses and sessions. Supply
+// the deployed SHA as argv[2] for a static-assets-only GitHub Pages smoke test.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright');
+const repo=path.resolve(__dirname,'..'),published=process.argv[2];
+const base=new URL(published?'https://dongbumt.github.io/dongbu-inventory/':'https://allocation.test/');
+
+async function load(page){
+  await page.route('**/*',route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()!=='GET'||url.origin!==base.origin||!url.pathname.startsWith(base.pathname))return route.abort();
+    if(published)return route.continue();
+    const file=path.resolve(repo,url.pathname.slice(base.pathname.length)||'index.html');
+    return file.startsWith(repo+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()
+      ?route.fulfill({path:file}):route.abort();
+  });
+  await page.addInitScript(()=>{
+    const token='fictional-allocation-session';
+    sessionStorage.setItem('dbmt_erp_user_session_token',token);
+    const qa=window.qa={view:false,update:false,expenses:false,editable:true,reads:[],writes:[],unexpected:[]};
+    document.addEventListener('DOMContentLoaded',()=>{
+      let revision='v1',saved=null;
+      function snapshot(month){
+        const sale=(id,trader,businessPartnerId,product,labelProductId,weight,price,stockUnitPrice,processed)=>({
+          id,type:'출고',date:month,trader,businessPartnerId,product,labelProductId,weight,price,
+          stockUnitPrice,amount:price*weight,processed,lot:'LOT-'+id
+        });
+        const cost=(id,item,amount,kind,basis,traderKey='')=>({
+          id,source:'expense',date:month,category:'기타',store:'가상 구매처',item,
+          amount,kind,basis,traderKey,productKey:'',note:''
+        });
+        const canEdit=qa.update&&qa.expenses&&qa.editable;
+        const expenses=saved||[
+          cost('1','묶음 지정 배송료',3000,'delivery','kg','id:a'),
+          cost('2','관리비',4000,'admin','sales'),
+          cost('3','가공 인건비',3000,'processing','processedKg'),
+          cost('4','이미 매출원가에 반영',5000,'exclude','sales'),
+          cost('5','묶음 검토용 지출',6000,'review','sales')
+        ];
+        return structuredClone({ok:true,loadedAt:new Date().toISOString(),revision,canEdit,
+          transactions:[
+            sale('A1','가상유통','a','돈등심','x',10,10000,6000,true),
+            sale('A2','가상유통','a','삼겹살','y',5,20000,16000,false),
+            sale('B1','수정급식','b','돈등심','x',10,10000,9000,false),
+            {...sale('C1','미확정점','c','목살','z',5,20000,9000,true),_productionCostStatus:'pending'}
+          ],products:[],expenses:canEdit?expenses:expenses.map((r,i)=>({
+            id:'line:'+(i+1),source:'expense',kind:r.kind,basis:r.basis,amount:r.amount,
+            traderKey:r.traderKey,productKey:r.productKey,stale:false
+          }))});
+      }
+      window.sbRpc=async(name,args)=>{
+        switch(name){
+          case 'dbmt_erp_session':return {ok:true,user:{id:'qa-user',displayName:'테스트 담당자'},permissions:[
+            {menuCode:'schedule',canView:true},{menuCode:'management_profit',canView:qa.view,canUpdate:qa.update},
+            {menuCode:'expenses',canView:qa.expenses}
+          ]};
+          case 'dbmt_erp_get_all':
+            return {ok:true,transactions:[],prod:[],prices:[],appData:{labelProducts:[]},inventoryRevision:'1'};
+          case 'dbmt_erp_get_label_products':return {ok:true,products:[],revision:'1'};
+          case 'dbmt_erp_get_company_master':return {ok:true};
+          case 'dbmt_erp_get_submaterial_usages':return [];
+          case 'dbmt_erp_management_allocation':
+          case 'dbmt_erp_save_management_allocation':{
+            const save=name.includes('_save_');
+            if(args.p_token!==token||!qa.view||(save&&!(qa.update&&qa.expenses&&qa.editable))){
+              qa.unexpected.push('unauthorized '+name);throw Error('권한이 없습니다.');
+            }
+            if(save){
+              qa.writes.push(structuredClone(args));
+              if(qa.conflict||args.p_revision!==revision)throw Object.assign(Error('변경 충돌 · 다시 조회해주세요.'),{code:'40001'});
+              const originals=snapshot(args.p_month).expenses.filter(r=>r.source==='expense');
+              saved=args.p_items.map(r=>r.source==='manual'?{...r,date:args.p_month}
+                :{...originals.find(cost=>cost.id===r.id),...r});
+              revision='v2';
+            }else{
+              qa.reads.push(structuredClone(args));
+              if(qa.failRead)throw Error('일시적인 월 조회 오류');
+            }
+            const result=snapshot(args.p_month);
+            if(qa.pause)await new Promise(resolve=>{qa.release=resolve});
+            return result;
+          }
+          default:qa.unexpected.push(name);throw Error('Unexpected RPC: '+name);
+        }
+      };
+    });
+  });
+  await page.goto(base.href+'?qa='+(published||'local'));
+  await page.waitForSelector('body:not(.erp-auth-locked)');
+  await page.waitForFunction(()=>window.DBMTAuth?.isPersonal());
+}
+
+async function exercise(page){
+  const q=s=>page.locator(s),stats='operating-profit',costs='cost-allocation';
+  const access=(view,update=false,expenses=false)=>page.evaluate(async values=>{
+    Object.assign(qa,values);await DBMTAuth.initializeSession(true);
+  },{view,update,expenses});
+  async function open(mode){
+    const menu=q('#nav-'+mode);
+    if(!await menu.isVisible())await q('.nav-group').filter({has:menu}).locator('.nav-group-title').click();
+    await menu.click();
+    await q('#p-'+mode+'.active #management-allocation').waitFor();
+    assert.equal(await q('#management-allocation').count(),1);
+  }
+  const group=name=>q('#ma-body tr').filter({has:q('td:first-child button').filter({hasText:name})});
+  async function check(name,values){
+    const row=group(name);
+    await row.waitFor();
+    const cells=await row.locator('td').allInnerTexts();
+    for(const [i,value] of Object.entries(values)){
+      const n=cells[i]?.replace(/,/g,'').match(/-?\d+(?:\.\d+)?/);
+      assert(n&&Number(n[0])===value,name+' column '+i+' expected '+value+': '+cells.join(' / '));
+    }
+  }
+  async function denied(){
+    for(const mode of [stats,costs]){
+      assert(await q('#nav-'+mode).isHidden());
+      assert.equal(await page.evaluate(id=>showPage(id),'p-'+mode),false);
+    }
+  }
+  await denied();
+  assert.equal(await page.evaluate(()=>qa.reads.length),0);
+  await access(true);
+  await open(stats);
+  // Sales 400,000. The pending 100,000 sale retains 1,000 admin + 1,000
+  // processing expense. These 2,000 must not be shifted to other customers.
+  await check('가상유통',{1:15,2:200000,3:200000,4:140000,5:60000,6:3000,7:4000,8:53000,9:26.5,10:3533});
+  await check('수정급식',{8:9000,9:9,10:900});
+  assert.match(await group('미확정점').locator('td').nth(8).innerText(),/^[—-]$/);
+  assert.match(await q('#ma-warnings').innerText(),/미확정.*2,000원.*보류/);
+  const sort=q('[data-ma-sort="operating"]');
+  await sort.click();
+  assert.match(await q('#ma-body tr').first().innerText(),/가상유통/);
+  await sort.click();
+  assert.match(await q('#ma-body tr').first().innerText(),/수정급식/);
+  assert.match(await q('#ma-body tr').last().innerText(),/미확정점/);
+  const month=(await page.evaluate(()=>qa.reads[0])).p_month;
+  assert.equal(month,(await q('#ma-month').inputValue())+'-01');
+  const prev=new Date(month);
+  prev.setUTCMonth(prev.getUTCMonth()-1);
+  const previous=prev.toISOString().slice(0,10);
+  await page.evaluate(()=>qa.failRead=true);
+  await q('[data-ma-step="-1"]').click();
+  await q('#ma-refresh:enabled').waitFor();
+  assert.equal(await page.evaluate(()=>qa.reads.at(-1).p_month),previous);
+  assert.match(await q('#ma-notice').innerText(),/조회 실패/);
+  assert.equal((await q('#ma-month').inputValue())+'-01',month);
+  await check('가상유통',{8:53000});
+  await page.evaluate(()=>qa.failRead=false);
+  await q('[data-ma-step="-1"]').click();
+  assert.equal((await q('#ma-month').inputValue())+'-01',previous);
+  await q('[data-ma-step="1"]').click();
+  assert.equal(await page.evaluate(()=>qa.reads.at(-1).p_month),month);
+  const toggle=group('가상유통').locator('td:first-child button');
+  await toggle.click();await q('#ma-detail').waitFor();
+  const details=await q('#ma-detail').innerText();
+  for(const product of ['돈등심','삼겹살'])assert(details.includes(product),details);
+  await q('#ma-trader').fill('가상');
+  await q('#ma-product').fill('등심');
+  await check('가상유통',{6:2000,7:3000,8:35000,9:35,10:3500});
+  await q('#ma-trader').fill('');await q('#ma-product').fill('');
+  await q('[data-ma-mode="product"]').click();
+  await check('돈등심',{2:200000,5:50000,6:2000,7:4000,8:44000,9:22,10:2200});
+  await q('[data-ma-mode="trader"]').click();
+  await open(costs);
+  await q('#ma-refresh:enabled').waitFor();
+  assert(await q('#ma-add').isHidden()||await q('#ma-add').isDisabled());
+  assert.equal(await q('#ma-cost-body [data-ma-edit]:visible:enabled').count(),0);
+  assert.equal(await page.evaluate(()=>qa.writes.length),0);
+  console.log('PASS: permission guards, sales and KG allocation, held amounts, filtering after allocation, both dimensions and drill-down');
+
+  await page.evaluate(()=>qa.editable=false);
+  await access(true,true,true);
+  await q('#ma-refresh').click();
+  await q('#ma-refresh:enabled').waitFor();
+  assert(await q('#ma-add').isHidden()||await q('#ma-add').isDisabled(),'The server may deny an otherwise permitted editor');
+  await page.evaluate(()=>qa.editable=true);
+  await q('#ma-refresh').click();
+  const costRow=name=>q('#ma-cost-body tr').filter({hasText:name});
+  await costRow('검토용 지출').waitFor();
+  // Bulk changes apply only to the selected expenses, never the entire month.
+  await q('#ma-search').fill('묶음');
+  await q('#ma-all').check();
+  await q('#ma-batch').click();
+  await q('#ma-kind').selectOption('exclude');
+  await q('#ma-apply').click();
+  await q('#ma-editor').waitFor({state:'hidden'});
+  await q('#ma-search').fill('');
+  await q('#ma-filter').selectOption('exclude');
+  assert.equal(await q('#ma-cost-body tr').count(),3);
+  assert.doesNotMatch(await q('#ma-cost-body').innerText(),/가공 인건비|관리비/);
+  await q('#ma-revert').click();
+  await q('#ma-filter').selectOption('review');
+  assert.match(await q('#ma-cost-body').innerText(),/검토용 지출/);
+  await q('#ma-filter').selectOption('');
+  await costRow('검토용 지출').locator('[data-ma-edit]').click();
+  await q('#ma-kind').selectOption('delivery');
+  assert.equal(await q('#ma-basis').inputValue(),'kg');
+  const split=await q('#ma-preview').innerText();
+  assert.match(split,/가상유통 · 3,000원/);
+  assert.match(split,/수정급식 · 2,000원/);
+  assert.match(split,/미확정점 · 1,000원.*보류/);
+  await q('#ma-kind').selectOption('commission');
+  assert.equal(await q('#ma-basis').inputValue(),'sales');
+  await q('#ma-edit-trader').selectOption('id:b');
+  assert.match(await q('#ma-preview').innerText(),/수정급식 · 6,000원/);
+  assert.doesNotMatch(await q('#ma-preview').innerText(),/가상유통|미확정점/);
+  await q('#ma-note').fill('가상 수수료');
+  await q('#ma-apply').click();
+  await q('#ma-editor').waitFor({state:'hidden'});
+  await q('#ma-add').click();
+  await q('#ma-item').fill('수기 가공비');
+  await q('#ma-amount').fill('3000');
+  await q('#ma-kind').selectOption('processing');
+  assert.equal(await q('#ma-basis').inputValue(),'processedKg');
+  await q('#ma-edit-trader').selectOption('id:a');
+  await q('#ma-edit-product').selectOption('id:x');
+  await q('#ma-amount').fill('3100');
+  assert.match(await q('#ma-preview').innerText(),/가상유통 · 3,100원/);
+  await q('#ma-amount').fill('3000');
+  await q('#ma-apply').click();
+  await q('#ma-editor').waitFor({state:'hidden'});
+  await open(stats);
+  await check('가상유통',{6:6000,7:4000,8:50000});
+  await check('수정급식',{6:6000,7:1000,8:3000});
+  await open(costs);
+  await costRow('수기 가공비').waitFor();
+  assert.equal(await page.evaluate(()=>qa.writes.length),0,'Draft preview may not write');
+  await q('#ma-save').click();
+  await page.waitForFunction(()=>qa.writes.length===1);
+  await costRow('수기 가공비').waitFor();
+  const request=await page.evaluate(()=>qa.writes[0]);
+  assert.equal(request.p_month,month);assert.equal(request.p_revision,'v1');
+  assert.equal(request.p_items.length,6);
+  const original=request.p_items.find(r=>r.source==='expense'&&r.id==='5');
+  assert.equal(original.traderKey,'id:b');assert.equal(original.kind,'commission');
+  assert.equal(original.note,'가상 수수료');
+  for(const item of request.p_items.filter(r=>r.source==='expense')){
+    assert(!('amount' in item||'item' in item||'store' in item),'Never overwrite original expense fields');
+  }
+  const manual=request.p_items.find(r=>r.source==='manual');
+  assert.equal(manual.amount,3000);assert.equal(manual.item,'수기 가공비');assert.equal(manual.basis,'processedKg');
+  assert.equal(manual.traderKey,'id:a');assert.equal(manual.productKey,'id:x');
+  assert.match(manual.id,/^[0-9a-f-]{36}$/i);
+  const reads=await page.evaluate(()=>qa.reads.length);
+  await q('#ma-refresh').click();
+  await page.waitForFunction(before=>qa.reads.length>before,reads);
+  await costRow('수기 가공비').locator('[data-ma-edit]').click();
+  await q('#ma-item').fill('수기 가공비 변경안');
+  await q('#ma-apply').click();
+  await q('#ma-editor').waitFor({state:'hidden'});
+  await page.evaluate(()=>qa.conflict=true);
+  await q('#ma-save').click();
+  await page.waitForFunction(()=>qa.writes.length===2);
+  assert.equal(await page.evaluate(()=>qa.writes[1].p_revision),'v2');
+  await costRow('수기 가공비 변경안').waitFor();
+  assert.match(await q('#ma-notice').innerText(),/충돌|변경|다시 조회|저장 실패/);
+  assert(await q('#ma-save').isDisabled(),'No blind retries after a conflicting update');
+  console.log('PASS: direct targets, monthly draft preview, manual cost and conflict protection');
+  await access(false);await denied();
+  assert.doesNotMatch(await q('#management-allocation').textContent(),/가상유통|수기 가공비|검토용 지출/);
+  // Refresh in flight during logout. Late responses must not reveal or restore the drafts.
+  await page.evaluate(()=>{qa.pause=true;qa.conflict=false;});
+  await access(true,true,true);
+  if(!await q('#nav-operating-profit').isVisible()){
+    await q('.nav-group').filter({has:q('#nav-operating-profit')}).locator('.nav-group-title').click();
+  }
+  await q('#nav-operating-profit').click();
+  await page.waitForFunction(()=>typeof qa.release==='function');
+  await access(false);
+  await page.evaluate(async()=>{qa.release();await new Promise(requestAnimationFrame);});
+  await denied();
+  assert.doesNotMatch(await q('#management-allocation').textContent(),/가상유통|수기 가공비|검토용 지출/);
+  assert.deepEqual(await page.evaluate(()=>qa.unexpected),[]);
+}
+
+(async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+  try{
+    const page=await browser.newPage({viewport:{width:1366,height:900},timezoneId:'Asia/Seoul',serviceWorkers:'block'});
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    page.on('dialog',dialog=>dialog.accept());
+    page.setDefaultTimeout(12000);
+    await load(page);await exercise(page);assert.deepEqual(errors,[]);
+  }finally{await browser.close()}
+  console.log('PASS: allocation report permissions and revocation',published||'local');
+})().catch(error=>{console.error(error);process.exitCode=1});

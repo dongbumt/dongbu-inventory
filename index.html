@@ -54,6 +54,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/welstory-deliveries.css?v=20261204">
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/management-profit.css?v=20261218profit1">
+<link rel="stylesheet" href="styles/management-allocation.css?v=20261219cost1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261113pda1">
 <link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
 <link rel="stylesheet" href="styles/work-order-carryover.css?v=20261206add">
@@ -485,6 +486,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-profit-trader',this)" id="nav-profit-trader">📊 거래처별 손익</div>
       <div class="nav-tab" onclick="showPage('p-profit-product',this)" id="nav-profit-product">📈 제품별 손익</div>
       <div class="nav-tab" onclick="showPage('p-profit-pending',this)" id="nav-profit-pending">📋 원가 미확정</div>
+      <div class="nav-tab" onclick="showPage('p-operating-profit',this)" id="nav-operating-profit">📊 영업이익 분석</div>
+      <div class="nav-tab" onclick="showPage('p-cost-allocation',this)" id="nav-cost-allocation">🧾 비용 배분</div>
     </div>
   </div>
   <div class="nav-group" data-nav-group="quality">
@@ -3436,6 +3439,104 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <div class="tab-panel" id="p-profit-product"></div>
 <div class="tab-panel" id="p-profit-pending"></div>
 
+<!-- 월 전체 배분 결과와 저장 전 초안을 두 메뉴에서 함께 사용한다. -->
+<div class="tab-panel" id="p-operating-profit">
+  <div id="management-allocation" class="card" hidden>
+    <div class="section-header">
+      <div class="card-title"><div class="ct-bar"></div><span id="ma-title">영업이익 분석</span></div>
+      <div class="ma-row">
+        <label for="ma-month">기준월</label>
+        <button type="button" class="btn btn-secondary btn-sm" data-ma-step="-1" aria-label="이전 달">‹</button>
+        <input type="month" id="ma-month" required>
+        <button type="button" class="btn btn-secondary btn-sm" data-ma-step="1" aria-label="다음 달">›</button>
+        <button type="button" class="btn btn-primary btn-sm" id="ma-refresh">조회</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="ma-switch">비용 배분</button>
+      </div>
+    </div>
+    <div class="ma-row" id="ma-state">
+      <div id="ma-notice" role="status"></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="ma-revert" hidden>변경 취소</button>
+      <button type="button" class="btn btn-success btn-sm" id="ma-save" hidden>배분 저장</button>
+    </div>
+    <div id="ma-content" hidden>
+      <div id="ma-totals"></div>
+      <div id="ma-warnings"></div>
+      <section id="ma-analysis">
+        <div class="ma-row ma-filters">
+          <div class="ma-row" role="group" aria-label="영업이익 보기">
+            <button type="button" class="btn btn-sm" data-ma-mode="trader" aria-pressed="true">거래처별</button>
+            <button type="button" class="btn btn-sm" data-ma-mode="product" aria-pressed="false">제품별</button>
+          </div>
+          <input type="search" id="ma-trader" aria-label="거래처명 검색" placeholder="거래처명 검색">
+          <input type="search" id="ma-product" aria-label="품목·브랜드·규격 검색" placeholder="품목·브랜드·규격 검색">
+          <button type="button" class="btn btn-secondary btn-sm" id="ma-clear">초기화</button>
+          <span class="ma-units">단위 KG · 원</span>
+        </div>
+        <div class="tbl-wrap" id="ma-list"><table aria-label="월별 추정 영업이익">
+          <thead id="ma-head"></thead><tbody id="ma-body"></tbody><tfoot id="ma-total"></tfoot>
+        </table></div>
+        <div id="ma-detail" hidden></div>
+        <div class="ma-guide">한 달 전체 출고에 비용을 먼저 나눠 놓고 검색한 내용만 보여줍니다. 거래처나 제품을 누르면 세부 내역을 볼 수 있습니다.</div>
+      </section>
+      <section id="ma-costs" hidden>
+        <details class="ma-help">
+          <summary>비용을 어떻게 나누나요?</summary>
+          <p>한 거래처에만 쓴 돈이면 그 거래처를 선택하세요. 특정 제품에만 쓴 돈이면 제품도 지정할 수 있습니다. 둘 다 ‘전체’이면 공통비로 계산합니다.</p>
+          <p>공동 배송비는 출고중량에 따라 나눕니다. A에 80kg, B에 20kg을 배송했다면 배송비 10만 원 중 A에 8만 원, B에 2만 원이 들어갑니다.</p>
+          <p>판매 수수료와 사무실 비용은 매출액 비율로, 가공 인건비와 공장 비용은 가공제품 출고중량으로 나누는 것을 추천합니다. 가공제품 중량은 실제 작업시간을 대신하는 추정 기준입니다.</p>
+          <p>원료육 매입비 등 매출원가에 이미 포함된 금액은 ‘계산 제외’를 선택하세요. 월 비용 추가는 지출관리에 없는 금액만 입력하세요.</p>
+        </details>
+        <div id="ma-cost-summary"></div>
+        <div id="ma-editable" hidden>
+          <div class="ma-row ma-filters">
+            <select id="ma-filter" aria-label="비용 상태"><option value="">전체 비용</option><option value="review">검토 필요</option><option value="assigned">배분 완료</option><option value="unallocated">배분 불가</option><option value="exclude">계산 제외</option><option value="manual">추가한 월 비용</option></select>
+            <input type="search" id="ma-search" aria-label="지출 검색" placeholder="구매처·분류·내용 검색">
+            <button type="button" class="btn btn-secondary btn-sm" id="ma-batch" disabled>선택 항목 설정</button>
+            <button type="button" class="btn btn-primary btn-sm" id="ma-add">+ 월 비용 추가</button>
+            <span class="ma-units" id="ma-count"></span>
+          </div>
+          <div class="tbl-wrap"><table aria-label="비용 배분 내역"><thead><tr>
+            <th><input type="checkbox" id="ma-all" aria-label="조회된 비용 전체 선택"></th>
+            <th>지출일</th><th>구매처 / 지출 내용</th><th>금액(원)</th><th>비용 종류</th>
+            <th>배분 대상 / 기준</th><th>상태</th><th>관리</th>
+          </tr></thead><tbody id="ma-cost-body"></tbody></table></div>
+          <div class="ma-guide">지출관리 원본은 변경되지 않습니다. 설정을 적용한 뒤 영업이익을 미리 보고 ‘배분 저장’을 누르세요.</div>
+        </div>
+      </section>
+    </div>
+    <dialog id="ma-editor" aria-labelledby="ma-edit-title">
+      <form id="ma-edit-form" autocomplete="off">
+        <div class="section-header"><h3 id="ma-edit-title">비용 설정</h3><button type="button" class="btn btn-secondary btn-sm" id="ma-cancel">닫기</button></div>
+        <div id="ma-edit-source"></div>
+        <div id="ma-manual" class="ma-pair">
+          <label>비용명<input id="ma-item" placeholder="예) 사무실 월세" maxlength="200"></label>
+          <label>금액(원)<input type="number" id="ma-amount" placeholder="0" step="1" min="-9999999999999" max="9999999999999"></label>
+        </div>
+        <div class="ma-pair">
+          <label>비용 종류<select id="ma-kind">
+            <option value="review">검토 필요</option><option value="delivery">배송비·차량비</option>
+            <option value="commission">판매 수수료</option><option value="processing">가공 인건비·공장비</option>
+            <option value="admin">관리 인건비·사무실 비용</option><option value="other">기타 운영비</option>
+            <option value="exclude">계산 제외</option>
+          </select></label>
+          <label>나누는 기준<select id="ma-basis">
+            <option value="sales">매출액 비율</option><option value="kg">출고중량 비율</option><option value="processedKg">가공제품 출고중량 비율</option>
+          </select></label>
+        </div>
+        <div id="ma-targets" class="ma-pair">
+          <label>거래처<select id="ma-edit-trader"></select></label>
+          <label>제품<select id="ma-edit-product"></select></label>
+        </div>
+        <div id="ma-preview" role="status"></div>
+        <label id="ma-note-label">메모(선택)<input id="ma-note" maxlength="1000" placeholder="예) 해당 거래처 전용 배송"></label>
+        <div class="ma-row ma-end"><button type="button" class="btn btn-secondary btn-sm" id="ma-delete">추가 비용 삭제</button>
+          <button type="submit" class="btn btn-primary" id="ma-apply">적용</button></div>
+      </form>
+    </dialog>
+  </div>
+</div>
+<div class="tab-panel" id="p-cost-allocation"></div>
+
 <!-- ══════════════════════════════════════════
      견적서 작성
 ══════════════════════════════════════════ -->
@@ -5782,7 +5883,8 @@ function renderPageById(id, reason='menu'){
   const startedAt = performance.now();
   let asyncTask = null;
   try{
-    if(id?.startsWith('p-profit-')) asyncTask=DBMTManagementProfit.open(id,reason);
+    if(id==='p-operating-profit'||id==='p-cost-allocation') asyncTask=DBMTManagementAllocation.open(id,reason);
+    else if(id?.startsWith('p-profit-')) asyncTask=DBMTManagementProfit.open(id,reason);
     else if(reason==='resume') asyncTask=resumeWorkspacePage(id);
     else switch(id){
       case 'p-schedule':
@@ -18141,6 +18243,8 @@ window.startAuthenticatedErp = function(){
     if(document.getElementById('p-change-log')?.classList.contains('active')) void loadDataChangeLog();
     const profitPage=document.querySelector('.tab-panel.active[id^="p-profit-"]');
     if(profitPage) void DBMTManagementProfit.open(profitPage.id,'menu');
+    const allocationPage=document.querySelector('#p-operating-profit.active,#p-cost-allocation.active');
+    if(allocationPage) void DBMTManagementAllocation.open(allocationPage.id,'menu');
     return data;
   })();
   return authenticatedErpStartPromise.catch(err=>{
@@ -18151,6 +18255,7 @@ window.startAuthenticatedErp = function(){
 };
 
 window.lockErpForLogin = function(reload=false){
+  globalThis.DBMTManagementAllocation?.reset();
   globalThis.DBMTManagementProfit?.reset();
   globalThis.DBMTOutboundEdit?.reset();
   authenticatedErpStartPromise = null;
@@ -24998,9 +25103,11 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer.js?v=20261215sync1"></script>
 <script src="inventory-sync.js?v=20261217opt1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
-<script src="management-profit-core.js?v=20261218profit1"></script>
+<script src="management-profit-core.js?v=20261219cost1"></script>
 <script src="management-profit.js?v=20261218profit1"></script>
+<script src="management-allocation-core.js?v=20261219cost1"></script>
+<script src="management-allocation.js?v=20261219cost1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
-<script src="m02-auth.js?v=20261218profit1"></script>
+<script src="m02-auth.js?v=20261219cost1"></script>
 </body>
 </html>

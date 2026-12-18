@@ -51,6 +51,8 @@
     'nav-profit-trader':'management_profit',
     'nav-profit-product':'management_profit',
     'nav-profit-pending':'management_profit',
+    'nav-operating-profit':'management_profit',
+    'nav-cost-allocation':'management_profit',
     'nav-welstory-management':'welstory_management',
     'nav-welstory-deliveries':'welstory_management',
     'nav-welstory-catalog':'welstory_management',
@@ -229,6 +231,8 @@
 
   const SELECTOR_POLICIES = Object.freeze([
     ['#management-profit button','management_profit','view'],
+    ['#ma-save,#ma-revert,#ma-add,#ma-batch,[data-ma-edit],#ma-apply,#ma-delete','management_profit','update'],
+    ['#management-allocation button','management_profit','view'],
     ['#p-welstory-catalog [data-action="close"]','welstory_management','view'],
     ['#p-welstory-catalog [data-action="remove-memo"]','welstory_management','update'],
     ['#p-customer-ledger [data-ledger-choose],#p-customer-ledger .ledger-row-button','customer_ledger','view'],
@@ -337,6 +341,7 @@
     if(typeof window.applyDataChangeLogPermissions === 'function') window.applyDataChangeLogPermissions();
     if(window.DBMTLedgers) window.DBMTLedgers.applyPermissions();
     window.DBMTManagementProfit?.applyPermissions();
+    window.DBMTManagementAllocation?.applyPermissions();
     window.DBMTWelstoryManagement?.applyPermissions();
     window.DBMTWelstoryDeliveries?.applyPermissions();
     window.DBMTWelstoryCatalog?.applyPermissions();
@@ -764,7 +769,7 @@
       const supported={
         pda:['view','create'],
         distribution_products:['view','create','update','delete'],
-        management_profit:['view'],
+        management_profit:['view','update'],
         welstory_management:['view','update']
       }[row.menuCode];
       const special=SPECIAL_PERMISSIONS[action];

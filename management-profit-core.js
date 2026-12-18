@@ -32,12 +32,24 @@
     return cost>0 && Number.isFinite(cost)?{cost,reason:''}:{cost:null,reason:'출고 원가 확인 필요'};
   }
 
+  function matchNames({trader='',product=''}){
+    const byTrader=search(trader),byProduct=search(product);
+    return (name,parts)=>(!byTrader || search(name).includes(byTrader)) &&
+      (!byProduct || parts.some(part=>search(part).includes(byProduct)));
+  }
+
+  // 월별 경비 배분을 마친 뒤에도 원본 손익 조회와 동일한 검색 기준을 사용한다.
+  function filterRows(rows,filters={}){
+    const matches=matchNames(filters);
+    return rows.filter(r=>matches(r.trader,[r.product,r.brand,r.packunit,r.origin,r.grade]));
+  }
+
   function analyze(transactions,{from='',to='',trader='',product='',products=[]}={}){
     const ledger=root.DBMTLedgerModel,date=ledger.date;
     if((from && date(from)!==from) || (to && date(to)!==to) || (from && to && from>to)){
       throw new Error('조회 기간을 확인해주세요.');
     }
-    const byTrader=search(trader),byProduct=search(product);
+    const matches=matchNames({trader,product});
     // 거래처원장과 같은 거래일·삭제·중복 ID 기준, 상품원장과 같은 품목 연결 기준.
     const ctx=ledger.prepare({transactions:transactions.filter(t=>t && !t.deleted_at),products});
     const rows=[];
@@ -49,19 +61,19 @@
       const day=t.date;
       if(day && ((from && day<from) || (to && day>to)))continue;
       const traderName=text(t.trader)||'거래처 미입력';
-      if(byTrader && !search(traderName).includes(byTrader))continue;
       const item=ledger.productFor(t,ctx);
       const field=k=>text(t[k])||text(item?.[k]);
       const name=text(t.product)||text(item?.name)||'품목 미입력';
       const brand=field('brand'),packunit=field('packunit'),origin=field('origin'),grade=field('grade');
       const parts=[name,brand,packunit,origin,grade];
-      if(byProduct && !parts.some(part=>search(part).includes(byProduct)))continue;
+      if(!matches(traderName,parts))continue;
       if(!day){undatedCount++;continue;}
       // 묶음 출고 시 반올림 차액이 나뉘기도 하므로 저장 금액(무상 0원 포함)이 우선이다.
       const price=numeric(t.price);
       const sales=present(t.amount)?numeric(t.amount):price==null?null:Math.round(price*kg);
       if(!Number.isFinite(sales)){unavailableSalesCount++;continue;}
       rows.push({id:t.id,date:day,trader:traderName,traderKey:key(traderName),
+        partnerId:text(t.businessPartnerId),productId:text(t.labelProductId),processed:t.processed===true,
         product:name,brand,packunit,origin,grade,productKey:JSON.stringify(parts.map(key)),
         productName:parts.filter(Boolean).join(' · '),lot:text(t.lot),stockLocation:text(t.stockLocation),
         kg,price,sales,...shipmentCost(t,kg)});
@@ -99,5 +111,5 @@
     return Array.from(groups.values(),g=>({...g,...summarize(g.rows)}));
   }
 
-  root.DBMTManagementProfitCore=Object.freeze({analyze,summarize,group});
+  root.DBMTManagementProfitCore=Object.freeze({analyze,filterRows,summarize,group});
 })(globalThis);
