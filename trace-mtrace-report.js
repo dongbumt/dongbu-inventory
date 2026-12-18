@@ -241,10 +241,17 @@
 
   function render(rows){
     const bundle = kind === 'bundle';
-    const {table,body} = tableFor(`report-summary${bundle ? ' report-bundle-summary' : ''}`,[
+    const inbound = kind === 'inbound';
+    const summaryClass = bundle ? 'report-summary report-bundle-summary'
+      : inbound ? 'report-summary report-inbound-summary' : 'report-summary';
+    const summaryColumns = inbound ? [
+      ['선택',44],['입고일',110],['거래처',190],['품목'],['이력번호',150],['중량(kg)',100],['접수 상태',125]
+    ] : [
       ['선택',44],[bundle ? '생산일' : '거래일',110],[bundle ? '생산작업' : '거래처·작업'],
       ...(bundle ? [['묶음번호',150]] : []),['건수',62],['총중량(kg)',100],['접수 상태',155]
-    ],bundle ? '생산작업과 묶음번호' : '거래처 및 생산작업');
+    ];
+    const {table,body} = tableFor(summaryClass,summaryColumns,
+      bundle ? '생산작업과 묶음번호' : inbound ? '매입 품목 목록' : '거래처 및 생산작업');
     const savedTx = new Map((typeof transactions === 'undefined' ? [] : transactions).map(row=>[String(row.id),row]));
     const products = new Map((typeof labelProducts === 'undefined' ? [] : labelProducts).map(row=>[String(row.id),row]));
     const workProducts = new Map();
@@ -259,7 +266,7 @@
       const tx = savedTx.get(String(row.transactionId)) || {};
       const product = products.get(String(row.labelProductId || tx.labelProductId || tx.productId)) || {};
       const work = String(row.sourceKey || '').startsWith('prod:') ? row.sourceKey : '';
-      const key = bundle ? work : JSON.stringify([row.date,row.trader || '',work]);
+      const key = bundle ? work : inbound ? String(row.transactionId) : JSON.stringify([row.date,row.trader || '',work]);
       if(!grouped.has(key)){
         const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
         grouped.set(key,{date:row.workDate || row.date,name:row.trader || (work ? `작업 ${work.slice(5)}` : '거래처 미등록'),work,
@@ -286,7 +293,7 @@
       const slaughterNo = field(tr.insertCell(),'도체번호','slaughterNo',row.slaughterNo || tx.slaughterNo || '');
       slaughterNo.maxLength = 4;
       slaughterNo.disabled = species.value !== 'pig';
-      grouped.get(key).items.push({row,element:tr,check:checked,partCode,partName,slaughterNo,statusCell:tr.insertCell()});
+      grouped.get(key).items.push({row,productName,element:tr,check:checked,partCode,partName,slaughterNo,statusCell:tr.insertCell()});
     }
     groups = [...grouped.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date)) || a.name.localeCompare(b.name,'ko'));
     const workCounts = new Map();
@@ -303,7 +310,9 @@
       group.element = tr;
       const checked = document.createElement('input');
       checked.type = 'checkbox';
-      checked.setAttribute('aria-label',`${group.date} ${group.name} 선택`);
+      const [firstItem] = group.items;
+      const itemLabel = inbound ? ` ${firstItem.productName} ${firstItem.row.lot || ''}` : '';
+      checked.setAttribute('aria-label',`${group.date} ${group.name}${itemLabel} 선택`);
       checked.addEventListener('change',()=>{ setGroup(group,checked.checked); updateSelection(); });
       tr.insertCell().append(checked);
       group.check = checked;
@@ -315,7 +324,13 @@
       button.addEventListener('click',()=>displayGroup(group));
       tr.insertCell().append(button);
       if(bundle) tr.insertCell().textContent = group.bundleNo;
-      tr.insertCell().textContent = group.items.length;
+      if(inbound){
+        const productCell = tr.insertCell();
+        productCell.title = productCell.textContent = firstItem.productName;
+        tr.insertCell().textContent = firstItem.row.lot || '—';
+      }else{
+        tr.insertCell().textContent = group.items.length;
+      }
       tr.insertCell().textContent = group.items.reduce((sum,item)=>sum + (Number(item.row.weight)||0),0).toFixed(2);
       group.statusCell = tr.insertCell();
     }

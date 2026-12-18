@@ -2365,6 +2365,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         #trace-mtrace-report .report-table { font-size:12px; }
         #trace-mtrace-report .report-summary { min-width:580px; }
         #trace-mtrace-report .report-bundle-summary { min-width:730px; }
+        #trace-mtrace-report .report-inbound-summary { min-width:870px; }
         #trace-mtrace-report .report-items { min-width:1040px; }
         #trace-mtrace-report .report-table th { position:sticky; top:0; z-index:1; width:auto; }
         #trace-mtrace-report .report-table th,
@@ -2373,8 +2374,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         #trace-mtrace-report .report-table :is(th,td):first-child { text-align:center; }
         #trace-mtrace-report .report-table input[type="checkbox"] { width:14px; height:14px; margin:0; vertical-align:middle; }
         #trace-mtrace-report .report-summary :is(th,td):nth-child(3) { text-align:left; }
-        #trace-mtrace-report .report-summary:not(.report-bundle-summary) :is(th,td):is(:nth-child(4),:nth-child(5)),
+        #trace-mtrace-report .report-summary:not(.report-bundle-summary,.report-inbound-summary) :is(th,td):is(:nth-child(4),:nth-child(5)),
         #trace-mtrace-report .report-bundle-summary :is(th,td):is(:nth-child(5),:nth-child(6)),
+        #trace-mtrace-report .report-inbound-summary :is(th,td):nth-child(6),
         #trace-mtrace-report .report-items :is(th,td):is(:nth-child(5),:nth-child(6)) { text-align:right; font-variant-numeric:tabular-nums; }
         #trace-mtrace-report .report-summary td button { display:block; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
         #trace-mtrace-report .report-active td { background:#eef2ff; }
@@ -24853,7 +24855,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
 <script src="trace-integration.js?v=20261217meatwatch"></script>
 <script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
-<script src="trace-mtrace-report.js?v=20261218recordedbundles"></script>
+<script src="trace-mtrace-report.js?v=20261218inboundrows"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
