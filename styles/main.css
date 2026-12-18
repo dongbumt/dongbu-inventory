@@ -146,6 +146,25 @@
   .btn-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center;}
   .btn:disabled{opacity:.5;cursor:not-allowed;pointer-events:none;}
 
+  /* 거래내역 입력 방식 */
+  #txn-entry-card{padding-top:0;}
+  .txn-entry-modes{display:flex;flex-wrap:wrap;gap:0 8px;margin:0 -20px 14px;padding:0 20px;border-bottom:1px solid var(--border);}
+  .txn-entry-modes button:not([hidden]){
+    display:flex;align-items:center;justify-content:center;gap:7px;min-height:45px;
+    padding:6px 15px;background:transparent;border:0;border-bottom:3px solid transparent;
+    color:#53657c;font:inherit;font-size:13px;font-weight:600;cursor:pointer;
+  }
+  .txn-entry-modes button:hover{background:var(--gray-lt);}
+  .txn-entry-modes button[aria-pressed="true"]{color:#176197;border-bottom-color:var(--blue);font-weight:700;}
+  .txn-entry-modes svg{flex:none;width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+  .section-header.txn-entry-heading{margin-bottom:10px;font-size:11px;color:#666;}
+  .txn-entry-heading .btn{margin-left:auto;}
+  .bulk-transfer-remove{white-space:nowrap;}
+  @media(max-width:940px){
+    .txn-entry-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0 5px;gap:0;}
+    .txn-entry-modes button:not([hidden]){padding:5px 2px;font-size:12px;gap:4px;}
+  }
+
   /* ── 테이블 ── */
   .tbl-wrap{overflow:auto;max-height:calc(100vh - 180px);border-radius:8px;border:1px solid var(--border);}
   table{width:100%;border-collapse:collapse;font-size:12px;}
@@ -484,7 +503,7 @@
   }
 
   /* 입고 품목 검색 */
-  .form-row.txn-inbound-primary-row{grid-template-columns:minmax(150px,180px) minmax(110px,140px) minmax(520px,1fr) minmax(120px,150px);align-items:start;}
+  .form-row.txn-inbound-primary-row{grid-template-columns:minmax(150px,180px) minmax(110px,140px) minmax(240px,1fr) minmax(120px,150px);align-items:start;}
   .txn-inbound-primary-row .form-group.txn-product-managed-active{grid-column:auto;min-width:0;}
   #t-product-managed-wrap{align-items:flex-end;gap:8px;flex-wrap:wrap;}
   .txn-managed-product-field{display:flex;flex:0 1 310px;min-width:240px;align-items:center;gap:6px;}
@@ -531,13 +550,23 @@
   .bulk-in-product-detail strong{color:#667085;font-size:10px;line-height:1;}
   .bulk-in-product-detail span{min-width:0;font-size:12px;font-weight:800;overflow-wrap:anywhere;}
   .bulk-in-product-cell{position:relative;padding:6px 8px!important;}
-  .bulk-in-row-product-content{display:flex;align-items:center;gap:8px;min-width:520px;}
+  .tbl-wrap.txn-entry-grid{max-height:none;overflow:visible;}
+  .bulk-inbound-table th:first-child{min-width:clamp(220px,100vw - 1080px,540px);}
+  .bulk-in-row-product-content{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
   .bulk-in-row-product-content .bulk-in-product-search-shell{flex:0 0 190px;}
   .bulk-in-row-product-search{display:flex;align-items:center;gap:4px;}
   .bulk-in-row-product-search .bulk-in-product{flex:1;min-width:0;}
   .bulk-in-row-product-search .btn{flex:0 0 auto;padding:5px 8px;white-space:nowrap;}
   .bulk-in-row-product-content .bulk-in-product{width:100%;padding:6px 7px;font-size:12px;}
-  .bulk-in-row-product-content .bulk-in-product-meta{flex:1 1 340px;grid-template-columns:minmax(90px,1.25fr) minmax(70px,.9fr) minmax(70px,.9fr) minmax(60px,.75fr);}
+  .bulk-in-row-product-content .bulk-in-product-meta{flex:1 1 320px;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));}
+  @media(max-width:1279px){
+    .tbl-wrap.txn-entry-grid{overflow:auto;}
+    .txn-entry-grid .bulk-trader-results{max-height:140px;}
+    .txn-entry-grid tr:nth-child(n+3) .bulk-trader-results{top:auto;bottom:calc(100% + 3px);max-height:96px;}
+  }
+  @media(min-width:769px) and (max-width:940px){
+    .form-row.txn-inbound-primary-row{grid-template-columns:1fr 1fr;}
+  }
   .bulk-trader-search-wrap{min-width:0;}
   .bulk-out-stock-search{display:flex;align-items:center;gap:4px;min-width:210px;}
   .bulk-out-stock-search .bulk-out-stock-input{flex:1;min-width:0;width:100%;padding:5px 6px;font-size:12px;}
@@ -620,6 +649,7 @@
   .nav-tabs{width:156px;min-width:156px;top:64px;height:calc(100vh - 64px);}
   .nav-tab{padding:10px 16px;font-size:12px;gap:7px;}
   .main{max-width:1440px;padding:22px 26px;}
+  .erp-workspace .main{max-width:none;}
   .card,.stat,.invoice-preview,.import-dropzone,.edit-modal{border-radius:8px;}
   .card{border:1px solid rgba(221,225,231,.78);box-shadow:0 1px 4px rgba(0,0,0,.06);}
   .btn,input,select,textarea{border-radius:7px;}

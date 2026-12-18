@@ -145,8 +145,12 @@ async function testEdit(page){
   }
   const draft=rows.first().locator('.bulk-out-trader');
   await draft.evaluate(input=>{input.value='미저장 신규 출고';});
+  await page.locator('[data-txn-mode="inbound"]').click();
+  const inbound=page.locator('#bulk-in-price-common');
+  await inbound.fill('1234');
   await select(page,'a','b');
   await edit.click();
+  assert(await inbound.isHidden());
   assert(await usable(save));
   assert(!await usable(page.locator('#bulk-out-save-btn')),'The create button must not submit a batch being edited');
   assert.equal(await rows.count(),2);
@@ -154,6 +158,8 @@ async function testEdit(page){
   assert(await page.locator('#bulk-out-date').isDisabled());
   assert.equal(await rows.locator('.bulk-out-stock-input').count(),0);
   await cancel.click();
+  assert(await inbound.isVisible());
+  assert.equal(await inbound.inputValue(),'1234');
   assert.equal(await page.evaluate(()=>qa.requests.length),0);
   assert.equal(await draft.inputValue(),'미저장 신규 출고');
   await select(page,'a','b');

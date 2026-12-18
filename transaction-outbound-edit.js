@@ -70,7 +70,7 @@
     const date=el('bulk-out-date'), common=el('bulk-out-trader-common');
     const title=el('bulk-out-title'), help=el('bulk-out-help');
     const heading=el('bulk-out-last-heading');
-    const draft={lines:[...tbody.children],date:date.value,common:common.value,title:title.textContent,
+    const draft={mode:currentTxnEntryMode(),lines:[...tbody.children],date:date.value,common:common.value,title:title.textContent,
       help:help.textContent,open:el('bulk-outbound-toggle').getAttribute('aria-expanded')==='true'};
     session={rows,commit,draft,lines:[],saving:false,token:DBMTAuth.getSessionToken()};
     try{
@@ -78,7 +78,7 @@
       date.value=rows[0].date;
       date.disabled=true;
       common.value='';
-      title.textContent='📤 출고 일괄 수정 · '+rows.length+'건';
+      title.textContent='출고 일괄 수정 · '+rows.length+'건';
       help.textContent='출고일과 재고 품목은 고정됩니다. 출고일 재고는 선택한 출고분을 포함합니다.';
       el('bulk-out-product-heading').textContent='재고 품목';
       el('bulk-out-apply-trader').title='수정 중인 모든 행에 거래처 적용';
@@ -90,8 +90,8 @@
       session.lines=rows.map(addEditRow);
       refreshBalances();
       setStatus('수정한 행만 기존 거래에 반영됩니다.');
-      toggleBulkCard('outbound',true);
-      el('bulk-outbound-card').scrollIntoView({block:'start'});
+      selectTxnEntryMode('outbound');
+      el('txn-entry-card').scrollIntoView({block:'start'});
     }catch(error){
       reset();
       throw error;
@@ -117,6 +117,7 @@
     el('bulk-outbound-body').inert=false;
     el('bulk-out-edit-save').disabled=false;
     toggleBulkCard('outbound',draft.open);
+    if(currentTxnEntryMode()==='outbound') selectTxnEntryMode(draft.mode,false);
     global.DBMTTransactionDateSelection.changed();
   }
 
@@ -201,8 +202,9 @@
       setStatus('최신 재고 확인 후 저장 중입니다.');
       const count=await edit.commit(()=>buildUpdates(edit));
       if(session!==edit || !count) return;
+      const stillEditing=el('bulk-outbound-body').getClientRects().length>0;
       reset();
-      el('t-table').scrollIntoView({block:'start'});
+      if(stillEditing) el('t-table').scrollIntoView({block:'start'});
       toast('출고 '+count+'건을 수정했습니다.');
     }catch(error){
       if(session===edit) setStatus(error.message || '출고 수정에 실패했습니다.',true);

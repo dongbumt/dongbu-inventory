@@ -412,8 +412,9 @@ async function checkPdaBulkOutbound(browser){
     await page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
     await page.locator('#t-type').selectOption('출고');
     await page.locator('#t-date').fill('2026-11-26');
-    await page.locator('#bulk-outbound-toggle').click();
+    await page.locator('[data-txn-mode="outbound"]').click();
     await page.locator('#bulk-out-date').fill('2026-11-26');
+    if(fresh)await page.locator('[data-txn-mode="single"]').click();
   }
   const row=page.locator('#bulk-outbound-tbody > tr').first();
   const picks=page.locator('#tsp-result-body tr[data-tsp-index]');
@@ -425,6 +426,7 @@ async function checkPdaBulkOutbound(browser){
     trader:page.locator('#t-trader'),price:page.locator('#t-price'),save:page.locator('#t-add-btn')
   };
   async function select(bulk){
+    if(bulk)await page.locator('[data-txn-mode="outbound"]').click();
     const form=view(bulk);
     await form.open.click();await page.locator('#tsp-search-all').fill('QA-PDA-LOT');
     const lines=await picks.evaluateAll(rows=>rows.map(r=>Array.from(r.cells).slice(4,9).map(td=>td.innerText)));

@@ -99,6 +99,7 @@ async function main(){
     await loadFixture();
 
     const card=page.locator('#bulk-transfer-card');
+    const transferMode=page.locator('[data-txn-mode="transfer"]');
     const row=i=>card.locator('#bulk-transfer-tbody tr').nth(i);
     const from=card.locator('#bulk-transfer-from'), to=card.locator('#bulk-transfer-to');
     const button=card.locator('#bulk-transfer-save-btn');
@@ -119,7 +120,13 @@ async function main(){
     }
     const kg=i=>row(i).locator('.bulk-transfer-weight');
     const boxes=i=>row(i).locator('.bulk-transfer-boxes');
-    await card.locator('#bulk-transfer-toggle').click();
+    await transferMode.click();
+    await page.evaluate(()=>{canCreateTransfer=false;DBMTBulkTransfer.sessionChanged()});
+    assert(await transferMode.isHidden());
+    assert(await card.isHidden());
+    assert(await page.locator('#t-date').isVisible());
+    await page.evaluate(()=>{canCreateTransfer=true;DBMTBulkTransfer.sessionChanged()});
+    await transferMode.click();
     const moveDate=card.locator('#bulk-transfer-date');
     await moveDate.fill('2026-12-10');
     assert.deepEqual((await open(3,'DATE-LOT')).sort(),['earlier-receipt','following-receipt','same-production-day']);
@@ -219,7 +226,7 @@ async function main(){
     assert.equal(await page.evaluate(()=>userTransactions.filter(t=>t.type==='재고이동').length),0);
     const state=await page.evaluate(()=>({requests:fixture.requests,committed:[...fixture.committed]}));
     await loadFixture(state);
-    await card.locator('#bulk-transfer-toggle').click();
+    await transferMode.click();
     assert.match(await button.textContent(),/저장 확인/,'a page reload recovers the pending request');
     await button.click();
     await page.waitForFunction(()=>userTransactions.filter(t=>t.type==='재고이동').length===2);
@@ -279,7 +286,7 @@ async function main(){
     assert.equal(edited.weight,3);
     assert.deepEqual(await legacyBalances(),[[korea,'10KG',7,3],[korea,'10kg',20,3],[dongbu,'10kg',3,1]].sort());
     // Separate receipts with the same original source may both be returned.
-    await loadFixture();await card.locator('#bulk-transfer-toggle').click();
+    await loadFixture();await transferMode.click();
     await from.selectOption('가공장');await to.selectOption(korea);
     await moveDate.fill('2026-12-08');await open(0,'ROUND-LOT');await choose('roundtrip');
     await kg(0).fill('200');await boxes(0).fill('20');await button.click();

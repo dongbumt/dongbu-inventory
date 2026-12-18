@@ -11,7 +11,7 @@
 <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
 <script src="pda-transaction-summary.js?v=20261218lotexpiry1"></script>
 <script src="transaction-bulk-date.js?v=20261215receipt1"></script>
-<script src="transaction-outbound-edit.js?v=20261215selection1"></script>
+<script src="transaction-outbound-edit.js?v=20261219entry1"></script>
 <script src="manual-split-outbound.js?v=20261201locations"></script>
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261218stockcount1">
+<link rel="stylesheet" href="styles/main.css?v=20261219entry1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -843,11 +843,26 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <button type="button" class="btn btn-primary" data-split-outbound-submit>출고 저장</button>
     </div>
   </dialog>
-  <div class="card">
-    <div class="card-title">
-      <div class="ct-bar" style="background:var(--blue);"></div>
-      새 거래내역 입력
+  <div class="card" id="txn-entry-card">
+    <div class="txn-entry-modes" role="group" aria-label="거래 입력 방식">
+      <button type="button" data-txn-mode="single" aria-pressed="true" aria-controls="txn-single-form" onclick="selectTxnEntryMode('single')">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4H4a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 4 18h11a1.5 1.5 0 0 0 1.5-1.5v-6M8 12l1-3 7-7 2.4 2.4-7 7-3.4.6Z"/></svg>
+        새 거래내역 입력
+      </button>
+      <button type="button" data-txn-mode="inbound" aria-pressed="false" aria-controls="bulk-inbound-card" onclick="selectTxnEntryMode('inbound')">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 12v5h16v-5M10 2v11m-4-4 4 4 4-4"/></svg>
+        입고 일괄 입력
+      </button>
+      <button type="button" data-txn-mode="outbound" aria-pressed="false" aria-controls="bulk-outbound-card" onclick="selectTxnEntryMode('outbound')">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 12v5h16v-5M10 13V2M6 6l4-4 4 4"/></svg>
+        <span id="bulk-out-title">출고 일괄 입력</span>
+      </button>
+      <button type="button" data-txn-mode="transfer" aria-pressed="false" aria-controls="bulk-transfer-card" onclick="selectTxnEntryMode('transfer')">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h16l-4-4m4 12H2l4 4"/></svg>
+        재고이동 일괄 입력
+      </button>
     </div>
+  <div id="txn-single-form">
     <div class="form-row" id="t-primary-row">
       <div class="form-group"><label>날짜</label><input type="date" id="t-date" onchange="if(document.getElementById('t-type').value==='출고')onOutboundDateChange(false)"></div>
       <div class="form-group"><label>구분</label>
@@ -1001,14 +1016,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   </div>
 
   <!-- 입고 일괄 입력 그리드 -->
-  <div class="card" id="bulk-inbound-card">
-    <div class="section-header" style="margin-bottom:10px;">
-      <div class="card-title" style="margin:0;">
-        <div class="ct-bar" style="background:var(--green);"></div>
-        📥 입고 일괄 입력
-        <span style="font-size:11px;font-weight:400;color:#888;margin-left:6px;">여러 품목을 한 번에 입력하고 [일괄 저장]</span>
-      </div>
-      <button id="bulk-inbound-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('inbound')" aria-expanded="false">펼치기</button>
+  <div id="bulk-inbound-card">
+    <div class="section-header txn-entry-heading">
+      <span>여러 품목을 한 번에 입력하고 [일괄 저장]</span>
+      <button type="button" id="bulk-inbound-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('inbound')" aria-controls="bulk-inbound-body" aria-expanded="false">펼치기</button>
     </div>
     <div id="bulk-inbound-body" style="display:none;">
       <div class="form-row bulk-in-common-row" style="margin-bottom:10px;">
@@ -1052,10 +1063,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <button type="button" id="bulk-in-meatwatch-lookup-all-btn" class="btn btn-secondary btn-sm" onclick="lookupAllBulkInboundMeatExpiry()">이력번호 일괄조회</button>
         </div>
       </div>
-      <div class="tbl-wrap" style="max-height:none;overflow:visible;">
+      <div class="tbl-wrap txn-entry-grid">
         <table class="bulk-inbound-table" style="font-size:12px;">
           <thead><tr>
-            <th style="min-width:540px;">품목 및 등록정보 (품목관리 기준)</th>
+            <th>품목 및 등록정보 (품목관리 기준)</th>
             <th style="min-width:120px;">거래처</th>
             <th style="min-width:230px;">이력번호(LOT)</th>
             <th style="min-width:82px;text-align:right;">박스수</th>
@@ -1077,14 +1088,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   </div>
 
   <!-- 출고 일괄 입력 그리드 -->
-  <div class="card" id="bulk-outbound-card">
-    <div class="section-header" style="margin-bottom:10px;">
-      <div class="card-title" style="margin:0;">
-        <div class="ct-bar" style="background:var(--orange);"></div>
-        <span id="bulk-out-title">📤 출고 일괄 입력</span>
-        <span id="bulk-out-help" style="font-size:11px;font-weight:400;color:#666;margin-left:6px;">출고일 기준 재고 · 박스수 공란 시 중량만 차감</span>
-      </div>
-      <button id="bulk-outbound-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('outbound')" aria-expanded="false">펼치기</button>
+  <div id="bulk-outbound-card">
+    <div class="section-header txn-entry-heading">
+      <span id="bulk-out-help">출고일 기준 재고 · 박스수 공란 시 중량만 차감</span>
+      <button type="button" id="bulk-outbound-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('outbound')" aria-controls="bulk-outbound-body" aria-expanded="false">펼치기</button>
     </div>
     <div id="bulk-outbound-body" style="display:none;">
       <div class="form-row" style="margin-bottom:10px;">
@@ -1103,10 +1110,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           </div>
         </div>
       </div>
-      <div class="tbl-wrap" style="max-height:none;overflow:visible;">
+      <div class="tbl-wrap txn-entry-grid">
         <table style="font-size:12px;">
           <thead><tr>
-            <th id="bulk-out-product-heading" style="min-width:220px;">재고 품목 선택</th>
+            <th id="bulk-out-product-heading" style="min-width:160px;">재고 품목 선택</th>
             <th style="min-width:70px;text-align:center;">원산지</th>
             <th style="min-width:112px;text-align:center;">이력번호</th>
             <th style="min-width:86px;text-align:right;">출고일 재고</th>
@@ -1136,12 +1143,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
   </div>
 
-  <div class="card" id="bulk-transfer-card">
-    <div class="section-header" style="margin-bottom:10px;">
-      <div class="card-title" style="margin:0;">
-        <div class="ct-bar" style="background:var(--blue);"></div>
-        재고이동 일괄 입력
-      </div>
+  <div id="bulk-transfer-card">
+    <div class="section-header txn-entry-heading">
+      <span>이동일 마감 기준 재고가 표시됩니다. 저장할 때 이후 날짜의 잔량과 PDA 등록 박스도 확인합니다.</span>
       <button type="button" id="bulk-transfer-toggle" class="btn btn-secondary btn-sm" onclick="toggleBulkCard('transfer')" aria-controls="bulk-transfer-body" aria-expanded="false">펼치기</button>
     </div>
     <div id="bulk-transfer-body" style="display:none;">
@@ -1167,9 +1171,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <strong id="bulk-transfer-total"></strong>
         <button type="button" id="bulk-transfer-save-btn" class="btn btn-primary" onclick="saveBulkTransfer()">재고이동 일괄 저장</button>
       </div>
-      <small>이동일 마감 기준 재고가 표시됩니다. 저장할 때 이후 날짜의 잔량과 PDA 등록 박스도 확인합니다.</small>
       <div id="bulk-transfer-status" role="status" aria-live="polite" hidden></div>
     </div>
+  </div>
   </div>
 
   <div class="card">
@@ -10902,10 +10906,28 @@ function clearTransactionForm(options={}){
   if(typeof clearMeatwatchLookupResult === 'function') clearMeatwatchLookupResult();
 }
 
+function currentTxnEntryMode(){
+  return document.querySelector('[data-txn-mode][aria-pressed="true"]').dataset.txnMode;
+}
+
+// Keep the original forms mounted. Each bulk form retains its own rows and fold state.
+function selectTxnEntryMode(mode, expand=true){
+  const buttons = document.querySelectorAll('#txn-entry-card [data-txn-mode]');
+  if(!Array.from(buttons).some(button=>button.dataset.txnMode===mode && !button.hidden)) mode='single';
+  for(const button of buttons){
+    const selected = button.dataset.txnMode === mode;
+    button.setAttribute('aria-pressed', String(selected));
+    document.getElementById(button.getAttribute('aria-controls')).style.display = selected ? '' : 'none';
+  }
+  if(expand && mode !== 'single') toggleBulkCard(mode,true);
+}
+selectTxnEntryMode('single');
+
 function toggleBulkCard(kind, forceOpen){
   const body = document.getElementById(`bulk-${kind}-body`);
   const btn = document.getElementById(`bulk-${kind}-toggle`);
   if(!body) return;
+  if(kind==='transfer' && document.getElementById('bulk-transfer-card').hidden) return;
   const isHidden = body.style.display === 'none' || getComputedStyle(body).display === 'none';
   const open = typeof forceOpen === 'boolean' ? forceOpen : isHidden;
   body.style.display = open ? 'block' : 'none';
@@ -10913,7 +10935,7 @@ function toggleBulkCard(kind, forceOpen){
     btn.textContent = open ? '접기' : '펼치기';
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
-  if(open){
+  if(open && isHidden){
     if(kind === 'inbound') initBulkInbound();
     if(kind === 'outbound') initBulkOutbound();
     if(kind === 'transfer') DBMTBulkTransfer.init();
@@ -12355,6 +12377,7 @@ function loadTxnToForm(id){
   pdaShipmentEditRows=t.type==='출고'&&t._pdaRequestId&&t._pdaLabelId
     ? (t._pdaSummaryRows||[t]).map(row=>({...row})) : [];
   if(t.stockRowId && t._prodId){ openEditProdEntry(t._prodId); return; }
+  window.selectTxnEntryMode?.('single');
   _editTxnId=id;
   globalThis.DBMTInventorySync?.watchEdit('single',t);
   showTransactionSaveStatus('');
@@ -25100,7 +25123,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="outbound-price-save.js?v=20261028save1"></script>
 <script src="bulk-transfer-save.js?v=20261211arrival1"></script>
 <script src="erp-raw-outbound-save.js?v=20261215sync1"></script>
-<script src="bulk-transfer.js?v=20261215sync1"></script>
+<script src="bulk-transfer.js?v=20261219entry1"></script>
 <script src="inventory-sync.js?v=20261217opt1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="management-profit-core.js?v=20261219cost1"></script>

@@ -63,7 +63,8 @@ async function main(){
       boxes:row.locator('.bulk-out-box-count'), price:row.locator('.bulk-out-price-input'), save:()=>page.evaluate(()=>saveBulkOutbound())
     };
 
-    async function load(){
+    const show=form=>page.locator(form===bulk?'[data-txn-mode="outbound"]':'[data-txn-mode="single"]').click();
+    async function load(form=single){
       await page.goto(origin);
       await page.evaluate(seed=>{
         document.body.classList.remove('erp-auth-locked');
@@ -76,7 +77,9 @@ async function main(){
         window.DBMTProductCatalog = undefined;
         window.calls = [];
         window.sbRpc = async (name,body)=>{
-          if(name==='dbmt_erp_save_transactions' || name==='dbmt_erp_create_outbound_batch'){
+          if(name==='dbmt_erp_check_inventory_changes')return {ok:true,revision:'1',unchanged:true};
+          if(name==='dbmt_erp_save_transactions_checked' || name==='dbmt_erp_create_outbound_batch_checked'){
+            if(body.p_revision!=='1')throw new Error('Missing inventory revision');
             calls.push(structuredClone(body.p_rows));
             return {ok:true,transactions:body.p_rows.length,rows:structuredClone(body.p_rows)};
           }
@@ -87,12 +90,14 @@ async function main(){
           }
           throw new Error('Unexpected RPC '+name);
         };
+        DBMTInventorySync.start({inventoryRevision:'1',transactions:seed,prod:[]});
       },seed);
+      await page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
       await page.locator('#t-type').selectOption('출고');
-      const toggle = page.locator('#bulk-outbound-toggle');
-      if(await toggle.getAttribute('aria-expanded')==='false') await toggle.click();
       await single.date.fill(today);
+      await show(bulk);
       await bulk.date.fill(today);
+      await show(form);
     }
 
     async function picker(form,selectLot){
@@ -126,17 +131,19 @@ async function main(){
     const current = [['PDA-LOT',10,2],['product',60,6],['recent',20,2]];
     for(const form of [single,bulk]){
       // Saving must also recheck the date, even without the UI change event.
-      await load();
+      await load(form);
       await picker(form,'recent');
       await form.date.evaluate((el,date)=>{el.value=date;},asOf);
       assert.deepEqual(await saveWeight(form,10),[]);
 
-      await load();
+      await load(form);
       const other = form===single ? bulk : single;
       await form.date.fill(asOf);
       assert.deepEqual(await picker(form,'PDA-LOT'),history);
       assert.deepEqual(await inputs(form),[50,5]);
+      await show(other);
       assert.deepEqual(await picker(other),current);
+      await show(form);
       await form.trader.fill('가상 거래처');
       await form.date.fill('2026-12-06');
       assert.equal(await form.key.inputValue(),'');
@@ -156,7 +163,7 @@ async function main(){
       assert.deepEqual((await balances()).product,[80,9]);
 
       // The historical PDA allocation must use the same dated stock as the picker.
-      await load();
+      await load(form);
       await form.date.fill(asOf);
       await picker(form,'PDA-LOT');
       const [rawRows] = await saveWeight(form,40);

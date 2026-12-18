@@ -207,7 +207,8 @@ async function exercise(page){
   assert.deepEqual(await page.evaluate(()=>qa.unexpected),[]);
 }
 
-(async()=>{
+module.exports={loadErp};
+if(require.main===module)(async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
     const page=await browser.newPage({viewport:{width:1440,height:900},timezoneId:'Asia/Seoul',serviceWorkers:'block'});

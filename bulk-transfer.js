@@ -263,6 +263,11 @@
     const auth = window.DBMTAuth;
     const current = auth?.auditIdentity?.().userId || auth?.getSessionToken?.() || '';
     card.hidden = Boolean(auth && !auth.can('transactions','create'));
+    const mode = document.querySelector('[data-txn-mode="transfer"]');
+    if(mode){
+      mode.hidden = card.hidden;
+      if(mode.hidden && mode.getAttribute('aria-pressed')==='true') selectTxnEntryMode('single');
+    }
     if(owner!==undefined && owner!==current){
       generation++;
       busy = false;

@@ -1,0 +1,89 @@
+// Exercise the actual ERP document with synthetic permissions and no live database access.
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {loadErp}=require('./test-workspace-tabs.cjs');
+
+async function exercise(page){
+  const nav=page.locator('#nav-transactions');
+  if(!await nav.isVisible())await page.locator('.nav-group').filter({has:nav}).locator('.nav-group-title').click();
+  await nav.click();
+  const q=s=>page.locator('#p-transactions').locator(s);
+  const controls={single:'#t-date',inbound:'#bulk-in-date',outbound:'#bulk-out-date',transfer:'#bulk-transfer-date'};
+  async function check(mode){
+    assert.equal(await q('[data-txn-mode][aria-pressed=true]').getAttribute('data-txn-mode'),mode);
+    for(const [key,field] of Object.entries(controls))assert.equal(await q(field).isVisible(),key===mode,mode+' / '+field);
+    assert(await q('#t-search-trader').isVisible(),'Keep the transaction list visible');
+  }
+  async function switchTo(mode){
+    await q('[data-txn-mode="'+mode+'"]').click();
+    await check(mode);
+  }
+  const width=async()=>Math.round((await q('#t-primary-row').boundingBox()).width);
+  await check('single');
+  const narrow=await width();
+  await page.setViewportSize({width:1920,height:1080});
+  assert(await width()>narrow+300,'The entry form should use the available width above 1440px');
+  await q('#t-search-trader').fill('미조회 검색어');
+  await q('#t-note').fill('개별 거래 초안');
+  await q('#t-weight').fill('3.5');
+  await q('#t-price').fill('7800');
+  assert.match(await q('#t-amount-preview').inputValue(),/27,300/);
+
+  await switchTo('inbound');
+  for(const id of ['bulk-in-product-apply','bulk-in-trader-common','bulk-in-meatwatch-lookup-all-btn'])assert(await q('#'+id).isVisible(),id);
+  const rows=q('#bulk-inbound-tbody tr'),count=await rows.count();
+  await q('#bulk-inbound-body').getByRole('button',{name:'+ 5행',exact:true}).click();
+  await q('#bulk-in-price-common').fill('9750');
+  await q('[onclick="applyBulkInboundPrice()"]').click();
+  await rows.last().locator('.bulk-in-lot').fill('QA-LOT');
+  await q('#bulk-inbound-toggle').click();
+  assert(await q('#bulk-in-date').isHidden());
+  await switchTo('outbound');
+  for(const id of ['bulk-out-apply-trader','bulk-out-save-price-btn','bulk-out-save-btn'])assert(await q('#'+id).isVisible(),id);
+  await q('.bulk-out-weight').first().fill('5.25');
+  await q('.bulk-out-price-input').first().fill('8000');
+  await switchTo('transfer');
+  await q('#bulk-transfer-add').click();
+  await q('.bulk-transfer-note').last().fill('이동 초안');
+  assert(await q('#bulk-transfer-save-btn').isVisible());
+  await page.locator('[data-workspace-page="p-schedule"]').click();
+  await page.locator('[data-workspace-page="p-transactions"]').click();
+  await check('transfer');
+  assert.equal(await q('.bulk-transfer-note').last().inputValue(),'이동 초안');
+  await switchTo('outbound');
+  assert.equal(await q('.bulk-out-amount-cell').first().innerText(),'42,000');
+  await switchTo('inbound');
+  assert.equal(await rows.count(),count+5);
+  assert.equal(await q('#bulk-in-price-common').inputValue(),'9750');
+  assert.equal(await rows.last().locator('.bulk-in-price').inputValue(),'9750');
+  assert.equal(await rows.last().locator('.bulk-in-lot').inputValue(),'QA-LOT');
+  await switchTo('single');
+  assert.equal(await q('#t-note').inputValue(),'개별 거래 초안');
+  assert.match(await q('#t-amount-preview').inputValue(),/27,300/);
+  assert.equal(await q('#t-search-trader').inputValue(),'미조회 검색어');
+  for(const w of [1280,1366,1920,2560]){
+    await page.setViewportSize({width:w,height:900});
+    for(const mode of Object.keys(controls)){
+      await switchTo(mode);
+      assert(await q('#txn-entry-card').evaluate(el=>el.scrollWidth<=el.clientWidth),w+'px '+mode);
+      for(const table of await q('.txn-entry-grid:visible, .bulk-transfer-table-wrap:visible').all()){
+        assert(await table.evaluate(el=>el.scrollWidth<=el.clientWidth),w+'px '+mode+' table');
+      }
+    }
+  }
+  assert.deepEqual(await page.evaluate(()=>qa.unexpected),[]);
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+  try{
+    const page=await browser.newPage({viewport:{width:1440,height:900},timezoneId:'Asia/Seoul',serviceWorkers:'block'});
+    const errors=[];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await loadErp(page);
+    await exercise(page);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: transaction entry modes, existing controls, draft retention and wide-screen layout');
+  }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});
