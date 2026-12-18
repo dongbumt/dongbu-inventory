@@ -2360,12 +2360,16 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         #trace-mtrace-report .trace-preview-filter-actions { flex-wrap:wrap; align-items:flex-end; }
         #trace-mtrace-report .report-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
         #trace-mtrace-report .report-workspace > div:empty { display:none; }
+        @media (min-width:1180px) {
+          #trace-mtrace-report .report-inbound-workspace { grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); align-items:start; }
+        }
         #trace-mtrace-report #mtrace-report-rows { max-height:235px; }
+        #trace-mtrace-report .report-inbound-workspace #mtrace-report-rows { max-height:390px; }
         #trace-mtrace-report .report-detail { max-height:440px; }
         #trace-mtrace-report .report-table { font-size:12px; }
         #trace-mtrace-report .report-summary { min-width:580px; }
         #trace-mtrace-report .report-bundle-summary { min-width:730px; }
-        #trace-mtrace-report .report-inbound-summary { min-width:870px; }
+        #trace-mtrace-report .report-inbound-summary { min-width:535px; }
         #trace-mtrace-report .report-items { min-width:1040px; }
         #trace-mtrace-report .report-table th { position:sticky; top:0; z-index:1; width:auto; }
         #trace-mtrace-report .report-table th,
@@ -2376,11 +2380,22 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         #trace-mtrace-report .report-summary :is(th,td):nth-child(3) { text-align:left; }
         #trace-mtrace-report .report-summary:not(.report-bundle-summary,.report-inbound-summary) :is(th,td):is(:nth-child(4),:nth-child(5)),
         #trace-mtrace-report .report-bundle-summary :is(th,td):is(:nth-child(5),:nth-child(6)),
-        #trace-mtrace-report .report-inbound-summary :is(th,td):nth-child(6),
+        #trace-mtrace-report .report-inbound-summary :is(th,td):nth-child(5),
         #trace-mtrace-report .report-items :is(th,td):is(:nth-child(5),:nth-child(6)) { text-align:right; font-variant-numeric:tabular-nums; }
         #trace-mtrace-report .report-summary td button { display:block; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
         #trace-mtrace-report .report-active td { background:#eef2ff; }
         #trace-mtrace-report .report-detail input[type="text"] { box-sizing:border-box; min-width:0; width:100%; height:30px; padding:3px 6px; font-size:inherit; }
+        #trace-mtrace-report .report-inbound-summary tbody tr { cursor:pointer; }
+        #trace-mtrace-report .report-inbound-summary td small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px; }
+        #trace-mtrace-report .report-inbound-detail { padding:14px 16px; background:#fff; font-size:12px; }
+        #trace-mtrace-report .report-inbound-detail h3 { margin:0 0 2px; font-size:15px; }
+        #trace-mtrace-report .report-inbound-detail p { margin:0; }
+        #trace-mtrace-report .report-inbound-detail dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,142px),1fr)); gap:8px; margin:12px 0; }
+        #trace-mtrace-report .report-inbound-detail dl div { min-width:0; padding:7px 9px; border:1px solid #e2e6eb; border-radius:6px; }
+        #trace-mtrace-report .report-inbound-detail dt { color:#5d6670; font-size:11px; }
+        #trace-mtrace-report .report-inbound-detail dd { margin:0; overflow-wrap:anywhere; }
+        #trace-mtrace-report .report-inbound-pick { display:inline-flex; gap:6px; align-items:center; }
+        #trace-mtrace-report .report-inbound-pick input { width:14px; height:14px; margin:0; }
         #trace-mtrace-report .report-selection { margin:8px 0; }
         #trace-mtrace-report #mtrace-report-form .trace-preview-filters { grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); }
       </style>
@@ -24855,7 +24870,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
 <script src="trace-integration.js?v=20261217meatwatch"></script>
 <script src="trace-meatwatch-export.js?v=20261217meatwatch"></script>
-<script src="trace-mtrace-report.js?v=20261218inboundrows"></script>
+<script src="trace-mtrace-report.js?v=20261218inbounddetail"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
 <script src="stock-report.js?v=20261201locations"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>

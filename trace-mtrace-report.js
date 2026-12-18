@@ -12,6 +12,7 @@
   const message = byId('mtrace-report-message');
   const list = byId('mtrace-report-rows');
   const detail = byId('mtrace-report-detail');
+  const workspace = detail.parentElement;
   const selection = byId('mtrace-report-selection');
   const load = byId('mtrace-report-load');
   const check = byId('mtrace-report-status');
@@ -89,6 +90,7 @@
     loadedRange = null;
     groups = [];
     active = null;
+    workspace.classList.remove('report-inbound-workspace');
     list.replaceChildren();
     detail.replaceChildren();
     selection.hidden = true;
@@ -224,28 +226,66 @@
     for(const item of group.items) if(!item.check.disabled) item.check.checked = value;
   }
 
+  function inboundDetail(group){
+    const [item] = group.items;
+    if(item.details) return item.details;
+    const card = document.createElement('section');
+    card.className = 'report-inbound-detail';
+    card.setAttribute('aria-label','선택한 입고 품목 상세');
+    const heading = document.createElement('h3');
+    heading.textContent = item.productName;
+    const context = document.createElement('p');
+    context.textContent = `${group.date} · ${group.name}`;
+    const fields = document.createElement('dl');
+    const columns = [[6,'이력번호'],[2,'산지'],[3,'등급'],[4,'박스'],[5,'중량(kg)'],[10,'접수 상태'],
+      [7,'부위코드'],[8,'부위명'],[9,'도체번호']];
+    for(const [index,label] of columns){
+      const entry = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const value = document.createElement('dd');
+      const cell = item.element.cells[index];
+      value.append(...cell.childNodes);
+      if(!value.childNodes.length) value.textContent = '—';
+      if(index === 10) item.statusCell = value;
+      entry.append(term,value);
+      fields.append(entry);
+    }
+    const selectionLabel = document.createElement('label');
+    selectionLabel.className = 'report-inbound-pick';
+    selectionLabel.append(item.check,' 이 품목 선택');
+    card.append(heading,context,fields,selectionLabel);
+    item.details = card;
+    return card;
+  }
+
   function displayGroup(group){
     if(active === group) return;
     saveSettings();
     if(active) active.element.classList.remove('report-active');
     active = group;
     group.element.classList.add('report-active');
-    const {table,body} = tableFor('report-items',[
-      ['선택',44],['품목'],['산지',96],['등급',68],['박스',48],['중량(kg)',78],
-      ['이력번호',143],['부위코드',88],['부위명',126],['도체번호',78],['접수 상태',120]
-    ],`${group.date} ${group.name} 품목`);
-    body.append(...group.items.map(item=>item.element));
-    detail.replaceChildren(table);
+    if(kind === 'inbound'){
+      detail.replaceChildren(inboundDetail(group));
+    }else{
+      const {table,body} = tableFor('report-items',[
+        ['선택',44],['품목'],['산지',96],['등급',68],['박스',48],['중량(kg)',78],
+        ['이력번호',143],['부위코드',88],['부위명',126],['도체번호',78],['접수 상태',120]
+      ],`${group.date} ${group.name} 품목`);
+      body.append(...group.items.map(item=>item.element));
+      detail.replaceChildren(table);
+    }
     buildForm(group.settings);
   }
 
   function render(rows){
     const bundle = kind === 'bundle';
     const inbound = kind === 'inbound';
+    workspace.classList.toggle('report-inbound-workspace',inbound);
     const summaryClass = bundle ? 'report-summary report-bundle-summary'
       : inbound ? 'report-summary report-inbound-summary' : 'report-summary';
     const summaryColumns = inbound ? [
-      ['선택',44],['입고일',110],['거래처',190],['품목'],['이력번호',150],['중량(kg)',100],['접수 상태',125]
+      ['선택',44],['입고일',96],['거래처',115],['품목 · 이력번호'],['중량(kg)',76],['접수 상태',94]
     ] : [
       ['선택',44],[bundle ? '생산일' : '거래일',110],[bundle ? '생산작업' : '거래처·작업'],
       ...(bundle ? [['묶음번호',150]] : []),['건수',62],['총중량(kg)',100],['접수 상태',155]
@@ -326,8 +366,13 @@
       if(bundle) tr.insertCell().textContent = group.bundleNo;
       if(inbound){
         const productCell = tr.insertCell();
-        productCell.title = productCell.textContent = firstItem.productName;
-        tr.insertCell().textContent = firstItem.row.lot || '—';
+        const lot = document.createElement('small');
+        lot.textContent = firstItem.row.lot || '—';
+        productCell.title = `${firstItem.productName} · ${lot.textContent}`;
+        productCell.append(firstItem.productName,lot);
+        tr.addEventListener('click',event=>{
+          if(!event.target.closest('button,input')) displayGroup(group);
+        });
       }else{
         tr.insertCell().textContent = group.items.length;
       }
