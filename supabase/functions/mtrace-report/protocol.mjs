@@ -22,6 +22,10 @@ export function resolveRecordedBundle({species, operatorCode, rows, workRows}){
       !/^\d{4}$/.test(operatorCode) || bundleNo.slice(8,12) !== operatorCode){
     throw Error('생산입고 묶음번호의 축종과 영업자코드를 확인하세요.');
   }
+  const inputLots = new Set(inputs.map(row => normalizeLot(row.lot)));
+  if(inputLots.has(bundleNo) || inputLots.has('') || inputLots.size < 2){
+    throw Error('기존 번호를 이어 쓰는 작업은 제외하고, 이력번호가 다른 원육을 합친 작업을 선택하세요.');
+  }
   const bundleDate = `20${bundleNo.slice(2,4)}-${bundleNo.slice(4,6)}-${bundleNo.slice(6,8)}`;
   return {bundleNo,bundleDate};
 }

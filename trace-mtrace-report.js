@@ -19,7 +19,7 @@
   const history = byId('mtrace-report-history');
   const labels = {inbound:'매입실적', bundle:'묶음번호 구성', packaging:'포장실적', outbound:'매출실적'};
   const statuses = {succeeded:'접수 완료', failed:'기관 반려', sending:'전송 중', correction_required:'접수 확인 필요'};
-  const types = {inbound:['입고'], bundle:['입고','사용'], packaging:['생산입고'], outbound:['출고']};
+  const types = {inbound:['입고'], packaging:['생산입고'], outbound:['출고']};
   let kind = 'inbound';
   let groups = [];
   let active = null;
@@ -132,7 +132,7 @@
     heading.textContent = kind === 'bundle' ? '선택한 원육의 묶음 정보' : `${active.date} · ${active.name} 신고 정보`;
     form.replaceChildren(heading,fields);
     if(kind === 'bundle'){
-      heading.textContent = '같은 작업의 원육을 모두 선택하세요. 생산입고에 기록된 묶음번호를 전송 전에 표시합니다.';
+      heading.textContent = `생산입고 묶음번호 ${active.bundleNo} · 구성일 ${active.bundleDate}`;
       if(species.value === 'cattle'){
         field(fields,'쇠고기 묶음 등급 요건을 확인했습니다','confirmedGrade',null,null,'checkbox').required = true;
       }
@@ -188,9 +188,8 @@
 
   function saveSettings(){
     if(!active || form.hidden) return;
-    const target = kind === 'bundle' ? groups[0] : active;
-    target.settings = {...Object.fromEntries(new FormData(form)),confirmedGrade:form.elements.confirmedGrade?.checked === true};
-    target.valid = form.checkValidity();
+    active.settings = {...Object.fromEntries(new FormData(form)),confirmedGrade:form.elements.confirmedGrade?.checked === true};
+    active.valid = form.checkValidity();
   }
 
   function selectedCount(){
@@ -237,13 +236,15 @@
     ],`${group.date} ${group.name} 품목`);
     body.append(...group.items.map(item=>item.element));
     detail.replaceChildren(table);
-    buildForm((kind === 'bundle' ? groups[0] : group).settings);
+    buildForm(group.settings);
   }
 
   function render(rows){
-    const {table,body} = tableFor('report-summary',[
-      ['선택',44],['거래일',110],['거래처·작업'],['건수',62],['총중량(kg)',100],['접수 상태',155]
-    ],'거래처 및 생산작업');
+    const bundle = kind === 'bundle';
+    const {table,body} = tableFor(`report-summary${bundle ? ' report-bundle-summary' : ''}`,[
+      ['선택',44],[bundle ? '생산일' : '거래일',110],[bundle ? '생산작업' : '거래처·작업'],
+      ...(bundle ? [['묶음번호',150]] : []),['건수',62],['총중량(kg)',100],['접수 상태',155]
+    ],bundle ? '생산작업과 묶음번호' : '거래처 및 생산작업');
     const savedTx = new Map((typeof transactions === 'undefined' ? [] : transactions).map(row=>[String(row.id),row]));
     const products = new Map((typeof labelProducts === 'undefined' ? [] : labelProducts).map(row=>[String(row.id),row]));
     const workProducts = new Map();
@@ -256,31 +257,33 @@
     const grouped = new Map();
     for(const row of rows){
       const tx = savedTx.get(String(row.transactionId)) || {};
-      const product = products.get(String(tx.labelProductId || tx.productId)) || {};
+      const product = products.get(String(row.labelProductId || tx.labelProductId || tx.productId)) || {};
       const work = String(row.sourceKey || '').startsWith('prod:') ? row.sourceKey : '';
-      const key = JSON.stringify([row.date,row.trader || '',work]);
+      const key = bundle ? work : JSON.stringify([row.date,row.trader || '',work]);
       if(!grouped.has(key)){
         const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
-        grouped.set(key,{date:row.date,name:row.trader || (work ? `작업 ${work.slice(5)}` : '거래처 미등록'),work,
+        grouped.set(key,{date:row.workDate || row.date,name:row.trader || (work ? `작업 ${work.slice(5)}` : '거래처 미등록'),work,
+          bundleNo:row.bundleNo,bundleDate:row.bundleDate,outputProducts:row.outputProducts,
           valid:kind === 'packaging' && species.value === 'pig',
           items:[],settings:{businessNo:trader.regno || '',businessName:trader.fullname || row.trader || ''}});
       }
       const tr = document.createElement('tr');
       const checked = document.createElement('input');
       checked.type = 'checkbox';
-      checked.setAttribute('aria-label', `${row.product} ${row.lot || ''} 선택`);
+      const productName = row.product || tx.product || '품목명 미기록';
+      checked.setAttribute('aria-label', `${productName} ${row.lot || ''} 선택`);
       checked.addEventListener('change',updateSelection);
       tr.insertCell().append(checked);
-      const grades = tx.livestockGrades;
-      for(const value of [row.product,row.origin,Array.isArray(grades) ? grades.join(', ') : grades,tx.boxCount,row.weight,row.lot]){
+      const grades = row.livestockGrades ?? tx.livestockGrades;
+      for(const value of [productName,row.origin,Array.isArray(grades) ? grades.join(', ') : grades,row.boxCount ?? tx.boxCount,row.weight,row.lot]){
         const cell = tr.insertCell();
         cell.title = cell.textContent = value ?? '';
       }
-      const code = tx.nationalPartCode || product.nationalPartCode || '';
+      const code = row.partCode || tx.nationalPartCode || product.nationalPartCode || '';
       const partCode = field(tr.insertCell(),'부위코드','partCode',code);
-      const partName = field(tr.insertCell(),'부위명','partName',tx.nationalPartName || nationalPartNameForCode(code));
+      const partName = field(tr.insertCell(),'부위명','partName',row.partName || tx.nationalPartName || nationalPartNameForCode(code));
       partCode.addEventListener('change',()=>{ partName.value = nationalPartNameForCode(partCode.value) || partName.value; });
-      const slaughterNo = field(tr.insertCell(),'도체번호','slaughterNo',tx.slaughterNo || '');
+      const slaughterNo = field(tr.insertCell(),'도체번호','slaughterNo',row.slaughterNo || tx.slaughterNo || '');
       slaughterNo.maxLength = 4;
       slaughterNo.disabled = species.value !== 'pig';
       grouped.get(key).items.push({row,element:tr,check:checked,partCode,partName,slaughterNo,statusCell:tr.insertCell()});
@@ -291,7 +294,8 @@
       if(group.work){
         const ordinal = (workCounts.get(group.date) || 0) + 1;
         workCounts.set(group.date,ordinal);
-        const names = workProducts.get(group.work.slice(5)) || new Set(group.items.map(item=>item.row.product).filter(Boolean));
+        const names = group.outputProducts?.length ? new Set(group.outputProducts)
+          : workProducts.get(group.work.slice(5)) || new Set(group.items.map(item=>item.row.product).filter(Boolean));
         const [first] = names;
         group.name = `생산작업 ${ordinal}${first ? ` · ${first}` : ''}${names.size > 1 ? ` 외 ${names.size - 1}개` : ''}`;
       }
@@ -310,12 +314,14 @@
       button.title = button.textContent = group.name;
       button.addEventListener('click',()=>displayGroup(group));
       tr.insertCell().append(button);
+      if(bundle) tr.insertCell().textContent = group.bundleNo;
       tr.insertCell().textContent = group.items.length;
       tr.insertCell().textContent = group.items.reduce((sum,item)=>sum + (Number(item.row.weight)||0),0).toFixed(2);
       group.statusCell = tr.insertCell();
     }
     list.replaceChildren(table);
     selection.hidden = false;
+    byId('mtrace-report-select-all').textContent = bundle ? '이 작업 전체선택' : '전체선택';
     displayGroup(groups[0]);
     updateSelection();
   }
@@ -335,19 +341,22 @@
     load.disabled = true;
     message.textContent = '신고 대상 거래를 조회하고 있습니다.';
     try{
+      const bundle = kind === 'bundle';
       const provider = `domestic_${species.value}`;
-      const result = await window.sbRpc('dbmt_erp_trace_preview', {
+      const result = bundle ? await rpc('bundle-list',{species:species.value,from,to}) : await window.sbRpc('dbmt_erp_trace_preview', {
         p_token:window.DBMTAuth.getSessionToken(),p_provider:'domestic',p_from:from,p_to:to,
         p_query:'',p_status:'all',p_limit:500
       });
       if(current !== revision || dateFrom.value !== from || dateTo.value !== to) return;
-      if(!result?.ok) throw Error(result?.message || '거래 조회에 실패했습니다.');
+      if(bundle ? !Array.isArray(result?.rows) : !result?.ok) throw Error(result?.message || '거래 조회에 실패했습니다.');
       if(result.hasMore) throw Error('조회 결과가 500건을 초과했습니다. 기간을 좁혀주세요.');
-      const rows = (result.rows || []).filter(row=>row.provider === provider && types[kind].includes(row.transactionType)
+      const rows = bundle ? result.rows : (result.rows || []).filter(row=>row.provider === provider && types[kind].includes(row.transactionType)
         && row.date >= from && row.date <= to);
       loadedRange = {from,to};
       if(rows.length) render(rows);
-      message.textContent = `${from} ~ ${to} · ${labels[kind]} 후보 ${rows.length}건`;
+      message.textContent = bundle
+        ? `${from} ~ ${to} · 새 묶음 ${groups.length}건 · 투입 원육 ${rows.length}건`
+        : `${from} ~ ${to} · ${labels[kind]} 후보 ${rows.length}건`;
     }catch(error){
       if(current === revision) message.textContent = error.message;
     }finally{
@@ -370,7 +379,11 @@
     const count = selectedCount();
     if(!count){ message.textContent = '신고할 거래를 선택하세요.'; return; }
     if(kind === 'bundle' && count > 100){ message.textContent = '한 묶음에 최대 100건을 선택할 수 있습니다.'; return; }
-    if(kind === 'bundle' && !groups[0].valid){
+    if(kind === 'bundle' && (selected.length !== 1 || selected[0].group !== active || selected[0].items.length !== active.items.length)){
+      message.textContent = '신고할 생산작업 한 건을 열고 그 작업의 원육을 모두 선택하세요.';
+      return;
+    }
+    if(kind === 'bundle' && !active.valid){
       form.reportValidity();
       message.textContent = '묶음 구성에 필요한 항목을 확인하세요.';
       return;
@@ -393,7 +406,7 @@
     }
     const makeOptions = settings=>({...settings,mode,returned:settings.returned === 'Y'});
     const jobs = kind === 'bundle'
-      ? [{entries:eligible.map(item=>item.entry),options:makeOptions(groups[0].settings),name:''}]
+      ? [{entries:eligible.map(item=>item.entry),options:makeOptions(active.settings),name:active.bundleNo}]
       : eligible.map(({group,entry})=>({entries:[entry],options:makeOptions(group.settings),name:group.name}));
     const requestKind = kind;
     const requestSpecies = species.value;
@@ -417,6 +430,7 @@
         message.textContent = '생산입고의 묶음번호를 확인하고 있습니다.';
         try{
           const resolved = await rpc('bundle-preview',{species:requestSpecies,kind:requestKind,entries:job.entries,options:job.options});
+          if(resolved.bundleNo !== job.name) throw Error('생산입고 묶음번호가 변경되었습니다. 거래를 다시 조회하세요.');
           message.textContent = `생산입고 묶음번호 ${resolved.bundleNo} · 구성일 ${resolved.bundleDate}`;
           if(!confirmSend(resolved)) return;
           job.name = resolved.bundleNo;
@@ -484,7 +498,10 @@
       query();
     });
   }
-  byId('mtrace-report-select-all').addEventListener('click',()=>{ groups.forEach(group=>setGroup(group,true)); updateSelection(); });
+  byId('mtrace-report-select-all').addEventListener('click',()=>{
+    groups.forEach(group=>setGroup(group,kind !== 'bundle' || group === active));
+    updateSelection();
+  });
   byId('mtrace-report-select-none').addEventListener('click',()=>{ groups.forEach(group=>setGroup(group,false)); updateSelection(); });
   panel.addEventListener('toggle',()=>{ if(panel.open) refreshStatus(); });
   check.addEventListener('click',refreshStatus);

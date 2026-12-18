@@ -81,6 +81,61 @@ async function bundleOptions(rows: Source[], species: string, options: Record<st
   return { ...options, ...bundle, operatorCode };
 }
 
+async function listBundles(species: string, from: unknown, to: unknown) {
+  const dates = [from,to].map(value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? Date.parse(value) : NaN);
+  if (dates.some(value => !Number.isFinite(value)) || dates[1] < dates[0] || dates[1]-dates[0] > 370 * 86400000) {
+    throw Error("조회 기간을 1년 이내로 지정하세요.");
+  }
+  const operatorCode = env("MTRACE_REPORT_OPERATOR_CODE");
+  if (!/^\d{4}$/.test(operatorCode)) throw Error("이력제 영업자코드 설정을 확인하세요.");
+  const { data: outputs, error } = await db.from("transactions").select("prod_id,date")
+    .eq("type", "생산입고").is("deleted_at", null).not("prod_id", "is", null)
+    .gte("date", from).lte("date", to).ilike("lot", `L${species === "cattle" ? "0" : "1"}______${operatorCode}___`)
+    .order("date").limit(501);
+  if (error || !outputs) throw Error("생산입고의 묶음번호를 불러오지 못했습니다.");
+  if (outputs.length > 500) throw Error("생산입고가 500건을 초과했습니다. 조회 기간을 좁혀주세요.");
+  const workDates = new Map<string,string>();
+  for (const output of outputs) {
+    if (output.prod_id && !workDates.has(output.prod_id)) workDates.set(output.prod_id, output.date);
+  }
+  const workIds = [...workDates.keys()];
+  const workRows = new Map<string,Source[]>();
+  for (let offset = 0; offset < workIds.length; offset += 25) {
+    const { data, error } = await db.from("transactions").select(columns)
+      .in("prod_id", workIds.slice(offset, offset+25)).in("type", ["사용", "생산입고"])
+      .is("deleted_at", null).order("id").limit(501);
+    if (error || !data) throw Error("생산작업의 투입 원육을 불러오지 못했습니다.");
+    if (data.length > 500) throw Error("생산작업 자료가 많습니다. 조회 기간을 좁혀주세요.");
+    for (const row of data as Source[]) {
+      if (!workRows.has(row.prod_id)) workRows.set(row.prod_id, []);
+      workRows.get(row.prod_id)!.push(row);
+    }
+  }
+  const rows = [];
+  for (const [workId, workDate] of workDates) {
+    const related = workRows.get(workId) || [];
+    const inputs = related.filter(row => row.type === "사용");
+    if (!inputs.length || inputs.some(row => !row.origin?.includes("국내") || row.is_stock_adjust)) continue;
+    let bundle;
+    try {
+      bundle = resolveRecordedBundle({species,operatorCode,rows:inputs,workRows:related});
+    } catch {
+      continue;
+    }
+    const outputProducts = [...new Set(related.filter(row => row.type === "생산입고")
+      .map(row => String(row.raw?.product || "")).filter(Boolean))];
+    for (const row of inputs) {
+      rows.push({ transactionId:row.id, date:row.date, workDate, sourceKey:`prod:${workId}`, ...bundle, outputProducts,
+        product:String(row.raw?.product || ""), origin:row.origin, lot:row.lot, weight:row.weight, updatedAt:row.updated_at,
+        boxCount:row.raw?.boxCount, livestockGrades:row.raw?.livestockGrades, labelProductId:row.raw?.labelProductId,
+        partCode:row.raw?.nationalPartCode, partName:row.raw?.nationalPartName, slaughterNo:row.raw?.slaughterNo });
+      if (rows.length > 500) throw Error("투입 원육이 500건을 초과했습니다. 조회 기간을 좁혀주세요.");
+    }
+  }
+  return rows;
+}
+
 async function submit(species: string, kind: string, entries: Entry[], options: Record<string, unknown>) {
   const provider = `domestic_${species}`;
   const rows = await rowsFor(entries, species, kind);
@@ -156,7 +211,7 @@ Deno.serve(async req => {
   try {
     const raw = await req.text();
     if (raw.length > 64000) return json({error:"요청이 너무 큽니다."},413);
-    const { sessionToken, action, species, kind, entries, options } = JSON.parse(raw);
+    const { sessionToken, action, species, kind, entries, options, from, to } = JSON.parse(raw);
     if (typeof sessionToken !== "string" || !sessionToken || sessionToken.length > 512) {
       return json({error:"ERP에 다시 로그인하세요."},401);
     }
@@ -164,6 +219,10 @@ Deno.serve(async req => {
       p_token:sessionToken, p_menu_code:"trace_integration", p_action:action === "send" ? "api_send" : "view",
     });
     if (authorized !== true) return json({error:"국내산 이력 신고 권한을 확인하세요."},403);
+    if (action === "bundle-list") {
+      if (!["cattle","pig"].includes(species)) return json({error:"국내산 소·돼지를 선택하세요."},400);
+      return json({rows:await listBundles(species,from,to)});
+    }
     if (action === "status") {
       const result = await registry().select("source_key,provider,report_type,status,last_error")
         .like("source_key", `mtrace:${mode === "R" ? "R" : "T"}:%`).order("updated_at",{ascending:false}).limit(20);
