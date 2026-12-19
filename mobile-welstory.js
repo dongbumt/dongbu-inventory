@@ -1,6 +1,5 @@
 (function(root){
   'use strict';
-  const sessionKey='dbmt_erp_user_session_token';
   const units={KG:'kg',BOX:'박스',PAC:'팩'};
   const fmt=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:2});
   const stamp=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -20,17 +19,15 @@
     list.append(el);
     return el;
   }
-  function create({rpc,active}){
+  function create({rpc,getToken,active}){
     const panels=['stock','dispatch'].map(x=>document.getElementById('view-welstory-'+x));
     const get=(panel,key)=>panel.querySelector('[data-wm="'+key+'"]');
-    const token=()=>{try{return sessionStorage.getItem(sessionKey)||'';}catch(_){return '';}};
+    const token=()=>getToken()||'';
     let panel=null,job=null,snapshot=null,stock=null,downloading=false;
-    function reset({forgetSession=false}={}){
-      if(forgetSession)try{sessionStorage.removeItem(sessionKey);}catch(_){}
+    function reset(){
       job?.controller.abort();job=null;panel=null;snapshot=null;stock=null;downloading=false;
       for(const p of panels){
         for(const k of ['list','history','message'])get(p,k)?.replaceChildren();
-        get(p,'login').hidden=true;
         if(get(p,'excel'))get(p,'excel').disabled=true;
       }
     }
@@ -89,8 +86,8 @@
       reset();
       if(!active())return;
       panel=panels[view==='welstory-stock'?0:1];
-      const p=panel,t=token(),login=get(p,'login'),message=get(p,'message');
-      if(!t){login.hidden=false;message.textContent='삼성웰스토리 조회는 개인 ERP 계정이 필요합니다.';return;}
+      const p=panel,t=token(),message=get(p,'message');
+      if(!t){message.textContent='모바일 관리자 로그인이 필요합니다.';return;}
       const date=get(p,'date');
       if(date&&!date.value)date.value=today();
       const selected=date?.value;
@@ -99,12 +96,11 @@
       const timer=setTimeout(()=>task.controller.abort(),30000);
       message.textContent='불러오는 중…';
       try{
-        const reply=await rpc(date?'dbmt_erp_get_welstory_dispatch':'dbmt_erp_get_welstory_management',
+        const reply=await rpc(date?'dbmt_mobile_admin_welstory_dispatch':'dbmt_mobile_admin_welstory_stock',
           date?{p_token:t,p_ship_date:selected}:{p_token:t},{signal:task.controller.signal});
         if(!current())return;
         if(reply?.ok!==true){
-          login.hidden=false;
-          message.textContent=reply?.code==='permission_denied'?'삼성웰스토리 조회 권한이 있는 개인 ERP 계정으로 로그인해 주세요.':'개인 ERP 로그인 상태를 확인해 주세요.';
+          message.textContent=reply?.code==='permission_denied'?'이 모바일 관리자 계정에는 삼성웰스토리 조회 권한이 없습니다.':'모바일 관리자 로그인 상태를 확인해 주세요.';
           return;
         }
         if(date){snapshot=reply.snapshot;drawDispatch(snapshot);}
@@ -119,7 +115,7 @@
       const button=get(p,'excel');downloading=true;button.disabled=true;
       const current=()=>active()&&panel===p&&snapshot===s&&token()===t&&get(p,'date').value===d;
       try{
-        const r=await rpc('dbmt_erp_get_welstory_dispatch',{p_token:t,p_ship_date:d,p_excel:true});
+        const r=await rpc('dbmt_mobile_admin_welstory_dispatch',{p_token:t,p_ship_date:d,p_excel:true});
         if(!current())return;
         if(!r?.ok||!r.excel||r.snapshot?.observedAt!==s.observedAt){
           await show('welstory-dispatch');return;
