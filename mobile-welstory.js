@@ -4,6 +4,7 @@
   const fmt=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:2});
   const stamp=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
   const kg=v=>v==null?'중량 미확인':fmt.format(v)+'kg';
+  const lotBoxes=v=>Number.isSafeInteger(v)&&v>=0?fmt.format(v)+'박스':'박스 수량 미확인';
   const when=v=>v&&Number.isFinite(Date.parse(v))?stamp.format(new Date(v)):'—';
   const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
   const make=(tag,cl,value)=>{
@@ -45,7 +46,7 @@
         if(stockRows.length){
           const breakdown=make('details',''),head=make('summary','','이력번호별 재고');
           breakdown.append(head);
-          for(const r of stockRows)row(breakdown,r.product||'품목',kg(r.stock),[r.stockLocation,r.origin,r.lot?'LOT '+r.lot:'이력번호 없음']);
+          for(const r of stockRows)row(breakdown,r.product||'품목',kg(r.stock)+' · '+lotBoxes(r.stockBoxes),[r.stockLocation,r.origin,r.lot?'LOT '+r.lot:'이력번호 없음']);
           card.append(breakdown);
         }
       }
