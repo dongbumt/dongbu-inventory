@@ -27,12 +27,12 @@ const root=path.resolve(__dirname,'..');
    else if(name==='dbmt_mobile_admin_driver_week')data={attendance:[]};
    else if(name==='dbmt_mobile_admin_logout')data=true;
    else{
-    assert.equal(p.p_token,'test-erp','Welstory must not use mobile PIN token');
+    assert.equal(p.p_token,'test-mobile','Welstory must reuse the mobile PIN session');
     if(deny)data={ok:false,code:'permission_denied'};
-    else if(name==='dbmt_erp_get_welstory_management'){
+    else if(name==='dbmt_mobile_admin_welstory_stock'){
      data={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
       products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:12,lot:'QA-001',stockRowId:'stock-1'}]};
-    }else if(name==='dbmt_erp_get_welstory_dispatch'){
+    }else if(name==='dbmt_mobile_admin_welstory_dispatch'){
      if(hold)await new Promise(resolve=>release=resolve);
      data=p.p_ship_date==='2026-12-20'?{ok:true,snapshot,...(p.p_excel?{excel:'UEsDBA==',filename:'출고표.xlsx'}:{})}:{ok:true,snapshot:null};
     }else throw Error('Unexpected RPC '+name);
@@ -43,10 +43,7 @@ const root=path.resolve(__dirname,'..');
   await page.locator('[data-view=welstory-stock]').click();
   assert.equal(await page.locator('.menu button').count(),11);
   const stock=page.locator('#view-welstory-stock'),dispatch=page.locator('#view-welstory-dispatch');
-  await stock.getByRole('link',{name:'개인 ERP 계정으로 로그인'}).waitFor();
-  assert.match(await stock.getByRole('link').getAttribute('href'),/mobile-welstory=stock$/);
-  assert.equal(calls.filter(c=>c.name.startsWith('dbmt_erp_')).length,0);
-  await page.evaluate(()=>sessionStorage.setItem('dbmt_erp_user_session_token','test-erp'));
+  await stock.getByText('12kg',{exact:true}).first().waitFor();
   deny=true;await stock.getByRole('button',{name:'재고 새로고침'}).click();
   await stock.getByRole('status').getByText(/조회 권한/).waitFor();
   assert.equal(await stock.locator('[data-wm=list] .row').count(),0);
@@ -75,7 +72,7 @@ const root=path.resolve(__dirname,'..');
   release?.();
   await page.locator('#login-view').waitFor();
   assert.equal(await dispatch.locator('[data-wm=list] .row').count(),0);
-  assert.equal(await page.evaluate(()=>sessionStorage.getItem('dbmt_erp_user_session_token')),null);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dbmt_mobile_admin_session_token')),null);
   assert.deepEqual(errs,[]);
   console.log('Mobile Welstory: 11 menus, existing signed-in path, deny/allow, shared stock model, dispatch date, XLSX, 320–760px, logout PASS');
  }finally{await browser.close();}
