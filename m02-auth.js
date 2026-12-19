@@ -553,6 +553,12 @@
     if(typeof window.startAuthenticatedErp === 'function') await window.startAuthenticatedErp();
     if(sessionToken()!==token || !isPersonal()) return;
     closeLogin();
+    const mobileWelstory=new URLSearchParams(window.location.search).get('mobile-welstory');
+    if(mobileWelstory==='stock'||mobileWelstory==='dispatch'){
+      if(can('welstory_management','view')){
+        window.location.replace('mobile-admin.html?welstory='+mobileWelstory);
+      }else window.toast?.('삼성웰스토리 조회 권한이 있는 계정으로 다시 로그인해 주세요.');
+    }
   }
 
   async function changeLoginUser(){
