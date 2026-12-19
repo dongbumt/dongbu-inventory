@@ -24,7 +24,7 @@ const html=fs.readFileSync(path.join(root,'mobile-admin.html'),'utf8');
 for(const x of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))if(x[1].trim())new vm.Script(x[1]);
 assert.equal((html.match(/data-view="/g)||[]).length,11);
 const raw={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
- products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:12,lot:'QA-001',stockRowId:'stock-1'}]};
+ products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:46.94,lot:'QA-001',stockRowId:'stock-1'}]};
 const calls=[];let reply,active=true;
 const ui=c.DBMTMobileWelstory.create({getToken:()=>accountToken,active:()=>active,rpc:async(n,p)=>{calls.push({n,p});return reply;}});
 (async()=>{
@@ -32,7 +32,10 @@ const ui=c.DBMTMobileWelstory.create({getToken:()=>accountToken,active:()=>activ
  accountToken='mobile-test-token';reply={ok:false,code:'permission_denied'};await ui.show('welstory-stock');
  assert.match(stock.message.textContent,/조회 권한/);assert.equal(stock.list.childNodes.length,0);
  reply=raw;await ui.show('welstory-stock');
- assert.match(stock.list.textContent,/12kg/);assert.match(stock.list.textContent,/LOT QA-001/);
+ const productCard=stock.list.childNodes[0];
+ assert.equal(productCard.childNodes[0].childNodes[1].textContent,'46.94kg');
+ assert.equal(productCard.childNodes[2].childNodes[1].childNodes[0].childNodes[1].textContent,'46.94kg');
+ assert.match(stock.list.textContent,/LOT QA-001/);
  stock.search.value='없는 품목';stock.search.fire('input');assert.match(stock.list.textContent,/조건에 맞는 재고가 없습니다/);
  assert.equal(calls.at(-1).p.p_token,'mobile-test-token');
  dispatch.date.value='2026-12-20';

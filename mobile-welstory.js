@@ -37,9 +37,10 @@
       list.replaceChildren();
       const items=stock.rows.filter(x=>root.DBMTWelstoryModel.key([x.spec.trader,x.spec.material,x.spec.cutting_spec,...x.productNames].join(' ')).includes(query));
       const shown=items.slice(0,200);
+      // The report aggregate is in hundredths of a kg; individual lot rows are already in kg.
       for(const {spec,stock:amount,productNames,stockRows,sharedStock,wholeItemStock} of shown){
         const card=row(list,spec.trader+' · '+(spec.material||productNames.join(', ')||'—'),
-          !stockRows.length&&!spec.sales_product_id?'미연결':kg(amount),[
+          !stockRows.length&&!spec.sales_product_id?'미연결':kg(amount/100),[
           spec.cutting_spec,productNames.join(', '),sharedStock?'공유 재고 포함':wholeItemStock?'품목 전체 재고':'']);
         if(stockRows.length){
           const breakdown=make('details',''),head=make('summary','','이력번호별 재고');
