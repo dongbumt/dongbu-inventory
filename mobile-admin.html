@@ -24,7 +24,6 @@
     .icon-btn{width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:20px;line-height:1}.logout{height:36px;border:1px solid var(--line);border-radius:6px;background:#fff;padding:0 10px;font-size:12px;font-weight:800}
     .sync-line{height:3px;background:#e7eaee}.sync-line.loading:after{content:"";display:block;height:100%;width:40%;background:var(--accent);animation:load 1s infinite ease-in-out}@keyframes load{from{transform:translateX(-100%)}to{transform:translateX(350%)}}
     .menu{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;padding:8px;background:#e3e7eb;border-bottom:1px solid var(--line)}
-    [data-wm=login]:not([hidden]){display:inline-block;margin:0 10px 8px}
     .menu button{min-width:0;height:48px;border:0;background:#fff;color:#45515e;font-size:11px;font-weight:800;line-height:1.2;padding:4px 2px}.menu button.active{background:#26313d;color:#fff}.menu .mark{display:block;font-size:15px;margin-bottom:3px}
     .view{display:none}.view.active{display:block}.section-head{position:sticky;top:59px;z-index:10;display:flex;align-items:center;gap:8px;min-height:48px;padding:8px 12px;background:#fff;border-bottom:1px solid var(--line)}
     .section-head h1{flex:1;margin:0;font-size:17px}.count{font-size:11px;color:var(--muted);white-space:nowrap}.controls{padding:10px 12px;background:var(--soft);border-bottom:1px solid var(--line)}
@@ -84,7 +83,6 @@
         <button data-wm="refresh" class="small-action" type="button">재고 새로고침</button>
       </div></div>
       <div data-wm="message" class="mp-message" role="status"></div>
-      <a data-wm="login" class="small-action" href="index.html?mobile-welstory=stock" hidden>개인 ERP 계정으로 로그인</a>
       <div data-wm="list" class="list"></div>
     </section>
 
@@ -96,7 +94,6 @@
         <button data-wm="excel" class="small-action" type="button" disabled>엑셀 다운로드</button>
       </div></div>
       <div data-wm="message" class="mp-message" role="status"></div>
-      <a data-wm="login" class="small-action" href="index.html?mobile-welstory=dispatch" hidden>개인 ERP 계정으로 로그인</a>
       <div data-wm="list" class="list"></div>
       <div data-wm="history" class="list"></div>
     </section>
@@ -215,7 +212,7 @@
   <script src="mobile-production.js?v=20261217opt1"></script>
   <script src="ledger-model.js?v=20261219mobilewelstory1"></script>
   <script src="welstory-model.js?v=20261216names1"></script>
-  <script src="mobile-welstory.js?v=20261219mobilewelstory1"></script>
+  <script src="mobile-welstory.js?v=20261219mobilewelstory2"></script>
   <script>
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY='sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg';
@@ -225,8 +222,7 @@
     let snapshot=null;
     let driverData=null;
     let stockRows=[];
-    const requestedWelstory=new URLSearchParams(location.search).get('welstory');
-    let currentView=['stock','dispatch'].includes(requestedWelstory)?'welstory-'+requestedWelstory:localStorage.getItem(VIEW_KEY)||'schedule';
+    let currentView=localStorage.getItem(VIEW_KEY)||'schedule';
     let selectedScheduleDate=localDate();
     let snapshotRequest=0;
 
@@ -252,7 +248,7 @@
     function limitedRows(rows,render,limit=200){const shown=rows.slice(0,limit);return shown.map(render).join('')+(rows.length>limit?`<div class="more">${rows.length-limit}건이 더 있습니다. 검색 조건을 좁혀주세요.</div>`:'')}
 
     const mobileWelstory=DBMTMobileWelstory.create({
-      rpc, active:()=>Boolean(adminToken&&snapshot)&&currentView.startsWith('welstory-')
+      rpc, getToken:()=>adminToken, active:()=>Boolean(adminToken&&snapshot)&&currentView.startsWith('welstory-')
     });
     window.addEventListener('pageshow',event=>{if(event.persisted&&adminToken&&snapshot&&currentView.startsWith('welstory-'))mobileWelstory.show(currentView);});
 
@@ -267,7 +263,7 @@
     }
     async function logoutAdmin(){
       const token=adminToken;adminToken='';snapshot=null;driverData=null;stockRows=[];localStorage.removeItem(TOKEN_KEY);
-      snapshotRequest++;DBMTMobileProduction.reset();mobileWelstory.reset({forgetSession:true});
+      snapshotRequest++;DBMTMobileProduction.reset();mobileWelstory.reset();
       document.getElementById('app-view').classList.add('hidden');document.getElementById('login-view').classList.remove('hidden');
       if(token)rpc('dbmt_mobile_admin_logout',{p_token:token}).catch(()=>{});
     }
@@ -279,7 +275,7 @@
         snapshot=result;stockRows=buildStockRows(snapshot.transactions||[]);prepareFilters();
         document.getElementById('account-label').textContent=`${snapshot.account?.displayName||'관리자'} · ${new Date(snapshot.serverTime).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}`;
         document.getElementById('login-view').classList.add('hidden');document.getElementById('app-view').classList.remove('hidden');showView(currentView);await loadDriverWeek(true);
-      }catch(err){if(token!==adminToken||request!==snapshotRequest)return;adminToken='';snapshot=null;DBMTMobileProduction.reset();mobileWelstory.reset({forgetSession:true});localStorage.removeItem(TOKEN_KEY);document.getElementById('app-view').classList.add('hidden');document.getElementById('login-view').classList.remove('hidden');setMessage(err.message,'error')}
+      }catch(err){if(token!==adminToken||request!==snapshotRequest)return;adminToken='';snapshot=null;DBMTMobileProduction.reset();mobileWelstory.reset();localStorage.removeItem(TOKEN_KEY);document.getElementById('app-view').classList.add('hidden');document.getElementById('login-view').classList.remove('hidden');setMessage(err.message,'error')}
       finally{if(request===snapshotRequest)setLoading(false)}
     }
     async function refreshAll(){await loadSnapshot()}
