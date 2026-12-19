@@ -24,7 +24,7 @@ const html=fs.readFileSync(path.join(root,'mobile-admin.html'),'utf8');
 for(const x of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))if(x[1].trim())new vm.Script(x[1]);
 assert.equal((html.match(/data-view="/g)||[]).length,11);
 const raw={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
- products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:46.94,lot:'QA-001',stockRowId:'stock-1'}]};
+ products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:46.94,boxCount:2,lot:'QA-001',stockRowId:'stock-1'}]};
 const calls=[];let reply,active=true;
 const ui=c.DBMTMobileWelstory.create({getToken:()=>accountToken,active:()=>active,rpc:async(n,p)=>{calls.push({n,p});return reply;}});
 (async()=>{
@@ -34,8 +34,17 @@ const ui=c.DBMTMobileWelstory.create({getToken:()=>accountToken,active:()=>activ
  reply=raw;await ui.show('welstory-stock');
  const productCard=stock.list.childNodes[0];
  assert.equal(productCard.childNodes[0].childNodes[1].textContent,'46.94kg');
- assert.equal(productCard.childNodes[2].childNodes[1].childNodes[0].childNodes[1].textContent,'46.94kg');
+ assert.equal(productCard.childNodes[2].childNodes[1].childNodes[0].childNodes[1].textContent,'46.94kg · 2박스');
  assert.match(stock.list.textContent,/LOT QA-001/);
+ reply={...raw,ledger:[...raw.ledger,
+   {...raw.ledger[0],id:'r2',weight:1,boxCount:0,lot:'QA-002',stockRowId:'stock-2'},
+   {...raw.ledger[0],id:'r3',weight:33,boxCount:undefined,lot:'QA-003',stockRowId:'stock-3'}]};
+ await ui.show('welstory-stock');
+ const detailRows=stock.list.childNodes[0].childNodes[2].childNodes.slice(1);
+ const amountFor=lot=>detailRows.find(row=>row.textContent.includes(lot)).childNodes[0].childNodes[1].textContent;
+ assert.equal(amountFor('QA-001'),'46.94kg · 2박스');
+ assert.equal(amountFor('QA-002'),'1kg · 0박스');
+ assert.equal(amountFor('QA-003'),'33kg · 박스 수량 미확인');
  stock.search.value='없는 품목';stock.search.fire('input');assert.match(stock.list.textContent,/조건에 맞는 재고가 없습니다/);
  assert.equal(calls.at(-1).p.p_token,'mobile-test-token');
  dispatch.date.value='2026-12-20';
