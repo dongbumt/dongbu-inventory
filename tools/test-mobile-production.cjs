@@ -23,7 +23,7 @@ new vm.Script(fs.readFileSync(path.join(root,'mobile-production.js'),'utf8'));
       const request=route.request(),url=new URL(request.url());
       if(url.origin==='http://mobile.test'){
         const file=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1);
-        if(!['mobile-admin.html','sync-activity.js','mobile-production.js','stock-locations.js','stock-ledger.js','stock-receipt-view.js','pda-transaction-summary.js','work-order-stock-groups.js','styles/mobile-production.css'].includes(file))return route.fulfill({status:404,body:''});
+        if(!['mobile-admin.html','sync-activity.js','mobile-production.js','stock-locations.js','stock-ledger.js','stock-receipt-view.js','pda-transaction-summary.js','work-order-stock-groups.js','styles/mobile-production.css','mobile-welstory.js','ledger-model.js','welstory-model.js'].includes(file))return route.fulfill({status:404,body:''});
         return route.fulfill({contentType:file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'text/html',body:fs.readFileSync(path.join(root,file),'utf8')});
       }
       const headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'POST,OPTIONS'};
@@ -60,7 +60,7 @@ new vm.Script(fs.readFileSync(path.join(root,'mobile-production.js'),'utf8'));
     await context.addInitScript(()=>{if(location.origin==='http://mobile.test'){localStorage.setItem('dbmt_mobile_admin_session_token','qa-mobile-session');localStorage.setItem('dbmt_mobile_admin_view','production-plan');}});
     await page.goto('http://mobile.test/');
     await page.locator('#mp-list').getByText('돈등심',{exact:false}).waitFor();
-    assert.equal(await page.locator('.menu button').count(),9);assert.equal(await page.locator('#mp-grid button').count(),21);
+    assert.equal(await page.locator('.menu button').count(),11);assert.equal(await page.locator('#mp-grid button').count(),21);
     assert.match(await page.locator('#mp-totals').innerText(),/예정 100 KG/);assert.match(await page.locator('#mp-totals').innerText(),/완료 50 KG/);
     await page.locator('#mp-add').click();await page.locator('#mp-product').fill('새 생산품');await page.locator('#mp-trader').fill('삼성웰스토리');await page.locator('#mp-note').fill('5KG 진공포장');await page.locator('#mp-save').click();
     await page.waitForFunction(()=>document.getElementById('mp-message').textContent==='생산일정을 저장했습니다.');
