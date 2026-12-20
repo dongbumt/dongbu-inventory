@@ -10,10 +10,10 @@
   const downloadButton = byId('trace-meatwatch-download');
   const message = byId('trace-meatwatch-message');
   const kinds = {
-    purchase:{label:'매입',type:'입고',trade:'1'},
-    sale:{label:'매출',type:'출고',trade:'2'},
-    receipt:{label:'반입',type:'입고',trade:'2',needsReturnCheck:true},
-    return:{label:'반품',type:'출고',trade:'1',needsReturnCheck:true}
+    purchase:{label:'매입',type:'입고',trade:'1',status:'1'},
+    sale:{label:'매출',type:'출고',trade:'2',status:'1'},
+    receipt:{label:'반입',type:'입고',trade:'2',status:'2'},
+    return:{label:'반품',type:'출고',trade:'1',status:'2'}
   };
   const headers = [
     '매입.매출일자','매입.매출번호','거래구분','반품구분','매입.매출처\n사업자등록번호 또는 교부번호',
@@ -41,49 +41,75 @@
     ].filter(Boolean).join(' ');
   }
 
-  function appendPartCodeSheet(xlsx, workbook, meatType, name){
-    const codes = parseNationalPartSource(SM_IMPORT_PART_CODE_SOURCE[meatType]);
-    const base = codes.filter(({code})=>code.length === 5);
-    const detailHeadingRow = meatType === '소고기' ? 16 : 14;
-    const sections = [
-      ['부위'], ['부위코드','부위명'],
-      ...base.map(({code,name})=>[code,name]),
-      ...Array.from({length:detailHeadingRow - base.length - 2},()=>[]), ['상세 부위'],
-      ...base.map(({code})=>[
-        code,
-        ...codes.filter(part=>part.code.length === 6 && part.code.startsWith(code))
-          .map(part=>`${part.code}|${part.name}`)
-      ])
-    ];
-    const sheet = xlsx.utils.aoa_to_sheet(sections);
-    const lastColumn = xlsx.utils.decode_range(sheet['!ref']).e.c;
-    sheet['!merges'] = [
-      xlsx.utils.decode_range('A1:B1'),
-      {s:{r:detailHeadingRow,c:0},e:{r:detailHeadingRow,c:lastColumn}}
-    ];
-    xlsx.utils.book_append_sheet(workbook,sheet,name);
+  function transactionKind(tx){
+    if(tx.type !== '입고' && tx.type !== '출고') return null;
+    const inbound = tx.type === '입고';
+    if(tx._pdaAction === 'return') return inbound ? kinds.receipt : kinds.return;
+    const note = str(tx.note);
+    const tag = (note.match(/^\[([^\]]+)\]/)?.[1] || note).replace(/\s+/g,'');
+    if(inbound && (['반입','반품','매출반품','반입(매출반품)'].includes(tag) || tx.trader === '제품 반입')){
+      return kinds.receipt;
+    }
+    if(!inbound && ['반품','매입반품','반품반출','반출(반품)'].includes(tag)) return kinds.return;
+    return inbound ? kinds.purchase : kinds.sale;
   }
 
-  function exportRows(rows, kind){
-    const ledger = typeof transactions === 'undefined' ? [] : transactions;
-    const txById = new Map(ledger.map(tx=>[String(tx.id),tx]));
+  function registrationTime(tx){
+    return Number(window.transactionRegistrationTimes?.[String(tx.id)]) || 0;
+  }
+
+  function previousSale(tx, shipments){
+    const returnTime = registrationTime(tx);
+    const prior = (shipments.get(str(tx._pdaLabelId)) || [])
+      .filter(sale=>sale.date < tx.date ||
+        (sale.date === tx.date && (!returnTime || !registrationTime(sale) || registrationTime(sale) < returnTime)))
+      .sort((a,b)=>b.date.localeCompare(a.date) || registrationTime(b)-registrationTime(a));
+    const [first,next] = prior;
+    if(!first) return null;
+    if(first.date === tx.date && (!registrationTime(first) || !returnTime)) return null;
+    if(next?.date === first.date && (!registrationTime(next) || registrationTime(next) === registrationTime(first))) return null;
+    return first;
+  }
+
+  function exportRows(rows, kind, ledger){
+    const txById = new Map(ledger.map(tx=>[str(tx.id),tx]));
     const productById = new Map((typeof labelProducts === 'undefined' ? [] : labelProducts)
       .map(product=>[String(product.id),product]));
-    // The ledger does not supply a MeatWatch slip or confirmed return flag.
-    const missing = new Set(['전표번호']);
-    if(kind.needsReturnCheck) missing.add('반입·반품 여부');
-    const values = rows.map(row=>{
-      const tx = txById.get(String(row.transactionId)) || {};
+    const shipments = new Map();
+    if(kind === kinds.receipt){
+      for(const tx of ledger){
+        if(tx.type !== '출고' || tx._pdaAction !== 'ship' || !tx._pdaLabelId || !tx.trader || !tx.date) continue;
+        const label = str(tx._pdaLabelId);
+        const sales = shipments.get(label) || [];
+        sales.push(tx);
+        shipments.set(label,sales);
+      }
+    }
+    const missing = new Set();
+    const values = [];
+    let unclassified = 0;
+    for(const row of rows){
+      const tx = txById.get(str(row.transactionId));
+      if(!tx || tx.type !== row.transactionType || str(tx.date) !== row.date){
+        unclassified++;
+        continue;
+      }
+      if(transactionKind(tx) !== kind) continue;
       const product = productById.get(String(tx.labelProductId || tx.productId)) || {};
-      const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
+      const traderKey = kind === kinds.receipt && row.trader === '제품 반입'
+        ? str(previousSale(tx,shipments)?.trader) : str(row.trader);
+      const trader = typeof getTraderInfo === 'function' ? getTraderInfo(traderKey) : {};
       const check = (value, valid, name) => {
         if(valid) return value;
         missing.add(name);
         return '';
       };
       const date = str(row.date).replace(/-/g,'');
+      // PDA checkout/receipt batches already identify a document. A PDA return may span customers.
+      const documentId = str(kind.status === '1' && (tx._pdaRequestId || tx._pdaRawRequestId) || tx.id);
+      const document = /^[1-9]\d{0,14}$/.test(documentId) ? Number(documentId) : documentId;
       const regno = str(trader.regno).replace(/-/g,'');
-      const name = str(trader.fullname) || str(row.trader);
+      const name = str(trader.fullname) || traderKey;
       const lot = str(row.lot);
       const representative = str(trader.ceo);
       const part = str(tx.nationalPartCode || product.nationalPartCode).toUpperCase();
@@ -93,18 +119,18 @@
       const productName = kind === kinds.sale ? exportProductName(row,tx,product) : '';
       const boxes = str(tx.boxCount);
       const weight = Number(Number(row.weight).toFixed(2));
-      return [
-        check(date,/^\d{8}$/.test(date),'거래일'),'',
-        kind.trade,kind.needsReturnCheck ? '' : '1',
+      values.push([
+        check(date,/^\d{8}$/.test(date),'거래일'),document,
+        kind.trade,kind.status,
         check(regno,/^\d{10,11}$/.test(regno),'사업자등록번호 또는 교부번호'),
         check(name,Boolean(name),'거래처'),check(representative,Boolean(representative),'대표자명'),'',warehouseNumber,
         check(lot,/^(?:\d{12}|\d{24})$/.test(lot),'이력번호'),
         check(part,validPart,'부위코드'),productName || (validPart ? partName : ''),
         check(Number(boxes),/^\d+$/.test(boxes) && Number.isSafeInteger(Number(boxes)),'박스 수'),
         check(weight,Number.isFinite(weight) && weight > 0,'중량'),rawMeatCategory
-      ];
-    });
-    return {values,missing};
+      ]);
+    }
+    return {values,missing,unclassified};
   }
 
   async function download(event){
@@ -132,11 +158,13 @@
       if(result.hasMore) throw Error('조회 결과가 500건을 초과했습니다. 기간을 좁혀주세요.');
       const rows = (result.rows || []).filter(row=>row.provider === 'meatwatch' && row.transactionType === kind.type
         && row.date >= from && row.date <= to);
-      if(!rows.length){
-        message.textContent = `${kind.label}에 해당하는 자료가 없습니다.`;
+      const ledger = typeof transactions === 'undefined' ? [] : transactions;
+      const {values,missing,unclassified} = exportRows(rows,kind,ledger);
+      const skipped = unclassified ? ` ERP 원본을 확인하지 못한 ${unclassified}건은 제외했습니다.` : '';
+      if(!values.length){
+        message.textContent = `${kind.label}으로 확인된 자료가 없습니다.${skipped}`;
         return;
       }
-      const {values,missing} = exportRows(rows,kind);
       const dateTag = `${from.replace(/-/g,'')}-${to.replace(/-/g,'')}`;
       const name = `수입유통영업UP-${kind.label}${dateTag}`;
       const xlsx = window.XLSX;
@@ -145,12 +173,10 @@
       values.forEach((row,index)=>{
         if(typeof row[13] === 'number') sheet[`N${index+2}`].z = '0.00';
       });
-      xlsx.utils.book_append_sheet(workbook,sheet,'Sheet1');
-      appendPartCodeSheet(xlsx,workbook,'소고기','쇠고기부위');
-      appendPartCodeSheet(xlsx,workbook,'돼지고기','돼지고기부위');
-      xlsx.writeFile(workbook,`확인용-${name}.xls`,{bookType:'biff8'});
-      const verifyReturn = kind.needsReturnCheck ? ` 실제 ${kind.label} 건만 남기고 D열에 2를 입력하세요.` : '';
-      message.textContent = `${kind.label} 후보 ${rows.length}건을 제출 양식(.xls)으로 내려받았습니다. 업로드 전 확인 항목: ${[...missing].join('·')}.${verifyReturn}`;
+      xlsx.utils.book_append_sheet(workbook,sheet,name);
+      xlsx.writeFile(workbook,`${name}.xls`,{bookType:'biff8'});
+      const review = missing.size ? ` 업로드 전 확인 항목: ${[...missing].join('·')}.` : '';
+      message.textContent = `${kind.label} ${values.length}건을 제출 양식(.xls)으로 내려받았습니다.${review}${skipped}`;
     }catch(error){
       message.textContent = error.message;
     }finally{
