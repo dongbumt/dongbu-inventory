@@ -930,3 +930,12 @@
     .production-board-viewer-actions{width:100%;justify-content:flex-start;}
     .production-board-preview-shell{min-height:260px;padding:5px;}
   }
+  #prod-body .prod-output-note-edit {
+    display:block;max-width:100%;margin:3px 0 0;padding:1px 0;background:none;border:0;
+    color:#416987;font:inherit;font-size:11px;line-height:1.45;text-align:left;
+    white-space:normal;overflow-wrap:anywhere;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer;
+  }
+  #prod-body .prod-output-note-edit:hover {color:#136caa;text-decoration-style:solid}
+  #prod-body .prod-output-note-editor {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+  #prod-body .prod-output-note-input {flex:1 0 100%;width:100%;min-width:0;padding:4px 5px;font-size:12px}
+  #prod-body .prod-output-note-editor .btn {padding:3px 7px;font-size:11px;line-height:1.3}

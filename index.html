@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261219stockhouse1">
+<link rel="stylesheet" href="styles/main.css?v=20261220prodnote1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -13503,6 +13503,8 @@ function getProdJobNo(entry){
 }
 
 function openEditProdEntry(id){
+  if(productionWritePending)return;
+  if(globalThis.DBMTProductionOutputNote?.editing(id)){toast('목록에서 입력 중인 생산품 비고를 먼저 저장하거나 취소해주세요.');return;}
   const entry=userProdEntries.find(e=>String(e.id)===String(id));
   if(!entry)return;
   if(!confirm('이 생산일보를 수정하시겠습니까?\n입력 폼에 데이터를 불러옵니다.'))return;
@@ -13855,7 +13857,7 @@ function renderProduction(){
       html+=`<td style="border-left:2px solid var(--color-border-tertiary)"></td>`;
       // 생산
       html+=out
-        ?`<td>${htmlEscape(out.product || '')}${out.packunit ? ` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(out.packunit)}</span>` : ''}${productionStockNoteHtml(out)}</td><td>${out.origin||''}</td>
+        ?`<td>${htmlEscape(out.product || '')}${out.packunit ? ` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(out.packunit)}</span>` : ''}${globalThis.DBMTProductionOutputNote?.html(e,out,i) ?? productionStockNoteHtml(out)}</td><td>${out.origin||''}</td>
            <td style="text-align:right">${out.qty.toFixed(2)}${boxCountDisplay(out.boxCount, '') ? `<br><small style="color:#666">${boxCountDisplay(out.boxCount)} 박스</small>` : ''}</td>
            <td style="text-align:right">${out.price?Math.ceil(out.price).toLocaleString():'-'}</td>
            <td style="text-align:right;font-weight:500">${out.amount?Math.round(parseAppNumber(out.qty)*parseAppNumber(out.price)).toLocaleString():'-'}</td>
@@ -13901,6 +13903,7 @@ function renderProduction(){
   }
 
   b.innerHTML = html || `<tr><td colspan="15" style="text-align:center;padding:24px;color:#999;">${(exactDate||filterFrom||filterTo)?'해당 기간의 생산일보가 없습니다':'데이터가 없습니다'}</td></tr>`;
+  globalThis.DBMTProductionOutputNote?.restore();
 }
 
 function productionLossFmtKg(value){
@@ -25178,6 +25181,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-deliveries.js?v=20261204weekend"></script>
 <script src="expense-stores.js?v=20261216store1"></script>
 <script src="shiplog-print.js?v=20261015fit2"></script>
+<script src="production-output-note.js?v=20261220prodnote1"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>
 <script src="work-orders-sync.js?v=20261217opt1"></script>
