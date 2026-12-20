@@ -10,13 +10,17 @@
     return draft?.id===String(id) && draft.token===token() && draft.editor.isConnected;
   }
 
-  function html(entry,out,index){
-    if(!entry._isUser || !allowed())return productionStockNoteHtml(out);
-    const note=productionStockNote(out);
+  function buttonHtml(entry,out,index){
+    if(!entry._isUser || !allowed())return '';
     const active=editing(entry.id) && draft.index===index && draft.previous.stockRowId===out.stockRowId;
     if(active)draft.focused=draft.editor.contains(document.activeElement);
-    return `<button type="button" class="prod-output-note-edit" data-entry-id="${htmlEscape(entry.id)}"
-      data-index="${index}" ${active?'data-editing':''} title="생산품 비고 수정">${note ? '비고: '+htmlEscape(note) : '+ 비고 입력'}</button>`;
+    return `<button type="button" class="btn btn-secondary btn-sm prod-output-note-edit" data-entry-id="${htmlEscape(entry.id)}"
+      data-index="${index}" ${active?'data-editing':''} title="생산품 비고 수정">비고 수정</button>`;
+  }
+
+  function showEditor(button,editor){
+    button.disabled=true;
+    button.closest('tr').querySelector('.prod-output-note').replaceChildren(editor);
   }
 
   // Inventory sync can rebuild the list mid-edit. Keep the input and its original
@@ -25,7 +29,7 @@
     if(!draft)return;
     const button=body.querySelector('.prod-output-note-edit[data-editing]');
     if(!button){draft=null;return;}
-    button.replaceWith(draft.editor);
+    showEditor(button,draft.editor);
     if(draft.focused)draft.input.focus({preventScroll:true});
   }
 
@@ -62,7 +66,7 @@
     };
     editor.querySelector('.prod-output-note-save').onclick=()=>save(current);
     editor.querySelector('.prod-output-note-cancel').onclick=cancel;
-    button.replaceWith(editor);
+    showEditor(button,editor);
     input.focus();
   }
 
@@ -112,5 +116,5 @@
     const button=event.target.closest('.prod-output-note-edit');
     if(button)open(button);
   });
-  root.DBMTProductionOutputNote={html,restore,editing};
+  root.DBMTProductionOutputNote={buttonHtml,restore,editing};
 })(window);

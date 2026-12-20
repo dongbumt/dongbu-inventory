@@ -6,8 +6,8 @@ const {loadErp}=require('./test-workspace-tabs.cjs');
 async function initialize(page){
   await loadErp(page);
   await page.evaluate(async()=>{
-    const output={product:'가상 살치살(작업)',origin:'미국산',lot:'QA-LOT',qty:4,boxCount:1,price:5000,amount:20000};
-    const entry={id:'qa-prod',_isUser:true,date:'2026/12/20',key:['2026/12/20','1'],job_no:'1',job_type:'생산',note:'공통 비고',
+    const output={product:'가상 살치살(작업)',origin:'미국산',lot:'L12345678901234',qty:4,boxCount:1,price:5000,amount:20000};
+    const entry={id:'qa-prod',_isUser:true,_labelCompletion:true,date:'2026/12/20',key:['2026/12/20','1'],job_no:'1',job_type:'생산',note:'공통 비고',
       inputs:[{product:'가상 살치살',stockNote:'투입 비고',qty:10,price:4000,amount:40000}],
       outputs:[{...output,stockRowId:'qa-first',note:'첫 비고'},{...output,stockRowId:'qa-second',note:''}]};
     const rows=entry.outputs.map(o=>({id:'receipt-'+o.stockRowId,_isProdOut:true,_isUser:true,_prodId:entry.id,
@@ -43,15 +43,46 @@ async function initialize(page){
   });
 }
 
+async function checkPlacement(page){
+  const list=page.locator('#prod-body'),actions=list.locator('.label-split-output-manage');
+  for(const completed of [false,true]){
+    await page.evaluate(value=>{
+      userProdEntries.find(e=>e.id==='qa-prod')._labelCompletion=value;
+      renderProduction();
+    },completed);
+    assert.equal(await actions.count(),2);
+    assert.equal(await list.locator('button.prod-output-note-edit').count(),2);
+    for(const width of [1500,1280]){
+      await page.setViewportSize({width,height:900});
+      assert(await list.locator('.prod-list-lot').evaluateAll(lots=>lots.length>0 && lots.every(el=>el.scrollWidth<=el.clientWidth+1)),width+'px lot fits');
+      for(const cell of await actions.all()){
+        const buttons=cell.locator('button:visible');
+        assert.deepEqual(await buttons.allInnerTexts(),completed?['라벨 분할','비고 수정']:['비고 수정']);
+        const bounds=await cell.boundingBox();
+        const edit=await cell.locator('button.prod-output-note-edit').boundingBox();
+        const split=cell.locator('.label-split-open');
+        assert.equal(await split.count(),completed?1:0);
+        assert(edit.x>=bounds.x-1 && edit.x+edit.width<=bounds.x+bounds.width+1,width+'px note button fits');
+        if(completed){
+          const label=await split.boundingBox();
+          assert(label.x>=bounds.x-1 && label.x+label.width<=edit.x+1,width+'px split button fits before note button');
+          assert(Math.abs(label.y+label.height/2-edit.y-edit.height/2)<2,width+'px actions share a line');
+        }
+      }
+    }
+  }
+  await page.setViewportSize({width:1500,height:900});
+}
+
 async function exercise(page){
-  const list=page.locator('#prod-body'),edits=list.locator('button.prod-output-note-edit');
+  const list=page.locator('#prod-body'),edits=list.locator('.label-split-output-manage button.prod-output-note-edit');
   const cell=list.locator('td').filter({hasText:'가상 살치살(작업)'}).nth(1);
   const input=cell.locator('input.prod-output-note-input'),save=cell.locator('button.prod-output-note-save');
   async function checkData(note){
     const actual=await page.evaluate(()=>{
       const entry=userProdEntries.find(e=>e.id==='qa-prod');
       const receipts=transactions.filter(t=>t._prodId===entry.id).map(t=>[t.stockRowId,t.stockNote,t.weight,t.boxCount,t.amount]).sort();
-      const stock=Object.values(getStockMap()).filter(s=>s.lot==='QA-LOT').map(s=>[s.stockRowId,s.stockNote,s.stock]).sort();
+      const stock=Object.values(getStockMap()).filter(s=>s.lot==='L12345678901234').map(s=>[s.stockRowId,s.stockNote,s.stock]).sort();
       return {job:entry.note,inputs:entry.inputs.map(o=>o.stockNote),outputs:entry.outputs.map(o=>o.note),receipts,stock};
     });
     assert.deepEqual(actual,{job:'공통 비고',inputs:['투입 비고'],outputs:['첫 비고',note],
@@ -119,6 +150,7 @@ async function exercise(page){
     page.on('pageerror',error=>errors.push(error.message));
     page.setDefaultTimeout(5000);
     await initialize(page);
+    await checkPlacement(page);
     await exercise(page);
     assert.deepEqual(errors,[]);
     console.log('PASS: inline production output notes, stock linkage, draft retention, errors and permissions');
