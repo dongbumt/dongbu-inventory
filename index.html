@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261220prodnote2">
+<link rel="stylesheet" href="styles/main.css?v=20261220prodboxes">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -1392,19 +1392,21 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     <div class="tbl-wrap">
       <table id="prod-list-table" style="table-layout:fixed;width:100%;">
         <colgroup>
-          <col style="width:7%;">    <!-- 작업일 -->
+          <col style="width:8%;">    <!-- 작업일 -->
           <col style="width:10.5%;"> <!-- 투입 품목 -->
           <col style="width:5.5%;">  <!-- 원산지 -->
+          <col style="width:42px;">  <!-- 투입 박스수 -->
           <col style="width:5.5%;">  <!-- 투입량 -->
           <col style="width:6%;">    <!-- 투입단가 -->
-          <col style="width:6.5%;">  <!-- 투입금액 -->
+          <col style="width:8%;">    <!-- 투입금액 -->
           <col style="width:8.5%;">  <!-- 투입이력번호 -->
           <col style="width:1%;">    <!-- 구분선 -->
           <col style="width:10.5%;"> <!-- 생산 품목 -->
           <col style="width:5.5%;">  <!-- 원산지 -->
+          <col style="width:42px;">  <!-- 생산 박스수 -->
           <col style="width:5.5%;">  <!-- 생산량 -->
           <col style="width:6%;">    <!-- 생산단가 -->
-          <col style="width:6.5%;">  <!-- 생산금액 -->
+          <col style="width:8%;">    <!-- 생산금액 -->
           <col style="width:8.5%;">  <!-- 생산이력번호 -->
           <col style="width:128px;"> <!-- 관리 -->
         </colgroup>
@@ -1412,6 +1414,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <th style="white-space:nowrap;">작업일</th>
           <th style="white-space:nowrap;">투입 품목</th>
           <th style="white-space:nowrap;">원산지</th>
+          <th class="prod-list-quantity">투입<br>박스수</th>
           <th style="text-align:right;">투입량<br>(KG)</th>
           <th style="text-align:right;white-space:nowrap;">투입단가</th>
           <th style="text-align:right;white-space:nowrap;">투입금액</th>
@@ -1419,6 +1422,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <th style="border-left:2px solid var(--border);"></th>
           <th style="white-space:nowrap;">생산 품목</th>
           <th style="white-space:nowrap;">원산지</th>
+          <th class="prod-list-quantity">생산<br>박스수</th>
           <th style="text-align:right;">생산량<br>(KG)</th>
           <th style="text-align:right;white-space:nowrap;">생산단가</th>
           <th style="text-align:right;white-space:nowrap;">생산금액</th>
@@ -13803,7 +13807,7 @@ function renderProduction(){
   const { entries, exactDate, filterFrom, filterTo, productQ, lotQ } = getFilteredProductionEntries('desc');
   
   if(!entries.length){
-    b.innerHTML='<tr><td colspan="15" style="text-align:center;padding:20px;color:var(--color-text-secondary)">검색 조건에 맞는 생산일보가 없습니다</td></tr>';
+    b.innerHTML='<tr><td colspan="17" style="text-align:center;padding:20px;color:var(--color-text-secondary)">검색 조건에 맞는 생산일보가 없습니다</td></tr>';
     const statusEl = document.getElementById('prod-filter-status');
     if(statusEl) statusEl.textContent = '0건';
     return;
@@ -13848,41 +13852,52 @@ function renderProduction(){
       // 투입
       html+=inp
         ?`<td>${htmlEscape(inp.product || '')}${inp.packunit ? ` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(inp.packunit)}</span>` : ''}${productionStockNoteHtml(inp)}</td><td>${inp.origin||''}</td>
-           <td style="text-align:right">${inp.qty.toFixed(2)}${boxCountDisplay(inp.boxCount, '') ? `<br><small style="color:#666">${boxCountDisplay(inp.boxCount)} 박스</small>` : ''}</td>
+           <td class="prod-list-quantity">${boxCountDisplay(inp.boxCount)}</td>
+           <td class="prod-list-quantity">${inp.qty.toFixed(2)}</td>
            <td style="text-align:right">${inp.price?inp.price.toLocaleString():'-'}</td>
            <td style="text-align:right;font-weight:500">${inp.amount?Math.round(inp.amount).toLocaleString():'-'}</td>
            <td class="prod-list-lot">${htmlEscape(inp.lot||'-')}</td>`
-        :'<td colspan="6"></td>';
+        :'<td colspan="7"></td>';
       // 구분선
       html+=`<td style="border-left:2px solid var(--color-border-tertiary)"></td>`;
       // 생산
       html+=out
         ?`<td>${htmlEscape(out.product || '')}${out.packunit ? ` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(out.packunit)}</span>` : ''}<div class="prod-output-note">${productionStockNoteHtml(out)}</div></td><td>${out.origin||''}</td>
-           <td style="text-align:right">${out.qty.toFixed(2)}${boxCountDisplay(out.boxCount, '') ? `<br><small style="color:#666">${boxCountDisplay(out.boxCount)} 박스</small>` : ''}</td>
+           <td class="prod-list-quantity">${boxCountDisplay(out.boxCount)}</td>
+           <td class="prod-list-quantity">${out.qty.toFixed(2)}</td>
            <td style="text-align:right">${out.price?Math.ceil(out.price).toLocaleString():'-'}</td>
            <td style="text-align:right;font-weight:500">${out.amount?Math.round(parseAppNumber(out.qty)*parseAppNumber(out.price)).toLocaleString():'-'}</td>
            <td class="prod-list-lot">${htmlEscape(out.lot||'-')}</td>`
-        :'<td colspan="6"></td>';
+        :'<td colspan="7"></td>';
       const splitButton=out && typeof DBMTLabelStockSplit === 'object' ? DBMTLabelStockSplit.buttonHtml(e,out) : '';
       const noteButton=out ? globalThis.DBMTProductionOutputNote?.buttonHtml(e,out,i) || '' : '';
       html+=`<td class="label-split-output-manage">${splitButton}${noteButton}</td>`;
       html+='</tr>';
     }
     // 소계 행
+    const usageCount=subMaterialUsageCountByProduction.get(String(e.id||''));
     html+=`<tr class="subtotal-row">
       <td></td>
-      <td colspan="3" style="text-align:right">투입합계</td>
-       <td></td><td style="text-align:right">${totalInQty.toFixed(2)}KG${totalInBoxes === null ? '' : `<br><small>${boxCountDisplay(totalInBoxes)} 박스</small>`}</td>
+      <td colspan="2" style="text-align:right">투입합계</td>
+      <td class="prod-list-quantity">${boxCountDisplay(totalInBoxes)}</td>
+      <td class="prod-list-quantity">${totalInQty.toFixed(2)}</td>
+      <td></td>
       <td style="text-align:right">${Math.round(totalInAmt).toLocaleString()}원</td>
+      <td></td>
       <td style="border-left:2px solid var(--color-border-tertiary)"></td>
       <td colspan="2">로스 <span style="color:${lossColor}">${lossKg.toFixed(2)}KG (${lossRate.toFixed(1)}%)</span></td>
-       <td style="text-align:right">${totalOutQty.toFixed(2)}KG${totalOutBoxes === null ? '' : `<br><small>${boxCountDisplay(totalOutBoxes)} 박스</small>`}</td>
+      <td class="prod-list-quantity">${boxCountDisplay(totalOutBoxes)}</td>
+      <td class="prod-list-quantity">${totalOutQty.toFixed(2)}</td>
       <td></td>
       <td style="text-align:right">${Math.round(totalOutAmt).toLocaleString()}원</td>
       <td></td>
-      <td style="white-space:nowrap;text-align:center;">
+      <td class="prod-list-manage">
         ${e._isUser
-          ? `<div style="margin-bottom:3px;"><button class="btn btn-sm" style="background:#7f8c8d;color:#fff;font-size:10px;padding:1px 5px;line-height:1.2;" onclick="openSubMaterialUsageModal(${jsArg(e.id)})">부자재${subMaterialUsageCountByProduction.get(String(e.id||'')) ? ` ${subMaterialUsageCountByProduction.get(String(e.id||''))}` : ''}</button></div><button class="btn btn-sm" style="background:#e67e22;color:#fff;margin-right:1px;font-size:10px;padding:1px 4px;line-height:1.2;" onclick="openEditProdEntry(${jsArg(e.id)})">수정</button><button class="btn btn-sm btn-danger" style="font-size:10px;padding:1px 4px;line-height:1.2;" onclick="deleteProdEntry(${jsArg(e.id)})">삭제</button>`
+          ? `<div class="prod-list-actions">
+               <button class="btn btn-sm" style="background:#7f8c8d" onclick="openSubMaterialUsageModal(${jsArg(e.id)})">부자재${usageCount ? ` ${usageCount}` : ''}</button>
+               <button class="btn btn-sm" style="background:#e67e22" onclick="openEditProdEntry(${jsArg(e.id)})">수정</button>
+               <button class="btn btn-sm btn-danger" onclick="deleteProdEntry(${jsArg(e.id)})">삭제</button>
+             </div>`
           : '<span style="font-size:10px;color:#aaa">원본</span>'}
       </td>
     </tr>`;
@@ -13904,7 +13919,7 @@ function renderProduction(){
     }
   }
 
-  b.innerHTML = html || `<tr><td colspan="15" style="text-align:center;padding:24px;color:#999;">${(exactDate||filterFrom||filterTo)?'해당 기간의 생산일보가 없습니다':'데이터가 없습니다'}</td></tr>`;
+  b.innerHTML = html || `<tr><td colspan="17" style="text-align:center;padding:24px;color:#999;">${(exactDate||filterFrom||filterTo)?'해당 기간의 생산일보가 없습니다':'데이터가 없습니다'}</td></tr>`;
   globalThis.DBMTProductionOutputNote?.restore();
 }
 

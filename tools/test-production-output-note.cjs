@@ -19,7 +19,8 @@ async function initialize(page){
     window.sbRpc=async(name,args)=>{
       if(name==='dbmt_erp_session'){
         const result=await rpc(name,args);
-        if(qa.readOnly)result.permissions.find(p=>p.menuCode==='production').canUpdate=false;
+        const production=result.permissions.find(p=>p.menuCode==='production');
+        production.canDelete=production.canUpdate=!qa.readOnly;
         return result;
       }
       if(name==='dbmt_erp_check_inventory'||name==='dbmt_erp_check_inventory_changes'){
@@ -37,10 +38,40 @@ async function initialize(page){
       if(name==='dbmt_erp_append_change_logs')return {ok:true};
       return rpc(name,args);
     };
+    await DBMTAuth.initializeSession(true);
     await showPage('p-production',document.getElementById('nav-production'));
     document.getElementById('prod-filter-date').value='2026-12-20';
     await runProductionSearch();
   });
+}
+
+async function checkQuantities(page){
+  const headers=await page.locator('#prod-list-table thead th').allTextContents();
+  assert.equal(headers.length,17);
+  assert.deepEqual([3,4,11,12].map(i=>headers[i].trim()),['투입박스수','투입량(KG)','생산박스수','생산량(KG)']);
+  const layouts=await page.evaluate(()=>{
+    const entry=userProdEntries.find(e=>e.id==='qa-prod'),{inputs,outputs}=entry;
+    function read(){
+      renderProduction();
+      return [...document.querySelectorAll('#prod-body tr')].map((row,i)=>{
+        const subtotal=row.classList.contains('subtotal-row');
+        const columns=[...row.cells].flatMap(c=>Array(c.colSpan).fill(c.textContent.trim()));
+        if(i&&!subtotal)columns.unshift(''); // Work date spans both detail rows.
+        return [columns.length,...[3,4,11,12].map(j=>columns[j])];
+      });
+    }
+    const first=read();
+    entry.inputs=[{...inputs[0],boxCount:0},{...inputs[0],product:'가상 등심',boxCount:3,qty:1.25}];
+    entry.outputs=[{...outputs[0],boxCount:0}];
+    const second=read();
+    Object.assign(entry,{inputs,outputs});
+    renderProduction();
+    return [first,second];
+  });
+  assert.deepEqual(layouts,[
+    [[17,'-','10.00','1','4.00'],[17,'','','1','4.00'],[17,'-','10.00','2','8.00']],
+    [[17,'0','10.00','0','4.00'],[17,'3','1.25','',''],[17,'3','11.25','0','4.00']]
+  ]);
 }
 
 async function checkPlacement(page){
@@ -54,6 +85,13 @@ async function checkPlacement(page){
     assert.equal(await list.locator('button.prod-output-note-edit').count(),2);
     for(const width of [1500,1280]){
       await page.setViewportSize({width,height:900});
+      const manage=list.locator('.subtotal-row td:last-child');
+      assert.deepEqual(await manage.locator('button:visible').allInnerTexts(),['부자재','수정','삭제']);
+      assert(await manage.evaluate(cell=>{
+        const bounds=cell.getBoundingClientRect(),buttons=[...cell.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
+        return buttons.every((b,i)=>b.left>=(buttons[i-1]?.right??bounds.left)-1 && b.right<=bounds.right+1 &&
+          Math.abs(b.y+b.height/2-buttons[0].y-buttons[0].height/2)<2);
+      }),width+'px subtotal buttons fit side by side');
       assert(await list.locator('.prod-list-lot').evaluateAll(lots=>lots.length>0 && lots.every(el=>el.scrollWidth<=el.clientWidth+1)),width+'px lot fits');
       for(const cell of await actions.all()){
         const buttons=cell.locator('button:visible');
@@ -150,6 +188,7 @@ async function exercise(page){
     page.on('pageerror',error=>errors.push(error.message));
     page.setDefaultTimeout(5000);
     await initialize(page);
+    await checkQuantities(page);
     await checkPlacement(page);
     await exercise(page);
     assert.deepEqual(errors,[]);

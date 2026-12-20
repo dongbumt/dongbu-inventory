@@ -931,8 +931,21 @@
     .production-board-preview-shell{min-height:260px;padding:5px;}
   }
   #prod-list-table {min-width:1000px}
-  #prod-list-table th,#prod-list-table td {padding-inline:6px}
-  #prod-list-table .prod-list-lot {font:11px var(--font-mono);overflow-wrap:anywhere;padding-inline:3px}
+  #prod-list-table th,#prod-list-table td {padding-inline:4px}
+  #prod-list-table td {overflow-wrap:anywhere}
+  #prod-list-table .prod-list-quantity {text-align:right;font-variant-numeric:tabular-nums}
+  #prod-list-table .prod-list-manage {text-align:center}
+  #prod-list-table .prod-list-actions {display:flex;align-items:center;justify-content:center;gap:3px;white-space:nowrap}
+  #prod-list-table .prod-list-actions .btn {font-size:10px;line-height:1.3;padding:4px;color:#fff}
+  #prod-list-table .prod-list-lot {font:11px var(--font-mono);padding-inline:3px}
+  @media(max-width:1550px){
+    #prod-list-table .prod-list-lot {font-size:10px;padding-inline:2px}
+  }
+  @media(max-width:1400px){
+    #prod-list-table th,#prod-list-table td {padding-inline:3px}
+    #prod-list-table td {font-size:11px}
+    #prod-list-table .subtotal-row td {letter-spacing:-.35px}
+  }
   #prod-body .label-split-output-manage {white-space:nowrap;padding-inline:4px}
   #prod-body .label-split-output-manage .btn {font-size:10px;padding:3px 5px}
   #prod-body .label-split-open + .prod-output-note-edit {margin-left:4px}
