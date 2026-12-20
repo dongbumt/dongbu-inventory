@@ -15,9 +15,11 @@
     receipt:{label:'반입',type:'입고',trade:'2',needsReturnCheck:true},
     return:{label:'반품',type:'출고',trade:'1',needsReturnCheck:true}
   };
-  const headers = ['매입매출일','매입매출번호','거래구분','반품구분','매출처사업자번호',
-    '매입.매출처','매출 대표자명','일출창고사업자번호','입출창고번호','수입유통식별번호',
-    '부위코드','부위명','매입매출박스','매입매출중량','원료육구분','상품명'];
+  const headers = [
+    '매입.매출일자','매입.매출번호','거래구분','반품구분','매입.매출처\n사업자등록번호 또는 교부번호',
+    '매입.매출처명','매입.매출처\n대표자명','입출고창고\n사업자등록번호','입출고연계\n번호','이력번호',
+    '부위코드','부위명(제품명)','매입.매출\n수량(박스)','매입.매출\n중량(Kg)','제품구분'
+  ];
   const warehouseNumber = '11';
   const rawMeatCategory = '2';
   const str = value => String(value ?? '').trim();
@@ -39,30 +41,41 @@
     ].filter(Boolean).join(' ');
   }
 
+  function appendPartCodeSheet(xlsx, workbook, meatType, name){
+    const codes = parseNationalPartSource(SM_IMPORT_PART_CODE_SOURCE[meatType]);
+    const base = codes.filter(({code})=>code.length === 5);
+    const detailHeadingRow = meatType === '소고기' ? 16 : 14;
+    const sections = [
+      ['부위'], ['부위코드','부위명'],
+      ...base.map(({code,name})=>[code,name]),
+      ...Array.from({length:detailHeadingRow - base.length - 2},()=>[]), ['상세 부위'],
+      ...base.map(({code})=>[
+        code,
+        ...codes.filter(part=>part.code.length === 6 && part.code.startsWith(code))
+          .map(part=>`${part.code}|${part.name}`)
+      ])
+    ];
+    const sheet = xlsx.utils.aoa_to_sheet(sections);
+    const lastColumn = xlsx.utils.decode_range(sheet['!ref']).e.c;
+    sheet['!merges'] = [
+      xlsx.utils.decode_range('A1:B1'),
+      {s:{r:detailHeadingRow,c:0},e:{r:detailHeadingRow,c:lastColumn}}
+    ];
+    xlsx.utils.book_append_sheet(workbook,sheet,name);
+  }
+
   function exportRows(rows, kind){
     const ledger = typeof transactions === 'undefined' ? [] : transactions;
     const txById = new Map(ledger.map(tx=>[String(tx.id),tx]));
     const productById = new Map((typeof labelProducts === 'undefined' ? [] : labelProducts)
       .map(product=>[String(product.id),product]));
-    const traderInfo = name => typeof getTraderInfo === 'function' ? getTraderInfo(name) : {};
-    const suppliersByStock = new Map();
-    const stockKey = (tx, lot) => JSON.stringify([str(tx.stockRowId),str(lot)]);
-    if(kind === kinds.sale){
-      for(const tx of ledger){
-        if(tx.type !== '입고' || !tx.stockRowId || !tx.lot || !tx.trader) continue;
-        const key = stockKey(tx,tx.lot);
-        const suppliers = suppliersByStock.get(key) || new Set();
-        suppliers.add(str(traderInfo(tx.trader).fullname) || str(tx.trader));
-        suppliersByStock.set(key,suppliers);
-      }
-    }
     // The ledger does not supply a MeatWatch slip or confirmed return flag.
     const missing = new Set(['전표번호']);
     if(kind.needsReturnCheck) missing.add('반입·반품 여부');
     const values = rows.map(row=>{
       const tx = txById.get(String(row.transactionId)) || {};
       const product = productById.get(String(tx.labelProductId || tx.productId)) || {};
-      const trader = traderInfo(row.trader);
+      const trader = typeof getTraderInfo === 'function' ? getTraderInfo(row.trader) : {};
       const check = (value, valid, name) => {
         if(valid) return value;
         missing.add(name);
@@ -72,30 +85,23 @@
       const regno = str(trader.regno).replace(/-/g,'');
       const name = str(trader.fullname) || str(row.trader);
       const lot = str(row.lot);
-      const locationCode = str(tx.stockLocation) || str(tx.location)
-        || str(kind.type === '입고' ? row.toLocation : row.fromLocation);
-      const location = typeof DBMTStockLocations === 'undefined'
-        ? locationCode : DBMTStockLocations.label(locationCode);
-      const suppliers = suppliersByStock.get(stockKey(tx,lot));
-      // SM leaves Q blank and places the branch and purchase counterparty in untitled R/S columns.
-      const supplier = kind === kinds.purchase || kind === kinds.return ? name
-        : suppliers?.size === 1 ? [...suppliers][0] : '';
+      const representative = str(trader.ceo);
       const part = str(tx.nationalPartCode || product.nationalPartCode).toUpperCase();
       const partName = typeof nationalPartNameForCode === 'function' ? nationalPartNameForCode(part) : '';
-      const partPrefix = row.meatType === '소고기' ? 'BF' : 'PK';
-      const validPart = part.startsWith(partPrefix) && Boolean(partName);
+      const partPrefix = row.meatType === '소고기' ? 'BF' : row.meatType === '돼지고기' ? 'PK' : '';
+      const validPart = Boolean(partPrefix && part.startsWith(partPrefix) && partName);
+      const productName = kind === kinds.sale ? exportProductName(row,tx,product) : '';
       const boxes = str(tx.boxCount);
-      const weight = Number(row.weight);
+      const weight = Number(Number(row.weight).toFixed(2));
       return [
         check(date,/^\d{8}$/.test(date),'거래일'),'',
         kind.trade,kind.needsReturnCheck ? '' : '1',
-        check(regno,/^\d{10}$/.test(regno),'사업자번호'),
-        check(name,Boolean(name),'거래처'),str(trader.ceo),'',warehouseNumber,
-        check(lot,/^\d{12}$/.test(lot),'수입유통식별번호'),
-        check(part,validPart,'부위코드'),validPart ? partName : '',
+        check(regno,/^\d{10,11}$/.test(regno),'사업자등록번호 또는 교부번호'),
+        check(name,Boolean(name),'거래처'),check(representative,Boolean(representative),'대표자명'),'',warehouseNumber,
+        check(lot,/^(?:\d{12}|\d{24})$/.test(lot),'이력번호'),
+        check(part,validPart,'부위코드'),productName || (validPart ? partName : ''),
         check(Number(boxes),/^\d+$/.test(boxes) && Number.isSafeInteger(Number(boxes)),'박스 수'),
-        check(weight,Number.isFinite(weight) && weight > 0,'중량'),rawMeatCategory,
-        exportProductName(row,tx,product),null,location,supplier
+        check(weight,Number.isFinite(weight) && weight > 0,'중량'),rawMeatCategory
       ];
     });
     return {values,missing};
@@ -133,12 +139,18 @@
       const {values,missing} = exportRows(rows,kind);
       const dateTag = `${from.replace(/-/g,'')}-${to.replace(/-/g,'')}`;
       const name = `수입유통영업UP-${kind.label}${dateTag}`;
-      const workbook = window.XLSX.utils.book_new();
-      const sheet = window.XLSX.utils.aoa_to_sheet([headers,...values]);
-      window.XLSX.utils.book_append_sheet(workbook,sheet,name);
-      window.XLSX.writeFile(workbook,`확인용-${name}.xlsx`);
-      const verifyReturn = kind.needsReturnCheck ? ` 실제 ${kind.label} 건만 남겨 주세요.` : '';
-      message.textContent = `${kind.label} 후보 ${rows.length}건을 확인용 엑셀로 내려받았습니다. 업로드 전에 ${[...missing].join('·')}을(를) 확인하세요.${verifyReturn}`;
+      const xlsx = window.XLSX;
+      const workbook = xlsx.utils.book_new();
+      const sheet = xlsx.utils.aoa_to_sheet([headers,...values]);
+      values.forEach((row,index)=>{
+        if(typeof row[13] === 'number') sheet[`N${index+2}`].z = '0.00';
+      });
+      xlsx.utils.book_append_sheet(workbook,sheet,'Sheet1');
+      appendPartCodeSheet(xlsx,workbook,'소고기','쇠고기부위');
+      appendPartCodeSheet(xlsx,workbook,'돼지고기','돼지고기부위');
+      xlsx.writeFile(workbook,`확인용-${name}.xls`,{bookType:'biff8'});
+      const verifyReturn = kind.needsReturnCheck ? ` 실제 ${kind.label} 건만 남기고 D열에 2를 입력하세요.` : '';
+      message.textContent = `${kind.label} 후보 ${rows.length}건을 제출 양식(.xls)으로 내려받았습니다. 업로드 전 확인 항목: ${[...missing].join('·')}.${verifyReturn}`;
     }catch(error){
       message.textContent = error.message;
     }finally{
