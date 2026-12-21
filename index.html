@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261220prodboxes">
+<link rel="stylesheet" href="styles/main.css?v=20261221tempfold">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -3118,21 +3118,22 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
   </div>
 
-  <div class="card" id="driver-temperature-office">
-    <div class="section-header">
-      <div class="card-title" style="margin:0;"><div class="ct-bar" style="background:#666;"></div>차량 온도기록지</div>
-      <button class="btn btn-secondary btn-sm" onclick="loadDriverTemperatureRecords()">조회 / 새로고침</button>
-    </div>
+  <details class="card" id="driver-temperature-office" open>
+    <summary class="section-header">
+      <span class="card-title" style="margin:0;"><span class="ct-bar" style="background:#666;"></span>차량 온도기록지</span>
+      <span class="dt-toggle" aria-hidden="true"></span>
+    </summary>
     <div class="form-row" style="align-items:flex-end;">
       <div class="form-group"><label for="dt-from">기록일 시작</label><input id="dt-from" type="date" onchange="markDriverTemperaturePending()"></div>
       <div class="form-group"><label for="dt-to">기록일 종료</label><input id="dt-to" type="date" onchange="markDriverTemperaturePending()"></div>
       <div class="form-group"><label for="dt-search">기사명 / 차량번호</label><input id="dt-search" maxlength="100" placeholder="전체" oninput="markDriverTemperaturePending()" onkeydown="if(event.key==='Enter')loadDriverTemperatureRecords()"></div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="loadDriverTemperatureRecords()">조회 / 새로고침</button>
     </div>
     <div style="font-size:12px;color:#555;line-height:1.6;margin-bottom:10px;">배송기사가 전송한 기록지 부분만 보관합니다. ‘보기 / 출력’에서 A4용지에 가로 5.5cm로 출력할 수 있습니다. 인쇄 배율은 100%(실제 크기)로 설정해주세요.</div>
     <div id="dt-status" style="font-size:12px;color:#555;margin-bottom:8px;" role="status"></div>
     <div class="tbl-wrap"><table><thead><tr><th>기록일</th><th>기사명</th><th>차량번호</th><th>전송시각</th><th>비고</th><th>출력</th></tr></thead><tbody id="dt-body"><tr><td colspan="6">조회 전</td></tr></tbody></table></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;"><button id="dt-prev" class="btn btn-secondary btn-sm" onclick="shiftDriverTemperaturePage(-1)" disabled>이전</button><button id="dt-next" class="btn btn-secondary btn-sm" onclick="shiftDriverTemperaturePage(1)" disabled>다음</button></div>
-  </div>
+  </details>
   <div id="dt-view-modal" class="edit-modal-bg hidden">
     <div class="edit-modal" style="max-width:760px;">
       <h3>온도기록지 보기 / 출력</h3>
