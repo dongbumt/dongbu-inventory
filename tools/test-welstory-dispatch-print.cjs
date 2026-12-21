@@ -17,10 +17,14 @@ const {PDFDocument}=require('pdf-lib');
     const print=await browser.newPage();
     await page.setContent('<!doctype html><main id="p-welstory-dispatch" class="active"></main>');
     await page.addStyleTag({path:path.resolve(__dirname,'../styles/welstory-dispatch.css')});
-    await page.addScriptTag({path:path.resolve(__dirname,'../welstory-dispatch.js')});
+    for(const name of ['ledger-model','stock-ledger','welstory-model','welstory-catalog-model','welstory-dispatch-stock','welstory-dispatch']){
+      await page.addScriptTag({path:path.resolve(__dirname,'..',name+'.js')});
+    }
     await page.evaluate(()=>{
       window.DBMTAuth={getSessionToken:()=>'mock',isPersonal:()=>true,can:()=>true};
-      window.sbRpc=async()=>({ok:true,snapshot:{summary:window.orders,checkedAt:Date.now(),totalKg:10*window.orders.length}});
+      window.sbRpc=async name=>name==='dbmt_erp_get_welstory_catalog'
+        ?{ok:true,products:[{id:'a',name:'테스트품목'}],items:[{code:'01',links:[{product_id:'a'}]}],ledger:[]}
+        :{ok:true,snapshot:{summary:window.orders,checkedAt:Date.now(),totalKg:10*window.orders.length}};
       const append=document.body.append.bind(document.body);
       document.body.append=frame=>{
         append(frame);
@@ -38,7 +42,7 @@ const {PDFDocument}=require('pdf-lib');
       const rows=Array.from({length:count},(_,i)=>({
         name:'SKU'+String(i+1).padStart(4,'0')+' 국내산 냉장 우살치살 포션'+(long?' 가공품 120g 소포장 진공포장 슬라이스 납품용'.repeat(2):''),
         allocations:long?'용인 1 4 KG / 평택 4 3 KG / 광주 3 KG':'용인 1 4 KG / 평택 4 6 KG',
-        pack:'4K × 1 + 6K × 1',unit:'KG',qty:10,kg:10
+        pack:'4K × 1 + 6K × 1',unit:'KG',qty:10,kg:10,itemCodes:['01']
       }));
       await page.evaluate(async rows=>{
         window.orders=rows;
@@ -48,6 +52,9 @@ const {PDFDocument}=require('pdf-lib');
       await page.locator('[data-wsr=print]').click();
       await page.waitForFunction(()=>window.preview);
       await print.setContent(await page.evaluate(()=>window.preview));
+      assert.equal(await print.locator('th:last-child').innerText(),'현재고');
+      assert.equal(await print.locator('td.wsr-short').count(),count);
+      assert.equal(await print.locator('td.wsr-short').first().innerText(),'0 kg');
       const layout=await print.evaluate(()=>{
         const table=document.querySelector('table'),sheet=document.body.getBoundingClientRect();
         const cell=getComputedStyle(table.querySelector('td'));

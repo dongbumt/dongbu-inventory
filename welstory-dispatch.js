@@ -1,8 +1,8 @@
 (function(root){
   'use strict';
   const id='p-welstory-dispatch';
-  const tableCols=['품목명','센터·입고장','포장 준비','발주량','박스당 kg','총중량'];
-  const state={snapshot:null,token:'',date:'',timer:0,pending:null,failures:0};
+  const tableCols=['품목명','센터·입고장','포장 준비','발주량','박스당 kg','총중량','현재고'];
+  const state={snapshot:null,stock:null,token:'',date:'',timer:0,pending:null,failures:0};
   const fmt=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:3});
   const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const timestamp=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short',hour12:false});
@@ -30,6 +30,14 @@
   function mount(){
     if(!host()||field('date')) return;
     host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
+    field('body').closest('section').insertAdjacentHTML('beforeend',`
+      <dialog class="ws-card wc-dialog" data-wsr="lots" aria-labelledby="wsr-lots-title">
+        <div class="section-header"><div class="card-title" id="wsr-lots-title">이력번호별 현재고</div>
+          <form method="dialog"><button type="submit" class="btn btn-sm btn-secondary">닫기</button></form>
+        </div>
+        <strong data-wsr="lot-name"></strong><p class="wsr-note" data-wsr="lot-codes"></p>
+        <div data-wsr="lot-details"></div>
+      </dialog>`);
     field('date').value=today();
     field('date').addEventListener('change',load);
     field('refresh').addEventListener('click',load);
@@ -49,8 +57,9 @@
     clearView();
   }
   function clearView(){
-    state.snapshot=null;
-    for(const k of ['body','added','time','total','coverage','events'])field(k)?.replaceChildren();
+    state.snapshot=null;state.stock=null;
+    if(field('lots')?.open)field('lots').close();
+    for(const k of ['body','added','time','total','coverage','events','lot-name','lot-codes','lot-details'])field(k)?.replaceChildren();
     for(const k of ['delta','morning'])if(field(k))field(k).hidden=true;
     for(const k of ['excel','print'])if(field(k))field(k).disabled=true;
   }
@@ -97,7 +106,58 @@
     tr.insertCell().textContent=number(r.qty)+' '+(units[r.unit]||r.unit);
     tr.insertCell().textContent=r.unit==='BOX'?number(r.boxKg):'—';
     tr.insertCell().textContent=kg(r.kg);
+    tr.insertCell().textContent='조회 중…';
     return name;
+  }
+  function showLots(row,stock,data){
+    if(!allowed()||state.token!==token())return;
+    field('lot-name').textContent=row.name;
+    field('lot-codes').textContent='납품 품목코드 '+stock.items.map(item=>item.code).join(', ')+
+      ' · 발주 중량 '+kg(stock.demand)+(stock.short?' · 부족 '+kg(stock.demand-stock.current):'');
+    field('lot-details').innerHTML=root.DBMTWelstoryCatalog.stockHtml(data,stock.links,{groupLots:true});
+    field('lots').showModal();
+  }
+  function fillStock(body,summary,data){
+    summary.forEach((row,i)=>{
+      const cell=body.rows[i].cells[tableCols.length-1];
+      const stock=state.stock?.[i];
+      if(!stock){cell.textContent=state.stock?'미연결':'조회 실패';return;}
+      if(!data){
+        cell.textContent=kg(stock.current);
+        if(stock.short)cell.className='wsr-short';
+        return;
+      }
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='wsr-stock'+(stock.short?' wsr-short':'');
+      btn.textContent=kg(stock.current);
+      btn.title=(stock.short?'재고 부족 · ':'')+'이력번호별 현재고 보기';
+      btn.addEventListener('click',()=>showLots(row,stock,data));
+      cell.replaceChildren(btn);
+    });
+  }
+  async function loadStock(summary,job,current){
+    if(!summary?.length)return;
+    let data;
+    try{
+      // One permission-checked catalog snapshot for all rows and their lot details.
+      const result=await sbRpc('dbmt_erp_get_welstory_catalog',{p_token:state.token,p_product_ids:[]},{signal:job.controller.signal});
+      if(!current())return;
+      if(!result?.ok){
+        if(result?.code==='session_expired'||result?.code==='permission_denied'){
+          reset();status('다시 로그인하거나 조회 권한을 확인해 주세요.',true);return;
+        }
+        throw Error('catalog unavailable');
+      }
+      data=root.DBMTWelstoryCatalogModel.prepare(result);
+      state.stock=summary.map(row=>root.DBMTWelstoryDispatchStock.lookup(row,data));
+    }catch(error){
+      if(!current())return;
+      state.failures++;
+      status('현재고를 조회하지 못했습니다. 출고 내역은 그대로 표시합니다. 새로고침해 주세요.',true);
+    }
+    fillStock(field('body'),summary,data);
+    field('print').disabled=false;
   }
   function renderMorning(m){
     const rounds=m?.rounds||[], events=m?.events||[], byName=new Map(), bySlot=new Map();
@@ -144,6 +204,7 @@
     return byName;
   }
   function render(s){
+    state.stock=null;
     field('time').textContent='최종 확인 '+timestamp.format(new Date(s.checkedAt));
     field('total').textContent='총중량 '+kg(s.totalKg);
     const marks=renderMorning(s.morning);
@@ -166,7 +227,7 @@
       delta.append(item);
     }
     field('added').replaceChildren(delta);field('delta').hidden=!changes.length;
-    field('excel').disabled=!s.hasExcel;field('print').disabled=!(s.summary||[]).length;
+    field('excel').disabled=!s.hasExcel;field('print').disabled=true;
     status((s.summary||[]).length?(tracked||changes.length?'':'직전 갱신 대비 추가된 품목이 없습니다.'):'출고 예정 발주가 없습니다.');
   }
   function load(){
@@ -189,9 +250,12 @@
         if(r?.code==='session_expired'||r?.code==='permission_denied'){reset();status('다시 로그인하거나 조회 권한을 확인해 주세요.',true);return;}
         throw Error('request failed');
       }
-      if(r.snapshot){state.snapshot=r.snapshot;render(r.snapshot);}
-      else {clearView();status('이 날짜의 검증된 출고표가 아직 없습니다.');}
       state.failures=0;
+      if(r.snapshot){
+        state.snapshot=r.snapshot;
+        render(r.snapshot);
+        await loadStock(r.snapshot.summary,job,current);
+      }else {clearView();status('이 날짜의 검증된 출고표가 아직 없습니다.');}
     }catch(e){
       if(current()){
         state.failures++;
@@ -255,6 +319,7 @@
       table{width:100%;border-collapse:collapse;line-height:1.22}
       th,td{border:1px solid #999;padding:calc(max(0px,.65em - 5.5px) + var(--extra-gap,0px)) .38em}
       th{background:#eee;print-color-adjust:exact}
+      .wsr-short{color:#c62828;font-weight:700;print-color-adjust:exact}
       th,td:nth-child(n+4){white-space:nowrap}
       td{word-break:keep-all;overflow-wrap:anywhere}
       td:nth-child(n+3){text-align:center}
@@ -265,6 +330,7 @@
     const table=d.createElement('table'), head=table.createTHead().insertRow(), body=table.createTBody();
     for(const c of tableCols){const th=d.createElement('th');th.textContent=c;head.append(th);}
     for(const row of data.summary)addRow(body,row);
+    fillStock(body,data.summary);
     const header=d.createElement('header');
     header.append(title,note);
     d.body.append(header,table);

@@ -91,13 +91,29 @@
     }).join('')||'<tr><td class="ws-empty" colspan="'+(state.editable?8:7)+'">조회 조건에 맞는 납품 품목이 없습니다.</td></tr>';
   }
 
-  function stockHtml(data,links){
+  function stockHtml(data,links,{groupLots=false}={}){
     const {rows,kg:total}=model.match(data,links);
+    const byId=new Map(data.products.map(p=>[String(p.id),p]));
+    const groups=new Map();
+    for(const row of rows){
+      const id=groupLots&&row.lot?row.lot:row;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(row);
+    }
+    function groupHtml(group){
+      const lines=group.map(r=>{
+        const sku=byId.get(String(r.labelProductId));
+        return '<tr><td>'+esc(sku?.name||r.product)+'<small>'+esc(sku?.productCode)+'</small></td>'+
+          '<td>'+esc(root.DBMTStockLocations?.label(r.stockLocation)||r.stockLocation||'가공장')+'</td><td>'+esc(r.lot||'—')+'</td>'+
+          '<td>'+esc(r.stockNote||'—')+'</td><td class="ws-num">'+kg(r.stock)+'</td></tr>';
+      }).join('');
+      if(group.length===1)return lines;
+      const sum=group.reduce((v,r)=>v+Math.round(r.stock*100),0)/100;
+      return lines+'<tr><td colspan="4"><strong>'+esc(group[0].lot)+' 합계</strong></td><td class="ws-num"><strong>'+kg(sum)+'</strong></td></tr>';
+    }
     return '<div class="wc-summary"><strong>연결 재고 '+kg(total)+'</strong><span>'+rows.length+'건</span></div>'+
       (rows.length?'<div class="ws-table-wrap wc-lots"><table><thead><tr><th>ERP 품목</th><th>지점</th><th>이력번호</th><th>재고 비고</th><th>재고</th></tr></thead><tbody>'+
-        rows.map(r=>'<tr><td>'+esc(product(r.labelProductId)?.name||r.product)+'<small>'+esc(product(r.labelProductId)?.productCode)+'</small></td>'+
-          '<td>'+esc(root.DBMTStockLocations?.label(r.stockLocation)||r.stockLocation||'가공장')+'</td><td>'+esc(r.lot||'—')+'</td>'+
-          '<td>'+esc(r.stockNote||'—')+'</td><td class="ws-num">'+kg(r.stock)+'</td></tr>').join('')+'</tbody></table></div>':
+        Array.from(groups.values(),groupHtml).join('')+'</tbody></table></div>':
         '<div class="ws-empty">해당 조건의 현재 재고가 없습니다.</div>');
   }
 
@@ -359,5 +375,5 @@
     mount();applyPermissions();
     if(reason==='menu'||(host().classList.contains('active')&&!state.busy&&state.revision!==revision()))return load();
   }
-  root.DBMTWelstoryCatalog=Object.freeze({open,applyPermissions});
+  root.DBMTWelstoryCatalog=Object.freeze({open,applyPermissions,stockHtml});
 })(window);

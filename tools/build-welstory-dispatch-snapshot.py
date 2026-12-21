@@ -29,12 +29,12 @@ def main():
     assoc=collections.defaultdict(set)
     sku_seen=collections.defaultdict(set)
     if opt.sku_map:
-        for sku,label in json.loads(opt.sku_map.read_text()).items(): sku_seen[sku].add(label)
+        for sku,label in json.loads(opt.sku_map.read_text()).items(): sku_seen[sku.strip()].add(label)
     inputs=collections.Counter()
     for rr in d['raw']:
         if len(rr)>=10:
             center,store,name,sku,q,u,b,due,*_=rr
-            sku_seen[str(sku)].add(name)
+            if sku is not None: sku_seen[str(sku).strip()].add(name)
         else: center,store,name,q,u,b,due=rr
         signature=(center,store,q,u,due)
         assoc[signature].add(name);inputs[signature+(name,)]+=1
@@ -58,7 +58,8 @@ def main():
             assert sid and store and isinstance(qty,(int,float)) and qty>0 and u in ('KG','BOX','PAC')
             sig=(center,store,qty,u,due)
             options=assoc[sig]
-            if str(r[7]) in sku_seen: options=options & sku_seen[str(r[7])]
+            item_code=str(r[7]).strip() if r[7] is not None else ''
+            if item_code and item_code in sku_seen: options=options & sku_seen[item_code]
             if len(options)>1:
                 brand=str(r[8]).partition(')')[0].lstrip('(')
                 expected_items=[q for q in options if q.startswith(brand)]
@@ -76,13 +77,21 @@ def main():
             name=next(iter(options)); inputs[sig+(name,)]-=1
             key=hashlib.sha256(json.dumps([r[3],gate,sid,str(r[7]),r[8],u],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
             box=labels[name][u]
-            x=grouped.setdefault(key,dict(key=key,name=name,center=center,store=store,unit=u,qty=0,boxKg=box));x['qty']+=qty
+            x=grouped.setdefault(key,dict(key=key,name=name,itemCode=item_code,center=center,store=store,unit=u,qty=0,boxKg=box));x['qty']+=qty
     assert seen==expected and not any(inputs.values()), (seen,expected)
     summary=[dict(name=r[0],allocations=r[1],pack=r[2],qty=r[3],unit=r[4],boxKg=r[5],kg=r[6]) for r in d['out']]
     converted=[x['kg'] for x in summary]; total=None if any(x is None for x in converted) else sum(converted)
     actual=collections.Counter()
-    for line in grouped.values():actual[line['name'],line['unit']]+=line['qty']
+    codes=collections.defaultdict(set)
+    for line in grouped.values():
+        group=(line['name'],line['unit'])
+        actual[group]+=line['qty']
+        codes[group].add(line['itemCode'])
     assert actual==collections.Counter({(x['name'],x['unit']):x['qty'] for x in summary})
+    for x in summary:
+        # Do not report partial stock if any order in this summary lacks a code.
+        values=codes[x['name'],x['unit']]
+        x['itemCodes']=sorted(values) if '' not in values else []
     xls=None
     if opt.excel is not None:
         xls=base64.b64encode(opt.excel.read_bytes()).decode()
