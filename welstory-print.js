@@ -7,12 +7,14 @@
   const format = new Intl.NumberFormat('ko-KR', {maximumFractionDigits:6});
   const numberWithUnit = (value, unit) => value == null ? '—' : format.format(value) + unit;
 
-  function cell(main, detail='', numeric=false){
-    return '<td' + (numeric ? ' class="number"' : '') + '>' + escape(main || '—') +
+  function cell(main, detail='', numeric=false, lowStock=false){
+    const value=escape(main || '—');
+    return '<td' + (numeric ? ' class="number"' : '') + '>' +
+      (lowStock ? '<strong class="ws-low-stock">' + value + '</strong>' : value) +
       (detail ? '<small>' + escape(detail) + '</small>' : '') + '</td>';
   }
 
-  function renderRow({spec, productNames, usage, stock, stockRows, wholeItemStock, sharedStock}){
+  function renderRow({spec, productNames, usage, stock, stockRows, wholeItemStock, sharedStock, lowStock}){
     const prices = [];
     if(spec.price_kg != null) prices.push(numberWithUnit(spec.price_kg, '원/kg'));
     if(spec.price_box != null) prices.push(numberWithUnit(spec.price_box, '원/BOX'));
@@ -27,7 +29,7 @@
       cell(numberWithUnit(spec.monthly_usage, ' kg'), '', true) +
       cell(monthly, usage.mode === 'projected' ? '30일 환산' : '', true) +
       cell(reserve, [spec.sales_products?.length>1 ? spec.sales_products.length+'개 품목 합계' : wholeItemStock ? '품목 전체 재고' : '',
-        sharedStock ? '공유 재고 포함' : ''].filter(Boolean).join('\n'), true) + '</tr>';
+        sharedStock ? '공유 재고 포함' : ''].filter(Boolean).join('\n'), true, lowStock) + '</tr>';
   }
 
   function printDocument(rows, {asOf, period}){
@@ -52,6 +54,7 @@
         td{white-space:pre-line}
         .number,th:nth-child(n+5){text-align:right;font-variant-numeric:tabular-nums}
         small{display:block;color:#444;font-size:8pt}
+        .ws-low-stock{color:#c62828;font-weight:700}
         @media screen{body{max-width:277mm;margin:10mm auto;padding:0 2mm}}
       </style></head><body>
       <header><span class="company">동부엠티 ERP</span><h1>삼성웰스토리 납품현황</h1>

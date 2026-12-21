@@ -41,6 +41,7 @@
       '</div><div data-ws-el="message" class="ws-message" role="status" aria-live="polite"></div>'+
       '<div data-ws-el="editor" class="ws-panel" hidden></div>'+
       '<div class="ws-list-head"><strong>거래처별 납품 현황</strong><span data-ws-el="count"></span><span data-ws-el="period"></span>'+
+      '<label class="ws-low-stock-filter" title="현재 비축재고가 평균 월사용량의 7일분 이하인 품목 (30일 기준)"><input type="checkbox" data-ws-el="low-stock-only">재고 부족만 보기</label>'+
       btn('print','인쇄 (A4)','data-ws-el="print" disabled')+'</div>'+
       '<div class="ws-table-wrap"><table class="ws-overview"><thead><tr><th>거래처</th><th>영업담당</th><th>원재료</th><th>제품명</th><th>세절·포장 스펙</th>'+
       '<th class="ws-num">단가</th><th class="ws-num">예상월사용량</th><th class="ws-num">평균 월사용량</th><th class="ws-num">현재 비축재고</th><th>관리</th></tr></thead><tbody data-ws-el="rows"></tbody></table></div>'+
@@ -67,6 +68,7 @@
     });
     host.addEventListener('change',event=>{
       if(event.target===el('rep')){syncFilterChoices();renderRows();}
+      else if(event.target===el('low-stock-only'))renderRows();
       else if(event.target===el('material'))el('save-material').disabled=!event.target.value;
       else if(event.target.matches('[data-ws-trader]')){
         setTraderSelected(event.target.value,event.target.checked);syncTraderChecks();renderRows();
@@ -83,6 +85,7 @@
     traderExceptions.clear();tradersSelectedByDefault=true;el('trader-picker').open=false;
     el('trader-options').replaceChildren();syncTraderChecks();el('print').disabled=true;
     el('query').value='';
+    el('low-stock-only').checked=false;
     for(const name of ['editor','detail','issues']){el(name).replaceChildren();el(name).hidden=true;}
     el('editor').inert=false;
     el('issues-card').hidden=true;el('issue-count').textContent='';
@@ -143,16 +146,19 @@
   }
   function visibleRows(){
     const rep=el('rep').value,q=model.key(el('query').value);
-    return (state.report?.rows||[]).filter(({spec:s,productNames})=>(!rep||s.sales_rep===rep)&&isTraderSelected(text(s.trader).trim())&&
+    const lowOnly=el('low-stock-only').checked;
+    return (state.report?.rows||[]).filter(({spec:s,productNames,lowStock})=>(!lowOnly||lowStock)&&
+      (!rep||s.sales_rep===rep)&&isTraderSelected(text(s.trader).trim())&&
       (!q||[s.trader,s.sales_rep,...productNames,...s.sales_products.map(p=>p.name),s.material,s.brand,s.origin,...s.presets,...(s.aliases||[]),s.cutting_spec,s.inner_packaging_spec,s.outer_packaging_spec].some(v=>model.key(v).includes(q))));
   }
   function renderRows(){
     const rows=visibleRows();
     syncPrintButton(rows);
     el('count').textContent=rows.length+'개 스펙';
-    el('rows').innerHTML=rows.map(({spec:s,productNames,usage,stock,stockRows,wholeItemStock,sharedStock})=>{
+    el('rows').innerHTML=rows.map(({spec:s,productNames,usage,stock,stockRows,wholeItemStock,sharedStock,lowStock})=>{
       const id='data-id="'+esc(s.id)+'"';
-      const stockCell=!stockRows.length&&!s.sales_product_id?'—':'<button type="button" class="ws-qty" data-ws="stock" '+id+'>'+qty(stock)+' kg</button>';
+      const stockCell=!stockRows.length&&!s.sales_product_id?'—':'<button type="button" class="ws-qty'+(lowStock?' ws-low-stock':'')+'" data-ws="stock" '+
+        (lowStock?'title="재고 부족 · 7일 사용량 이하" ':'')+id+'>'+qty(stock)+' kg</button>';
       const count=s.sales_products.length;
       const stockInfo=[count>1?count+'개 품목 합계':'',wholeItemStock&&count===1?'품목 전체 재고':sharedStock?'공유 재고 포함':''].filter(Boolean);
       const usageCell=usage.monthly===null?'<span aria-label="출고 이력 없음" title="기준일까지 연결된 출고 이력이 없습니다.">—</span>':
@@ -168,7 +174,8 @@
         '</td><td class="ws-num">'+(s.monthly_usage==null?'—':number(s.monthly_usage)+' kg')+'</td><td class="ws-num">'+usageCell+
         '</td><td class="ws-num">'+stockCell+stockInfo.map(t=>'<small>'+t+'</small>').join('')+'</td><td>'+ (can('update')?
           btn('settings',s.sales_product_id?'설정':'연결',id):esc(s.sales_product_id?s.presets.join(' / ')||'연결됨':'미연결'))+'</td></tr>';
-    }).join('')||'<tr><td colspan="10" class="ws-empty">표시할 삼성웰스토리 제품스펙이 없습니다.</td></tr>';
+    }).join('')||'<tr><td colspan="10" class="ws-empty">'+(el('low-stock-only').checked?
+      '선택한 조건에 맞는 재고 부족 품목이 없습니다.':'표시할 삼성웰스토리 제품스펙이 없습니다.')+'</td></tr>';
     if(state.detail&&!rows.some(({spec})=>String(spec.id)===state.detail.id))state.detail=null;
     renderDetail();
   }

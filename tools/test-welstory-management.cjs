@@ -195,7 +195,9 @@ console.log('PASS: rolling two calendar months, inclusive first-day projections,
 
 async function checkDeliverySelection(page,button,el){
   const first='가상급식',second='다른가상업체',third='서부 & <납품처>';
-  const data={...snapshot,specs:[{...specs[0],brand:'가상브랜드',origin:'미국산',sales_product_name:'변경 전 이름'},
+  // 갈비 has 35 - 14 = 21 kg left, exactly seven days at its projected 90 kg/month.
+  const data={...snapshot,ledger:ledger.map(row=>row.id==='in2'?{...row,weight:35}:row),
+    specs:[{...specs[0],brand:'가상브랜드',origin:'미국산',sales_product_name:'변경 전 이름'},
     ...specs.slice(1),{...spec('west','얇은 제육'),trader:third,sales_rep:'서부담당',
       sales_product_id:'legacy',sales_product_name:'기존 <제육> & 갈비'}]};
   await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},data);
@@ -269,12 +271,43 @@ async function checkDeliverySelection(page,button,el){
     assert.equal(await unlinked.locator('tbody td:nth-child(3)').innerText(),'—');
   }finally{await unlinked.close();}
   await el('query').fill('');
+  const lowOnly=el('low-stock-only');
+  assert.equal(await lowOnly.isChecked(),false);
+  assert.deepEqual(await el('rows').locator('button.ws-low-stock').evaluateAll(nodes=>nodes.map(n=>n.dataset.id)),['rib']);
+  const style=await button('stock','rib').evaluate(node=>{
+    const css=getComputedStyle(node);
+    return {rgb:css.color.match(/\d+/g).map(Number),weight:Number(css.fontWeight)};
+  });
+  assert(style.rgb[0]>Math.max(style.rgb[1],style.rgb[2]) && style.weight>=700,'low stock is red and bold');
+  await lowOnly.check();
+  assert.deepEqual(await clients(),[first]);
+  assert.equal(await button('stock','rib').innerText(),'21 kg');
+  const [lowPrint]=await Promise.all([page.waitForEvent('popup'),button('print').click()]);
+  try{
+    await lowPrint.waitForFunction(()=>document.documentElement.dataset.printInvoked==='yes');
+    assert.equal(await lowPrint.locator('tbody tr').count(),1);
+    assert.match(await lowPrint.locator('tbody td:nth-child(2)').innerText(),/갈비/);
+    assert.equal(await lowPrint.locator('tbody .ws-low-stock').innerText(),'21 kg');
+  }finally{await lowPrint.close();}
+  await openChoices();await choice(first).uncheck();
+  assert.deepEqual(await clients(),[],'excluded clients stay hidden in the low stock list');
+  await choice(first).check();await closeChoices();
+  assert.deepEqual(await clients(),[first]);
+  await el('rep').selectOption('서부담당');
+  assert.deepEqual(await clients(),[],'the representative filter also applies to low stock');
+  await el('rep').selectOption('');
+  await el('query').fill('제육');
+  assert.deepEqual(await clients(),[]);
+  assert(await button('print').isDisabled());
+  await lowOnly.uncheck();
+  assert.deepEqual((await clients()).sort(),[first,third].sort(),'clearing low stock preserves the query');
+  await el('query').fill('');
   await el('rep').selectOption('서부담당');await openChoices();await button('traders-none').click();
   await closeChoices();await el('rep').selectOption('');
   assert.deepEqual((await clients()).sort(),[first,first,second].sort(),'bulk changes under one rep leave other clients selected');
   await openChoices();await button('traders-all').click();await closeChoices();
   await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
-  console.log('PASS: client checkboxes, exclusion, no selection, reload, combined filters and printed A4 report rows.');
+  console.log('PASS: client selection, reload, seven-day stock highlighting, combined filters and printed A4 report rows.');
 }
 
 async function checkStockDocuments(page,button,el){

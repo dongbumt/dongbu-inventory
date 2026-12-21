@@ -176,7 +176,7 @@
       const productNames=spec.sales_products.map(item=>nameById.get(item.id)||item.name||'—');
       const wholeItemStock=Boolean(spec.sales_products.length&&!spec.presets.length);
       const usage={monthly:null,mode:'none',start:'',end:period.end,days:0,total:0,rows:[]};
-      const line={spec,productNames,wholeItemStock,sharedStock:false,stock:0,sales:0,stockRows:[],saleRows:[],usage};
+      const line={spec,productNames,wholeItemStock,sharedStock:false,stock:0,lowStock:false,sales:0,stockRows:[],saleRows:[],usage};
       bySpec.set(String(spec.id),line);
       if(wholeItemStock)for(const {id} of spec.sales_products){
         if(!wholeByProduct.has(id))wholeByProduct.set(id,[]);
@@ -225,6 +225,9 @@
       if(!established)usage.rows=usage.rows.filter(row=>row.date>=first);
       usage.total=usage.rows.reduce((sum,row)=>sum+cents(row.weight),0);
       usage.monthly=Math.round(established?usage.total/2:usage.total*30/usage.days)||0;
+      // 월 환산과 같은 30일 기준으로, 7일분을 중간 반올림 없이 비교합니다.
+      line.lowStock=usage.monthly>0 && (line.stockRows.length>0 || !!line.spec.sales_product_id) &&
+        line.stock*30<=usage.monthly*7;
     }
     return {period,rows:Array.from(bySpec.values()).sort((a,b)=>collator.compare(a.spec.trader,b.spec.trader)||
       collator.compare(a.spec.material,b.spec.material)||collator.compare(a.spec.cutting_spec,b.spec.cutting_spec)),

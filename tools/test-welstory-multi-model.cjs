@@ -28,6 +28,22 @@ function calculate(specs,ledger){
   return {issues:report.issues,line:id=>report.rows.find(row=>row.spec.id===id)};
 }
 
+// 14일간 140 kg 출고 → 월 300 kg, 7일분 70 kg. 연결된 두 품목의 합계로 비교합니다.
+const weekly=receipt(a,'weekly',140,'큐브');
+for(const [balance,expected] of [[0,true],[69.99,true],[70,true],[70.01,false]]){
+  const line=calculate([spec],[weekly,shipment(weekly,'sale',140),receipt(b,'extra',balance,'큐브')]).line('one');
+  assert.equal(line.usage.monthly,30000);
+  assert.equal(line.lowStock,expected,'7-day projected usage with '+balance+' kg on hand');
+}
+const old=receipt(a,'old',671,'큐브',{date:'2026-10-01'});
+const earlier=[old,shipment(old,'previous',1,{date:'2026-10-02'})];
+assert.equal(calculate([{...spec,monthly_usage:500}],[]).line('one').lowStock,false,'no shipments');
+assert.equal(calculate([spec],earlier).line('one').lowStock,false,'zero recent usage');
+const average=calculate([spec],[...earlier,shipment(old,'recent',600)]).line('one');
+assert.equal(average.usage.mode,'average');
+assert.equal(average.stock,7000);
+assert.equal(average.lowStock,true,'seven days at the two-month average');
+
 const first=receipt(a,'first',40.12,'큐브 절단');
 const second=receipt(b,'second',30.21,'큐브');
 const raw=receipt(c,'raw',10,'이전값');
