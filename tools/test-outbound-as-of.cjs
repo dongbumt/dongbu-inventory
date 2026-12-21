@@ -1,4 +1,4 @@
-/* Exercise both ERP shipment forms against local code and synthetic transactions. */
+/* Exercise ERP shipment and transfer forms against local code and synthetic transactions. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -64,7 +64,7 @@ async function main(){
     };
 
     const show=form=>page.locator(form===bulk?'[data-txn-mode="outbound"]':'[data-txn-mode="single"]').click();
-    async function load(form=single){
+    async function load(form=single,transactions=seed){
       await page.goto(origin);
       await page.evaluate(seed=>{
         document.body.classList.remove('erp-auth-locked');
@@ -91,7 +91,7 @@ async function main(){
           throw new Error('Unexpected RPC '+name);
         };
         DBMTInventorySync.start({inventoryRevision:'1',transactions:seed,prod:[]});
-      },seed);
+      },transactions);
       await page.waitForFunction(()=>DBMTInventorySync.state()==='ready');
       await page.locator('#t-type').selectOption('출고');
       await single.date.fill(today);
@@ -193,8 +193,67 @@ async function main(){
     await page.evaluate(()=>loadTxnToForm('edit-out'));
     await saveWeight(single,5);
     assert.deepEqual((await balances()).product,[95,10]);
+
+    // A grouped PDA receipt can leave a legacy selection key alongside the exact row ID.
+    const receipts = seed.filter(s=>s._pdaAction==='receive');
+    const source = 'row|raw-1|가공장', sibling = 'row|raw-2|가공장';
+    const move = {type:'재고이동',fromLocation:'가공장',toLocation:'물류창고',price:3900,trader:''};
+    const edited = {...shipment(first,'edit-raw',asOf,25,2),stockUnitPrice:3900};
+    for(const transfer of [false,true]){
+      for(const key of ['wo-receipt:stale','',sibling,source]){
+        const original = {...edited,...(transfer?move:{}),sourceStockKey:key};
+        if(!transfer && key==='wo-receipt:stale')original._erpRawOutbound=true;
+        if(transfer && key===sibling)Object.assign(original,{transferBatchId:'batch',transferSourceLedgerKey:sibling});
+        if(key==='')Object.assign(original,{weight:30,boxCount:3});
+        await load(single,[...receipts,original]);
+        await page.evaluate(()=>loadTxnToForm('edit-raw'));
+        assert.equal(await single.key.inputValue(),source,original.type+' / '+key);
+        const weight = key===sibling ? 5 : key==='' ? 32 : 26;
+        await single.weight.fill(String(weight));
+        await single.boxes.fill('1');
+        await single.save();
+        const {calls,ledger} = await page.evaluate(()=>({calls,ledger:getStockMap()}));
+        assert.deepEqual(calls.map(rows=>rows.map(r=>[r.id,r.stockRowId,r.sourceStockKey,r.stockUnitPrice,r.price,r.weight])),
+          [[['edit-raw','raw-1',source,4000,transfer?4000:7000,weight]]]);
+        assert.deepEqual([ledger[source].stock,ledger[source].stockBoxes],[30-weight,2]);
+        assert.deepEqual([ledger[sibling].stock,ledger[sibling].stockBoxes],[20,2]);
+        if(transfer){
+          if(original.transferBatchId)assert.equal(calls[0][0].transferSourceLedgerKey,source);
+          const dest = ledger['row|raw-1|물류창고|arrival|'+asOf];
+          assert.deepEqual([dest.stock,dest.stockBoxes],[weight,1]);
+        }
+      }
+      // If the original was removed, the other member of the bundle is not a substitute.
+      const original = {...edited,...(transfer?move:{}),sourceStockKey:sibling};
+      await load(single,[receipts[1],original]);
+      await page.evaluate(()=>loadTxnToForm('edit-raw'));
+      await single.weight.fill('5');
+      await single.save();
+      assert.deepEqual(await page.evaluate(()=>calls),[]);
+
+      // A deliberate change after opening the form must still win.
+      await load(single,[...receipts,original]);
+      await page.evaluate(key=>{loadTxnToForm('edit-raw');selectTxnStock(key);},sibling);
+      await single.weight.fill('5');
+      await single.boxes.fill('1');
+      await single.save();
+      assert.equal(await page.evaluate(()=>calls[0][0].stockRowId),'raw-2');
+
+      // Older records sometimes encode the branch arrival only in the selection key.
+      const arrival = day=>'row|raw-1|물류창고|arrival|'+day;
+      const transfers = [asOf,later].map(day=>({...shipment(first,'move-'+day,day,10,1),...move}));
+      const fromWarehouse = {...edited,...(transfer?{...move,fromLocation:'물류창고',toLocation:'가공장'}:{}),
+        stockLocation:'물류창고',date:today,weight:5,boxCount:1,sourceStockKey:arrival(later)};
+      await load(single,[...receipts,...transfers,fromWarehouse]);
+      await page.evaluate(()=>loadTxnToForm('edit-raw'));
+      assert.equal(await single.key.inputValue(),arrival(later));
+      await single.weight.fill('7');
+      await single.save();
+      const ledger = await page.evaluate(()=>getStockMap());
+      assert.deepEqual([ledger[arrival(asOf)].stock,ledger[arrival(later)].stock],[10,3]);
+    }
     assert.deepEqual(errors,[]);
-    console.log('Single and bulk as-of shipment, PDA selection, blank boxes and edit balances passed');
+    console.log('PASS: as-of shipments, PDA bundles, exact shipment and transfer edits, negative stock, reselection and branch arrivals');
   }finally{await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

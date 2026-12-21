@@ -847,5 +847,5 @@ function summarize(items){
     totalAmount:items.reduce((sum,row)=>sum+Math.round((Number(row.stock)||0)*(Number(row.price)||0)),0)
   };
 }
-root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey});
+root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey, selectedArrival});
 })(globalThis);

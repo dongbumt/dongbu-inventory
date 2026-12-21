@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261221negative1"></script>
+<script src="stock-ledger.js?v=20261221txnedit1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
 <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
@@ -9656,9 +9656,13 @@ function selectTxnStock(key, selectedStock){
 }
 
 function showTxnStockFromTransaction(t){
+  const editOption = stockOptionFromTransaction(t);
+  // 수정 화면과 저장 검증에서 같은 개별 입고분을 사용한다. 이후 직접 선택한 재고는 유지한다.
+  const keyEl = document.getElementById('t-stock-key');
+  const tracked = editOption?.stockRowId && t.type!=='사용';
+  if(keyEl) keyEl.value = tracked ? editOption.key : editOption?.transferSourceLedgerKey || t.sourceStockKey || '';
   const input = document.getElementById('t-stock-search');
   if(!input) return;
-  const editOption = stockOptionFromTransaction(t);
   if(!editOption){ input.value = ''; return; }
   const editTxn = t || getEditingTransaction();
   const match = outboundStockOptionsForEdit(editTxn).find(s=>sameBulkOutboundStockOption(s, editOption)) || editOption;
@@ -11611,11 +11615,15 @@ function stockOptionFromTransaction(t){
   const price = parseAppNumber(t.stockUnitPrice || t.sourceStockPrice || t.stockPrice || 0);
   const stockLocation = normalizeStockLocation(t.type === '재고이동' ? (t.fromLocation || t.stockLocation || '') : (t.stockLocation || ''));
   const ledgerKey = t.type==='재고이동' ? t.transferSourceLedgerKey : '';
-  const key = ledgerKey || (t.stockRowId ? bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation, t.stockRowId,t.stockArrivalDate) : (t.sourceStockKey || bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation)));
-  const originalStock = getStockMap()[ledgerKey || stockMapKey(product, lot, price, origin, packunit, proddate, stockLocation, t.stockRowId || '',t.stockArrivalDate)];
+  const arrival = DBMTStockLedger.selectedArrival(t);
+  const mapKey = !t.stockRowId && ledgerKey ? ledgerKey :
+    stockMapKey(product, lot, price, origin, packunit, proddate, stockLocation, t.stockRowId || '', arrival);
+  const key = t.stockRowId || ledgerKey ? mapKey :
+    t.sourceStockKey || bulkOutboundKeyFromValues(product, lot, origin, packunit, proddate, price, stockLocation);
+  const originalStock = getStockMap()[mapKey];
   return {
-    key, transferSourceLedgerKey:ledgerKey,
-    stockRowId:t.stockRowId || '', ...(t.stockArrivalDate!==undefined ? {stockArrivalDate:t.stockArrivalDate} : {}), stockNote:t.stockNote || '',
+    key, transferSourceLedgerKey:ledgerKey ? key : '',
+    stockRowId:t.stockRowId || '', ...(arrival!==undefined ? {stockArrivalDate:arrival} : {}), stockNote:t.stockNote || '',
     ...(t._stockNoteEdited ? {_stockNoteEdited:true} : {}),
     ...(t.welstorySpecId ? {welstorySpecId:t.welstorySpecId} : {}),
     product,
@@ -11652,12 +11660,15 @@ function outboundStockOptionsForEdit(editTxn=null,keepKey=''){
   const outbound=document.getElementById('t-type')?.value==='출고';
   const date=outbound ? document.getElementById('t-date').value : '';
   if(outbound && !date)return [];
-  const keepKeys=keepKey?new Set([keepKey]):null;
+  const keepKeys=new Set(keepKey ? [keepKey] : []);
   if(outbound && !editTxn)return bulkOutboundShipmentStockOptions(date,keepKeys);
   const editOption = stockOptionFromTransaction(editTxn);
   if(document.getElementById('t-type')?.value==='재고이동' && window.DBMTBulkTransfer?.isBatchMove(editTxn)){
     return DBMTBulkTransfer.ledgerOptions(editOption.key);
   }
+  // 전량 이동한 원본도 실제 장부에서 복원한다. 사라진 원본에 임시 재고를 만들지 않는다.
+  const trackedMove = editTxn?.type==='재고이동' && editOption?.stockRowId;
+  if(trackedMove)keepKeys.add(editOption.key);
   const map = outbound ? outboundStockSnapshot(date,editTxn).map : getStockMap();
   const options = [...retainSelectedTxnStock(bulkOutboundStockOptions(map),map,keepKeys)];
   if(outbound && (editTxn?._erpRawOutbound || editTxn?.erpRawOutbound)){
@@ -11674,7 +11685,7 @@ function outboundStockOptionsForEdit(editTxn=null,keepKey=''){
   // Replaying without the edited row already restored its weight and boxes.
   // Never fabricate the old option if its receipt is after the new date.
   if(outbound)return options.map(s=>({...s,_beforeOutboundEdit:true}));
-  if(editOption && !options.some(s=>sameBulkOutboundStockOption(s, editOption))){
+  if(editOption && !trackedMove && !options.some(s=>sameBulkOutboundStockOption(s, editOption))){
     options.push(editOption);
   }
   return options;
@@ -12533,9 +12544,7 @@ function loadTxnToForm(id){
     if(packEl) packEl.value = t.packunit || '';
     document.getElementById('t-origin-display').value=t.origin||'';
     onOutProductChange();
-    const stockKeyEl = document.getElementById('t-stock-key');
     const stockPriceEl = document.getElementById('t-stock-price');
-    if(stockKeyEl) stockKeyEl.value = (t.type==='재고이동' && t.transferSourceLedgerKey) || t.sourceStockKey || '';
     if(stockPriceEl) stockPriceEl.value = t.stockUnitPrice || '';
     showTxnStockFromTransaction(t);
   } else if(t.type==='입고'){
