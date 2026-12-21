@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261221tempfold">
+<link rel="stylesheet" href="styles/main.css?v=20261221tracefilter">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -2347,6 +2347,19 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <option value="excluded">제외</option>
           <option value="registered">대기 등록</option>
           <option value="sent">전송 완료</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="trace-preview-transaction-type">거래구분</label>
+        <select id="trace-preview-transaction-type">
+          <option value="all">전체</option>
+          <option value="입고">입고</option>
+          <option value="사용">사용</option>
+          <option value="생산입고">생산입고</option>
+          <option value="출고">출고</option>
+          <option value="재고이동">재고이동</option>
+          <option value="재고조정">재고조정</option>
+          <option value="박스기준">박스기준</option>
         </select>
       </div>
       <div class="form-group trace-preview-search">
@@ -25179,7 +25192,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="cold-storage-request.js?v=20261217sharedfax1"></script>
 <script src="meatwatch-lookup.js?v=20260826bulktrace1"></script>
 <script src="livestock-trace-lookup.js?v=20260826bulktrace1"></script>
-<script src="trace-integration.js?v=20261217meatwatch"></script>
+<script src="trace-integration.js?v=20261221tracefilter"></script>
 <script src="trace-meatwatch-export.js?v=20261220meatwatchreturns"></script>
 <script src="trace-mtrace-report.js?v=20261218inbounddetail"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>

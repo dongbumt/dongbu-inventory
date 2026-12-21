@@ -5,6 +5,9 @@
   let previewLoading = false;
   let previewInitialized = false;
   let loadedProvider = '';
+  const displayLimit = 500;
+  const queryLimit = 1000;
+  const dayMs = 86400000;
 
   const byId = id => document.getElementById(id);
   const esc = value => typeof window.htmlEscape === 'function'
@@ -152,6 +155,40 @@
     if(!previewRows.length && !previewLoading) await loadTraceIntegrationPreview();
   }
 
+  async function requestPreview(params){
+    const result = await window.sbRpc('dbmt_erp_trace_preview', params);
+    if(!result?.ok) throw new Error(result?.message || '신고대상 조회에 실패했습니다.');
+    return result;
+  }
+
+  async function queryTransactionType(params, type){
+    const summary = {total:0,ready:0,review:0,excluded:0,registered:0,sent:0,matched:0};
+    const rows = [];
+    async function collect(from, to){
+      const result = await requestPreview({...params,p_from:from,p_to:to,p_status:'all',p_limit:queryLimit});
+      if(result.hasMore){
+        // Read complete date ranges so the top 500 across all types cannot hide matching rows.
+        if(from === to) throw new Error(`${from} 조회 자료가 1,000건을 초과했습니다. 연계 구분이나 검색어로 범위를 좁혀주세요.`);
+        const start = Date.parse(from);
+        const middle = start + Math.floor((Date.parse(to) - start) / dayMs / 2) * dayMs;
+        const iso = time => new Date(time).toISOString().slice(0,10);
+        await collect(iso(middle + dayMs),to);
+        await collect(from,iso(middle));
+        return;
+      }
+      for(const row of result.rows || []){
+        if(row.transactionType !== type) continue;
+        summary.total++;
+        summary[statusClass(row.status)]++;
+        if(params.p_status !== 'all' && row.status !== params.p_status) continue;
+        summary.matched++;
+        if(rows.length < displayLimit) rows.push(row);
+      }
+    }
+    await collect(params.p_from,params.p_to);
+    return {rows,summary,hasMore:summary.matched > displayLimit};
+  }
+
   async function loadTraceIntegrationPreview(){
     if(previewLoading) return;
     if(typeof window.DBMTAuth !== 'object' || !window.DBMTAuth.requireAction('trace_integration', 'view')) return;
@@ -161,27 +198,29 @@
       if(!token) throw new Error('개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요.');
       previewLoading = true;
       const provider = byId('trace-preview-provider')?.value || 'all';
+      const type = byId('trace-preview-transaction-type')?.value || 'all';
       byId('trace-domestic-production').hidden = true;
       const body = byId('trace-preview-body');
       if(body) body.innerHTML = '<tr><td colspan="11" class="trace-preview-empty">신고대상을 확인하고 있습니다.</td></tr>';
       setStatus('거래자료에서 이력연계 대상을 확인하고 있습니다.');
-      const result = await window.sbRpc('dbmt_erp_trace_preview', {
+      const params = {
         p_token:token,
         p_from:range.from,
         p_to:range.to,
         p_provider:provider,
         p_status:byId('trace-preview-status')?.value || 'all',
         p_query:(byId('trace-preview-query')?.value || '').trim(),
-        p_limit:500
-      });
-      if(!result?.ok) throw new Error(result?.message || '신고대상 조회에 실패했습니다.');
+        p_limit:displayLimit
+      };
+      const result = type === 'all' ? await requestPreview(params) : await queryTransactionType(params,type);
       previewRows = Array.isArray(result.rows) ? result.rows : [];
       loadedProvider = provider;
       byId('trace-domestic-filters').hidden = provider !== 'domestic';
       renderSummary(result.summary || {});
       renderRows();
-      const matched = Number(result.summary?.matched || previewRows.length);
-      setStatus(`${range.from} ~ ${range.to} · ${matched.toLocaleString()}건${result.hasMore ? ' (최대 500건 표시)' : ''} · 기관 전송은 수행하지 않았습니다.`);
+      const matched = Number(result.summary?.matched ?? previewRows.length);
+      const typeLabel = type === 'all' ? '' : ` · ${type}`;
+      setStatus(`${range.from} ~ ${range.to}${typeLabel} · ${matched.toLocaleString()}건${result.hasMore ? ' (최대 500건 표시)' : ''} · 기관 전송은 수행하지 않았습니다.`);
     }catch(error){
       previewRows = [];
       loadedProvider = '';
