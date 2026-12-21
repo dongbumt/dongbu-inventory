@@ -16872,9 +16872,9 @@ function renderPrices(){
     return;
   }
   b.innerHTML = filtered.map(p=>`<tr id="pr-row-${p._idx}">
-    <td>${p.product}</td>
-    <td>${p.origin||'-'}</td>
-    <td>${p.trader||'<span style="color:#bbb;font-size:10px;">기본</span>'}</td>
+    <td>${htmlEscape(p.product)}</td>
+    <td>${htmlEscape(p.origin||'-')}</td>
+    <td>${p.trader?htmlEscape(p.trader):'<span style="color:#bbb;font-size:10px;">기본</span>'}</td>
     <td style="text-align:right;font-weight:600;">${p.price>0?p.price.toLocaleString()+'원':'-'}</td>
     <td style="text-align:center;white-space:nowrap;">
       <button class="btn btn-sm btn-secondary" onclick="editPrice(${p._idx})" style="margin-right:4px;">✏ 수정</button>
@@ -22753,13 +22753,13 @@ function renderExpenses(){
         <span style="background:${EXP_PAY_COLORS[e.paytype]||'#999'};color:#fff;border-radius:4px;padding:2px 7px;font-size:11px;font-weight:700;">${e.paytype||''}</span>
       </td>
       <td style="padding:7px 8px;text-align:center;font-size:11px;color:#666;">${e.storetype||''}</td>
-      <td style="padding:7px 8px;">${e.store||'-'}</td>
+      <td style="padding:7px 8px;">${htmlEscape(e.store||'-')}</td>
       <td style="padding:7px 8px;text-align:center;font-size:11px;">
         <span style="background:#f0f4ff;border-radius:4px;padding:2px 6px;">${normalizeExpenseCategory(e.category)}</span>
       </td>
-      <td style="padding:7px 8px;">${e.item||''}</td>
+      <td style="padding:7px 8px;">${htmlEscape(e.item||'')}</td>
       <td style="padding:7px 8px;text-align:right;font-weight:600;">${(e.amount||0).toLocaleString()}</td>
-      <td style="padding:7px 8px;font-size:11px;color:#888;">${e.note||''}</td>
+      <td style="padding:7px 8px;font-size:11px;color:#888;">${htmlEscape(e.note||'')}</td>
       <td style="padding:7px 8px;text-align:center;white-space:nowrap;">
         <button class="btn btn-sm" style="background:#2980b9;color:#fff;margin-right:3px;" onclick="editExpense(${e.id})">수정</button>
         <button class="btn btn-sm btn-danger" onclick="deleteExpense(${e.id})">삭제</button>
@@ -25358,5 +25358,13 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
 <script src="m02-auth.js?v=20261219day1"></script>
+<link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
+<link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
+<link rel="stylesheet" href="styles/sheet-production.css?v=20261222sheet1">
+<link rel="stylesheet" href="styles/sheet-other.css?v=20261222sheet1">
+<script src="sheet-entry.js?v=20261222sheet1" defer></script>
+<script src="sheet-transactions.js?v=20261222sheet1" defer></script>
+<script src="sheet-production.js?v=20261222sheet1" defer></script>
+<script src="sheet-other.js?v=20261222sheet1" defer></script>
 </body>
 </html>

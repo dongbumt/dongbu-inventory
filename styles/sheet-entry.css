@@ -1,0 +1,22 @@
+.dbmt-sheet-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px;margin-bottom:10px;font-size:12px;color:#475569}
+.dbmt-sheet-toolbar [hidden]{display:none!important}
+.dbmt-sheet-toolbar button{border:1px solid var(--border,#d9e0e7);border-radius:5px;font:inherit;font-weight:600;line-height:1.4;padding:6px 10px;white-space:nowrap;background:#fff;color:#435267;cursor:pointer}
+.dbmt-sheet-toolbar button:hover:not(:disabled){background:#edf1f5}
+.dbmt-sheet-toolbar button:disabled{color:#838c97;cursor:default}
+.dbmt-sheet-switch{display:inline-flex;align-items:stretch;flex-shrink:0}
+.dbmt-sheet-switch button:first-child{border-radius:6px 0 0 6px}
+.dbmt-sheet-switch button:last-child{border-radius:0 6px 6px 0;margin-left:-1px}
+.dbmt-sheet-switch button[aria-pressed=true],.dbmt-sheet-switch button[aria-pressed=true]:hover:not(:disabled){background:var(--blue,#2980b9);border-color:var(--blue,#2980b9);color:white;position:relative}
+.dbmt-sheet-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.dbmt-sheet-guide{margin-right:7px}
+.dbmt-sheet-keys,.dbmt-sheet-diffs{flex-basis:100%;padding:8px 12px;background:#f7f8fa;border:1px solid var(--border,#d9e0e7);border-radius:6px;line-height:1.75;overflow-wrap:anywhere}
+.dbmt-sheet-diffs{max-height:170px;overflow:auto;font-variant-numeric:tabular-nums}
+.dbmt-sheet-diffs>div+div{border-top:1px solid var(--border,#d9e0e7)}
+.dbmt-sheet-message{font-weight:600;overflow-wrap:anywhere}
+.dbmt-sheet-message.is-error{color:#ad2929}
+.dbmt-sheet-mode .dbmt-sheet-cell{font-variant-numeric:tabular-nums}
+.dbmt-sheet-mode .dbmt-sheet-cell.dbmt-sheet-changed{box-shadow:inset 3px 0 0 #2882b9!important}
+.dbmt-sheet-mode .dbmt-sheet-cell.dbmt-sheet-selected{background:#edf1f5!important;outline:1px solid #57758d!important;outline-offset:-1px}
+.dbmt-sheet-mode .dbmt-sheet-cell:focus{position:relative;outline:2px solid var(--blue,#2980b9)!important;outline-offset:-2px;z-index:1}
+@media(max-width:700px){.dbmt-sheet-toolbar{gap:6px}.dbmt-sheet-guide{display:none}}
+@media print{.dbmt-sheet-toolbar{display:none!important}}

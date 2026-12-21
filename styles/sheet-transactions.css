@@ -1,0 +1,36 @@
+/* The grid uses the original table and controls, including the native search popups. */
+.dbmt-sheet-mode #txn-entry-card .tbl-wrap{border-radius:4px}
+.dbmt-sheet-mode #txn-entry-card table{border-collapse:separate;border-spacing:0;counter-reset:txn-row}
+.dbmt-sheet-mode #txn-entry-card tbody tr{counter-increment:txn-row}
+.dbmt-sheet-mode #txn-entry-card :is(th,td){
+  padding:3px 5px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums;
+}
+.dbmt-sheet-mode #txn-entry-card :is(th,td)+:is(th,td){border-left:1px solid var(--border)}
+.dbmt-sheet-mode #txn-entry-card th{padding-block:8px;background:#f2f4f6;color:var(--text)}
+.dbmt-sheet-mode #txn-entry-card :is(th,td):first-child{padding-left:35px!important}
+.dbmt-sheet-mode #txn-entry-card td:first-child{position:relative}
+.dbmt-sheet-mode #txn-entry-card :is(th,td):first-child::before{
+  content:counter(txn-row);position:absolute;inset:0 auto 0 0;width:29px;display:grid;place-items:center;
+  color:#57697c;background:#f2f4f6;border-right:1px solid var(--border);font-size:11px;
+}
+.dbmt-sheet-mode #txn-entry-card th:first-child::before{content:"#"}
+.dbmt-sheet-mode #txn-entry-card td input{
+  min-width:0;scroll-margin-top:38px;border-color:transparent;border-radius:0;background-color:transparent;
+}
+.dbmt-sheet-mode #txn-entry-card .bulk-in-product-cell{padding-block:3px!important}
+.dbmt-sheet-mode #txn-entry-card .bulk-in-row-product-content{gap:1px 4px}
+.dbmt-sheet-mode #txn-entry-card .bulk-in-row-product-content .bulk-in-product-search-shell{flex-grow:1}
+.dbmt-sheet-mode #txn-entry-card .bulk-in-row-product-content .bulk-in-product-meta.visible{
+  display:flex;flex-wrap:wrap;min-height:0;padding:2px 4px;gap:3px 10px;border:0;background:transparent;
+}
+.dbmt-sheet-mode #txn-entry-card .bulk-in-product-cell .bulk-in-product-detail{flex-direction:row;align-items:baseline;gap:4px}
+.dbmt-sheet-mode #txn-entry-card .bulk-in-product-detail span{font-weight:600;font-size:11px}
+.dbmt-sheet-mode #txn-entry-card .bulk-inbound-table th:first-child{min-width:260px;width:31%}
+.dbmt-sheet-mode #bulk-out-product-heading{width:24%}
+.dbmt-sheet-mode #txn-entry-card .bulk-inbound-table th:nth-child(3){min-width:145px!important}
+.dbmt-sheet-mode #txn-entry-card .bulk-transfer-table-wrap{max-height:55vh}
+.dbmt-sheet-mode #txn-entry-card .sheet-txn-summary{
+  display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 12px;
+  margin:8px 0;color:#53657c;font-size:12px;line-height:1.4;
+}
+.dbmt-sheet-mode #txn-entry-card .sheet-txn-summary strong{color:var(--text);font-variant-numeric:tabular-nums}

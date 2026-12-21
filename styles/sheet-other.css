@@ -1,0 +1,62 @@
+/* Keep the original controls in DOM order, including picker menus outside cell bounds. */
+.sheet-record-editor .sheet-record-help {
+  grid-column:1/-1; margin:0 0 8px; color:#526174; font-size:12px; line-height:1.5;
+}
+.sheet-record-editor .form-row, #spec-editor.sheet-record-editor {
+  gap:0; align-items:stretch !important;
+}
+.sheet-record-editor .form-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.sheet-record-editor .form-group {
+  min-width:0; max-width:none !important; gap:0; margin:0;
+  border:1px solid var(--border); border-right:0; background:white;
+}
+.sheet-record-editor .form-group:last-of-type { border-right:1px solid var(--border); }
+.sheet-record-editor .form-group>label {
+  padding:6px 8px; background:#f3f5f7; color:#37475a;
+  border-bottom:1px solid var(--border); line-height:1.5;
+}
+.sheet-record-editor .form-group :is(input,select):not([type=hidden]) {
+  display:block; width:100%; min-width:0; height:34px; padding:5px 7px;
+  border-radius:0; border-color:transparent; font-size:13px;
+}
+.sheet-record-editor .form-group input[hidden] { display:none; }
+.sheet-record-editor .form-group input[type=number] { text-align:right; font-variant-numeric:tabular-nums; }
+.sheet-record-editor .form-group:focus-within { box-shadow:inset 0 0 0 1px var(--blue); }
+#spec-editor.sheet-record-editor {
+  grid-template-columns:1.2fr 1fr 1.6fr 1fr 1fr 1.25fr; padding:0;
+  border:0; background:transparent;
+}
+#spec-editor.sheet-record-editor .spec-editor-heading { margin-bottom:8px; }
+#spec-editor.sheet-record-editor .form-group { border-right:1px solid var(--border); }
+#spec-editor.sheet-record-editor .spec-material-picker { align-items:center; gap:0; }
+#spec-editor.sheet-record-editor .spec-material-meta:not(:empty) { padding:2px 6px 5px; }
+#spec-editor.sheet-record-editor #spec-distribution { margin-top:0; border-top:1px solid var(--border); }
+#spec-editor.sheet-record-editor #spec-save { grid-column:1/-1; justify-self:start; margin-top:10px; }
+#pr-form-card.sheet-record-editor .form-row { grid-template-columns:1.5fr 1fr 1.45fr 1fr; }
+#p-expense .sheet-record-editor #exp-store { padding-right:36px; }
+#p-expense .sheet-record-editor #exp-store-toggle { z-index:2; }
+#p-expense .sheet-record-editor .exp-store-popup { left:auto; width:max(100%,240px); }
+#p-expense .sheet-record-editor .form-row+.form-row { margin-top:-10px; }
+.dbmt-sheet-mode :is(#exp-body,#price-body,#spec-rows) td:not(:last-child) {
+  border-right:1px solid var(--border);
+}
+.dbmt-sheet-mode :is(#exp-body,#price-body,#spec-rows) td:not(:last-child):hover {
+  background:#f2f4f6;
+}
+@media (max-width:1200px) {
+  #spec-editor.sheet-record-editor { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media (max-width:950px) {
+  .sheet-record-editor .form-row,#pr-form-card.sheet-record-editor .form-row,#spec-editor.sheet-record-editor {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .sheet-record-editor .form-group:nth-child(even) { border-right:1px solid var(--border); }
+  #pr-form-card.sheet-record-editor .form-group label span { display:block; }
+}
+@media (max-width:540px) {
+  .sheet-record-editor .form-row,#pr-form-card.sheet-record-editor .form-row,#spec-editor.sheet-record-editor {
+    grid-template-columns:minmax(0,1fr);
+  }
+  .sheet-record-editor .form-group { border-right:1px solid var(--border); }
+  #p-expense .sheet-record-editor .exp-store-popup { width:100%; }
+}
