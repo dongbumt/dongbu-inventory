@@ -10,9 +10,11 @@ const root=path.resolve(__dirname,'..');
   page.on('pageerror',e=>errs.push(e.message));
   await context.addInitScript(()=>{if(location.origin==='http://mobile.test')localStorage.setItem('dbmt_mobile_admin_session_token','test-mobile');});
   let deny=false,hold=null,release=null;
-  const snapshot={observedAt:'2026-12-19T00:21:00Z',checkedAt:'2026-12-19T00:31:00Z',hasExcel:true,totalKg:4,
-   summary:[{name:'가상 <img> 우부채살',allocations:'테스트센터 1',qty:1,unit:'BOX',pack:'4K × 1박스',kg:4}],
-   additions:[{name:'가상 우부채살',qty:1,unit:'BOX',center:'테스트센터',store:'테스트점'}]};
+  const name='가상 <img> 호주산 부채살 20mm 큐브';
+  const snapshot={observedAt:'2026-12-19T00:21:00Z',checkedAt:'2026-12-19T00:31:00Z',hasExcel:true,totalKg:18,
+   summary:[{name,allocations:'테스트센터 1',qty:2,unit:'KG',pack:'2K × 1',kg:2},
+    {name,allocations:'테스트센터 1',qty:4,unit:'BOX',pack:'4K × 4박스',kg:16}],
+   additions:[{name,qty:1,unit:'BOX',center:'테스트센터',store:'테스트점'}]};
   await context.route('**/*',async route=>{
    const req=route.request(),u=new URL(req.url());
    if(u.origin==='http://mobile.test'){
@@ -57,15 +59,39 @@ const root=path.resolve(__dirname,'..');
   await dispatch.getByText('이 날짜에 확인된 출고요청서가 아직 없습니다.').waitFor();
   const date=dispatch.getByLabel('출고일');
   await date.fill('2026-12-20');await date.dispatchEvent('change');
-  await dispatch.getByText('가상 <img> 우부채살',{exact:true}).waitFor();
+  const list=dispatch.locator('[data-wm=list]'),history=dispatch.locator('[data-wm=history]');
+  await history.getByRole('heading',{name:'추가 발주 내역'}).waitFor();
+  assert.equal(await history.locator('.wm-history-head span').textContent(),'1건');
+  assert.match(await history.innerText(),/이미 포함/);
+  assert.equal(await history.locator('.row-value').textContent(),'추가 1 박스');
+  assert.equal(await history.locator('.row-title').textContent(),name);
+  assert.deepEqual(await list.locator('.row-value').allTextContents(),['2 kg','4 박스']);
+  assert.equal(await list.locator('.wm-included').count(),1);
+  assert.equal(await list.locator('.row').last().locator('.wm-included').textContent(),'추가 포함');
   assert.equal(await dispatch.locator('img').count(),0);
-  assert.match(await dispatch.getByRole('status').innerText(),/총중량 4kg/);
+  assert.match(await dispatch.getByRole('status').innerText(),/총중량 18kg/);
   const pending=page.waitForEvent('download');await dispatch.getByRole('button',{name:'엑셀 다운로드'}).click();
   assert.equal((await pending).suggestedFilename(),'출고표.xlsx');
   for(const w of [320,390,760]){
    await page.setViewportSize({width:w,height:844});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   assert.ok((await history.boundingBox()).y>=(await list.boundingBox()).y+(await list.boundingBox()).height);
   }
+  const reload=()=>dispatch.getByRole('button',{name:'조회',exact:true}).click();
+  snapshot.morning={rounds:[{slot:0},{slot:1,checkedAt:snapshot.checkedAt}],
+   events:['added','changed','removed'].map(kind=>({slot:1,kind,name,unit:'BOX',
+    before:kind==='added'?0:1,after:kind==='removed'?0:2}))};
+  await reload();
+  await history.getByRole('heading',{name:'회차별 변경 이력'}).waitFor();
+  assert.equal(await list.locator('.wm-included').count(),0);
+  assert.equal(await history.locator('.wm-history-head span').textContent(),'3건');
+  await history.locator('summary').click();
+  assert.deepEqual(await history.locator('.row-value').allTextContents(),['추가','변경','제외']);
+  delete snapshot.morning;snapshot.additions=[];
+  await reload();
+  await list.getByText('4 박스',{exact:true}).waitFor();
+  assert.equal(await history.innerHTML(),'');
+  assert.equal(await history.isVisible(),false);
   hold=true;await dispatch.getByRole('button',{name:'조회',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#view-welstory-dispatch [data-wm=message]').textContent==='불러오는 중…');
   await page.getByRole('button',{name:'로그아웃'}).click();

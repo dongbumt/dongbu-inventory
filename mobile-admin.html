@@ -37,6 +37,17 @@
     .agenda-head{display:flex;align-items:center;gap:8px;min-height:42px;padding:8px 12px;background:var(--soft);border-bottom:1px solid var(--line)}.agenda-head strong{flex:1;font-size:13px}.agenda-head span{font-size:11px;color:var(--muted)}
     .agenda-add,.agenda-edit{display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:#fff;color:#394553;font-weight:900}.agenda-add{width:32px;height:30px;font-size:20px}.agenda-edit{flex:0 0 32px;width:32px;height:30px;font-size:15px}.schedule-editor{padding:10px 12px;background:#f8f9fa;border-bottom:1px solid var(--line)}.schedule-editor-grid{display:grid;grid-template-columns:118px minmax(0,1fr);gap:7px}.schedule-editor input{height:40px}.schedule-editor-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}.small-action{height:36px;border:1px solid var(--line);border-radius:6px;background:#fff;padding:0 13px;font-size:12px;font-weight:900}.small-action.save{border-color:var(--accent);background:var(--accent);color:#fff}.small-action:disabled{opacity:.55}
     .phone{color:#1769aa;text-decoration:none;font-weight:800}.warning{color:var(--warn)}
+    #view-welstory-dispatch .row-title,#view-welstory-dispatch .meta{overflow-wrap:anywhere}
+    .wm-included{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid #9ca7b1;border-radius:4px;color:#354150;background:var(--soft);font-size:11px;vertical-align:1px;white-space:nowrap}
+    .wm-history:not(:empty){border-top:12px solid #e3e7eb;background:var(--soft)}
+    .wm-history-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:#26313d;color:#fff;font-size:13px;font-weight:700}
+    .wm-history-head h2{margin:0;font-size:15px}
+    .wm-history-note{margin:0;padding:9px 12px;border-bottom:1px solid var(--line);color:#354150;font-size:12px;line-height:1.5;word-break:keep-all}
+    .wm-history .row{border-bottom-color:var(--line)}
+    .wm-history .row-value{padding:3px 8px;border-radius:4px;background:#414d59;color:#fff;font-size:13px}
+    .wm-history summary{cursor:pointer}
+    .wm-history details .row{padding-inline:0}
+    .wm-history details .row:last-child{border-bottom:0;padding-bottom:0}
     @media(max-width:390px){.menu button{font-size:10px}.section-head{top:59px}.control-row.three{grid-template-columns:1fr 1fr}.control-row.three .wide-small{grid-column:1/-1}.row{padding:9px 10px}.schedule-editor-grid{grid-template-columns:1fr}}
   </style>
   <link rel="stylesheet" href="styles/mobile-production.css?v=20261020workorders1">
@@ -95,7 +106,7 @@
       </div></div>
       <div data-wm="message" class="mp-message" role="status"></div>
       <div data-wm="list" class="list"></div>
-      <div data-wm="history" class="list"></div>
+      <div data-wm="history" class="wm-history"></div>
     </section>
 
     <section id="view-schedule" class="view">
@@ -212,7 +223,7 @@
   <script src="mobile-production.js?v=20261217opt1"></script>
   <script src="ledger-model.js?v=20261219mobilewelstory1"></script>
   <script src="welstory-model.js?v=20261216names1"></script>
-  <script src="mobile-welstory.js?v=20261219mobilewelstory4"></script>
+  <script src="mobile-welstory.js?v=20261221dispatch1"></script>
   <script>
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY='sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg';

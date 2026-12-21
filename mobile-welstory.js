@@ -12,13 +12,21 @@
     if(value!=null)el.textContent=value;
     return el;
   };
-  function row(list,title,amount,details=[]){
+  function row(list,title,amount,details=[],tag=''){
     const el=make('div','row'),top=make('div','row-top'),meta=make('div','meta');
-    top.append(make('div','row-title',title),make('div','row-value',amount));
+    const name=make('div','row-title');
+    if(tag)name.append(make('span','',title),make('span','wm-included',tag));
+    else name.textContent=title;
+    top.append(name,make('div','row-value',amount));
     for(const detail of details.filter(Boolean))meta.append(make('span','',detail));
     el.append(top);if(meta.childNodes.length)el.append(meta);
     list.append(el);
     return el;
+  }
+  function historyHeading(history,title,count,note){
+    const head=make('div','wm-history-head');
+    head.append(make('h2','',title),make('span','',count+'건'));
+    history.append(head,make('p','wm-history-note',note));
   }
   function create({rpc,getToken,active}){
     const panels=['stock','dispatch'].map(x=>document.getElementById('view-welstory-'+x));
@@ -60,17 +68,28 @@
       if(!data){message.textContent='이 날짜에 확인된 출고요청서가 아직 없습니다.';return;}
       message.textContent='최종 확인 '+when(data.checkedAt)+' · 총중량 '+kg(data.totalKg)+' · 직송 제외';
       get(panel,'excel').disabled=!data.hasExcel;
+      const rounds=data.morning?.rounds||[],events=data.morning?.events||[];
+      // Additions are already included in the current totals. Morning history replaces this comparison.
+      const additions=rounds.length?[]:(data.additions||[]);
+      const itemKey=item=>JSON.stringify([item.name,item.unit]);
+      const added=new Set(additions.map(itemKey));
       for(const item of data.summary||[]){
         row(list,item.name,fmt.format(item.qty)+' '+(units[item.unit]||item.unit),
-          [item.pack,item.unit!=='KG'?kg(item.kg):'',item.allocations]);
+          [item.pack,item.unit!=='KG'?kg(item.kg):'',item.allocations],added.has(itemKey(item))?'추가 포함':'');
       }
       if(!data.summary?.length)list.append(make('div','empty','출고 예정 발주가 없습니다.'));
-      const rounds=data.morning?.rounds||[],events=data.morning?.events||[];
-      const first=rounds[0];
-      for(const round of [...rounds].reverse()){
-        if(round.slot===first.slot)continue;
-        const changes=events.filter(x=>x.slot===round.slot);
-        if(!changes.length)continue;
+      if(additions.length){
+        historyHeading(history,'추가 발주 내역',additions.length,'추가 수량은 위 출고 목록에 이미 포함됐습니다.');
+        for(const e of additions){
+          row(history,e.name,'추가 '+fmt.format(e.qty)+' '+(units[e.unit]||e.unit),[e.center,e.store]);
+        }
+      }
+      const groups=rounds.slice(1).reverse()
+        .map(round=>({round,changes:events.filter(e=>e.slot===round.slot)})).filter(group=>group.changes.length);
+      if(groups.length){
+        historyHeading(history,'회차별 변경 이력',groups.reduce((n,g)=>n+g.changes.length,0),'최종 출고 수량은 위 출고 목록에서 확인하세요.');
+      }
+      for(const {round,changes} of groups){
         const box=make('details','row'),minutes=420+round.slot*30;
         const label=String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
         box.append(make('summary','row-title',label+' 회차 · '+when(round.checkedAt)+' 확인 · 변경 '+changes.length+'건'));
@@ -79,9 +98,6 @@
             [e.center,e.store,fmt.format(e.before??0)+' → '+fmt.format(e.after??0)+' '+(units[e.unit]||e.unit)]);
         }
         history.append(box);
-      }
-      if(!rounds.length)for(const e of data.additions||[]){
-        row(history,e.name,'추가 '+fmt.format(e.qty)+' '+(units[e.unit]||e.unit),[e.center,e.store]);
       }
     }
     async function show(view){
