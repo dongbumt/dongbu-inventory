@@ -44,8 +44,10 @@ assert.equal(lookup({...legacy,itemCode:'011',boxKg:null},inventory).short,false
       const product={id:'a',name:'부채살(작업)',origin:'호주산',kind:'제품',productCode:'A1'};
       const receipt=(id,weight,stockNote)=>({id,type:'생산입고',product:product.name,labelProductId:product.id,
         date:'2026-12-10',origin:product.origin,stockRowId:id,stockLocation:'가공장',lot:'LOT-'+id,weight,stockNote});
-      const ledger=[receipt('A',6.01,'예시 큐 브'),receipt('B',3.98,'예시 큐브'),receipt('C',8,'슬라이스'),
-        {...receipt('D',2,'슬라이스'),lot:'LOT-C'}];
+      const made={...receipt('D',2,'슬라이스'),lot:'LOT-C',date:'2026-12-11'};
+      const ledger=[{...receipt('A',6.01,'예시 큐 브'),type:'입고',proddate:'2026-12-02'},
+        {...receipt('B',3.98,'예시 큐브'),type:'입고'},receipt('C',8,'슬라이스'),made,
+        {...made,id:'move-D',type:'재고이동',date:'2026-12-15',fromLocation:'가공장',toLocation:'물류창고'}];
       const item=(code,memo)=>({code,name:'(예시)부채살 '+memo,unit:'BOX',spec:'5KG/BOX',
         links:memo?[{product_id:product.id,memos:[memo]}]:[]});
       const items=[item('0001','큐브'),item('0002','슬라이스'),item('0003','찹스테이크'),item('0004','')];
@@ -91,12 +93,21 @@ assert.equal(lookup({...legacy,itemCode:'011',boxKg:null},inventory).short,false
     }
     await stock(0).click();
     await lots.waitFor({state:'visible'});
+    assert.deepEqual(await lots.locator('thead th').allTextContents(),
+      ['ERP 품목','지점','이력번호','생산일자','재고 비고','재고']);
+    const productionDate=term=>lots.locator('tbody tr').filter({hasText:term}).locator('td:nth-child(4)').innerText();
+    assert.equal(await productionDate('LOT-A'),'2026-12-02','show the recorded production date');
+    assert.equal(await productionDate('LOT-B'),'—','a receipt date is not a production date');
     const detail=await lots.innerText();
     for(const term of ['LOT-A','LOT-B','가공장','예시 큐브','6.01','3.98'])assert(detail.includes(term),term);
     assert(!detail.includes('LOT-C'),'excludes other preparation notes on the same product');
     await lots.getByRole('button',{name:'닫기',exact:true}).last().click();
     await stock(1).click();
-    assert.match(await lots.locator('tr').filter({hasText:'LOT-C 합계'}).innerText(),/10 kg/);
+    assert.equal(await productionDate('가공장'),'2026-12-10');
+    assert.equal(await productionDate('물류창고'),'2026-12-11','same LOT retains each production date after transfer');
+    const subtotal=lots.locator('tr').filter({hasText:'LOT-C 합계'});
+    assert.equal(await subtotal.locator('td:first-child').getAttribute('colspan'),'5');
+    assert.equal(await subtotal.locator('td:last-child').innerText(),'10 kg');
     await page.keyboard.press('Escape');
     await stock(2).click();
     await lots.waitFor({state:'visible'});
@@ -104,6 +115,15 @@ assert.equal(lookup({...legacy,itemCode:'011',boxKg:null},inventory).short,false
     await page.keyboard.press('Escape');
     await lots.waitFor({state:'hidden'});
 
+    await page.evaluate(()=>{
+      const source=qa.ledger[0];
+      qa.ledger.push({...source,id:'move-A',type:'재고이동',date:'2026-12-16',proddate:'',
+        fromLocation:'가공장',toLocation:'물류창고'});
+      return DBMTWelstoryDispatch.open('resume');
+    });
+    await stock(0).click();
+    assert.equal(await productionDate('물류창고'),'2026-12-02','older transfer can omit the original receipt production date');
+    await page.keyboard.press('Escape');
     await page.evaluate(()=>{qa.ledger[0].weight=7;return DBMTWelstoryDispatch.open('resume');});
     assert.equal(await stock(0).innerText(),'10.98 kg');
     assert.equal(await rows.nth(0).locator('.wsr-short').count(),0);

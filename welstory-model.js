@@ -118,6 +118,11 @@
       if(linked.mixedProducts)linked={...linked,productId:'',options:[]};
       if(linked.options.length || (!linked.productId&&mappedNames.has(key(stock.product)))){
         const row={...stock,labelProductId:linked.productId,stockNote:stock.stockNote||linked.memo};
+        // Some older transfers omit the production date. Only trust a unique receipt ID, never a LOT match.
+        if(stock.source==='재고이동'&&!stock.factoryProductionDate&&!stock.proddate){
+          const receipts=stock.stockRowId?receiptRows.get(text(stock.stockRowId)):legacy;
+          if(receipts?.length===1)row.receiptProductionDate=receipts[0].stockProddate||receipts[0].proddate||'';
+        }
         stocks.push({row,link:linked});
       }
     }

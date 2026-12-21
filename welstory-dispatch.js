@@ -135,7 +135,7 @@
     field('lot-name').textContent=row.name;
     field('lot-codes').textContent='납품 품목코드 '+stock.items.map(item=>item.code).join(', ')+
       ' · 발주 중량 '+kg(stock.demand)+(stock.short?' · 부족 '+kg(stock.demand-stock.current):'');
-    field('lot-details').innerHTML=root.DBMTWelstoryCatalog.stockHtml(data,stock.links,{groupLots:true});
+    field('lot-details').innerHTML=root.DBMTWelstoryCatalog.stockHtml(data,stock.links,{groupLots:true,showProductionDate:true});
     field('lots').showModal();
   }
   function fillStock(body,summary,data){
