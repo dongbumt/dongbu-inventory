@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261221txnedit1"></script>
+<script src="stock-ledger.js?v=20261221receiptedit1"></script>
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
 <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
@@ -9356,7 +9356,8 @@ function openTxnStockPicker(initialQuery, targetInput=null){
   document.getElementById('tsp-confirm').checkingAvailability = false;
   renderTxnStockPicker(true);
   if(selectedKey){
-    const selectedIndex = txnStockPickerRows.findIndex(stock => stock.key === selectedKey);
+    const selectedIndex = txnStockPickerRows.findIndex(stock => stock.key === selectedKey ||
+      (pickerContext==='workorder-input' && stock._workOrderStockRows?.some(member=>member.key===selectedKey)));
     if(selectedIndex >= 0 || !initialQuery){
       txnStockPickerIndex = selectedIndex;
       modal.reselectStock = selectedIndex < 0;
@@ -9673,8 +9674,7 @@ function showTxnStockFromTransaction(t){
   const editOption = stockOptionFromTransaction(t);
   // 수정 화면과 저장 검증에서 같은 개별 입고분을 사용한다. 이후 직접 선택한 재고는 유지한다.
   const keyEl = document.getElementById('t-stock-key');
-  const tracked = editOption?.stockRowId && t.type!=='사용';
-  if(keyEl) keyEl.value = tracked ? editOption.key : editOption?.transferSourceLedgerKey || t.sourceStockKey || '';
+  if(keyEl) keyEl.value = editOption?.stockRowId ? editOption.key : editOption?.transferSourceLedgerKey || t.sourceStockKey || '';
   const input = document.getElementById('t-stock-search');
   if(!input) return;
   if(!editOption){ input.value = ''; return; }
@@ -11680,9 +11680,9 @@ function outboundStockOptionsForEdit(editTxn=null,keepKey=''){
   if(document.getElementById('t-type')?.value==='재고이동' && window.DBMTBulkTransfer?.isBatchMove(editTxn)){
     return DBMTBulkTransfer.ledgerOptions(editOption.key);
   }
-  // 전량 이동한 원본도 실제 장부에서 복원한다. 사라진 원본에 임시 재고를 만들지 않는다.
-  const trackedMove = editTxn?.type==='재고이동' && editOption?.stockRowId;
-  if(trackedMove)keepKeys.add(editOption.key);
+  // 전량 이동·사용한 원본도 실제 장부에서 복원한다. 사라진 원본에 임시 재고를 만들지 않는다.
+  const trackedDebit = editOption?.stockRowId && (editTxn.type==='재고이동' || editTxn.type==='사용');
+  if(trackedDebit)keepKeys.add(editOption.key);
   const map = outbound ? outboundStockSnapshot(date,editTxn).map : getStockMap();
   const options = [...retainSelectedTxnStock(bulkOutboundStockOptions(map),map,keepKeys)];
   if(outbound && (editTxn?._erpRawOutbound || editTxn?.erpRawOutbound)){
@@ -11699,7 +11699,7 @@ function outboundStockOptionsForEdit(editTxn=null,keepKey=''){
   // Replaying without the edited row already restored its weight and boxes.
   // Never fabricate the old option if its receipt is after the new date.
   if(outbound)return options.map(s=>({...s,_beforeOutboundEdit:true}));
-  if(editOption && !trackedMove && !options.some(s=>sameBulkOutboundStockOption(s, editOption))){
+  if(editOption && !trackedDebit && !options.some(s=>sameBulkOutboundStockOption(s, editOption))){
     options.push(editOption);
   }
   return options;
@@ -13637,7 +13637,7 @@ function openEditProdEntry(id){
     if(stockNoteEl)stockNoteEl.value=stockNote;
     if(sel){
       sel.value=inp.product ? getProdInputStockLabel({product:inp.product, lot:inp.lot, origin:inp.origin, packunit:inp.packunit, stock:inp.qty, source:'', price:inp.price, proddate:inp.proddate||inp.stockProddate||'', stockLocation:inp.stockLocation||STOCK_LOCATION_DEFAULT,stockNote}) : '';
-      sel.dataset.stockKey=inp.sourceStockKey||'';
+      sel.dataset.stockKey=inp.stockRowId ? DBMTStockLedger.inputStockKey(inp) : inp.sourceStockKey||'';
       if(inp.stockArrivalDate!==undefined)sel.dataset.stockArrivalDate=inp.stockArrivalDate;
     }
     if(pk)pk.value=inp.packunit||'';
@@ -13646,7 +13646,9 @@ function openEditProdEntry(id){
     document.getElementById(`prod-in-${n}`).dataset.legacySamsung=JSON.stringify(productionLegacySamsung(inp));
     if(inp._receiptInputRows){
       const bundleRow=document.getElementById(`prod-in-${n}`);
-      bundleRow._receiptInputRows=inp._receiptInputRows.map(input=>structuredClone(input));
+      bundleRow._receiptInputRows=inp._receiptInputRows.map(input=>({
+        ...structuredClone(input),sourceStockKey:DBMTStockLedger.inputStockKey(input)
+      }));
       bundleRow._receiptInputIndexes=[...inp._receiptInputIndexes];
       setProdInputStockIdentityReadOnly(n,'receipt-bundle');
     }
@@ -23870,11 +23872,22 @@ function workOrderStockOptions(targetInput=null){
   return window.DBMTWorkOrderStockGroups?DBMTWorkOrderStockGroups.group(rows,typeof transactions==='undefined'?[]:transactions):rows;
 }
 
-function findWorkOrderStock(key,targetInput=null){
+function findWorkOrderStock(key,targetInput=null,selection=null){
   if(!key)return null;
+  const options=workOrderStockOptions(targetInput);
+  // 단가나 묶음 구성이 바뀌어도 처음 선택했던 원본의 최신 잔량만 합친다.
+  if(selection?._workOrderStockRows){
+    const byKey=new Map(options.flatMap(DBMTWorkOrderStockGroups.members).map(stock=>[stock.key,stock]));
+    const members=selection._workOrderStockRows.map(stock=>byKey.get(stock.key));
+    if(!members.length || members.some(stock=>!stock) || new Set(members).size!==members.length)return null;
+    return {...selection,_workOrderStockRows:members,
+      price:members.every(stock=>stock.price===members[0].price)?members[0].price:0,
+      stock:members.reduce((sum,stock)=>sum+Math.round(stock.stock*100),0)/100,
+      stockBoxes:totalRecordedBoxes(members.map(stock=>({boxCount:stock.stockBoxes})))};
+  }
   // A saved input can refer to one receipt now shown inside a PDA group.
   // Match its full stock key so only that receipt's current balance is used.
-  for(const stock of workOrderStockOptions(targetInput)){
+  for(const stock of options){
     if(stock.key===key)return stock;
     const member=stock._workOrderStockRows?.find(row=>row.key===key);
     if(member)return member;
@@ -23889,12 +23902,24 @@ function workOrderCarriedInputs(order){
   return Number.isInteger(count)&&count>0?sources.slice(0,count):sources;
 }
 
+function workOrderInputKey(input){
+  const stock=input.sourceStock, key=input.sourceStockKey || stock?.key || '';
+  return stock?.stockRowId && window.DBMTStockLedger ? DBMTStockLedger.inputStockKey(stock,key) : key;
+}
+
 function workOrderDisplaySourceInputs(sources,order=null){
   const group=rows=>window.DBMTWorkOrderStockGroups?
     DBMTWorkOrderStockGroups.workOrderInputs(rows,typeof transactions==='undefined'?[]:transactions):rows;
-  if(!order?._carryoverFrom)return group(sources);
-  const inherited=workOrderCarriedInputs(order);
-  return group(inherited).map(source=>({...source,_carryLocked:true})).concat(group(sources.slice(inherited.length)));
+  if(!order || !sources.length)return group(sources);
+  const inherited=order._carryoverFrom?workOrderCarriedInputs(order):[];
+  const editable=sources.slice(inherited.length).map(input=>{
+    if(input._pdaPick || !input.sourceStock?.stockRowId)return input;
+    const key=workOrderInputKey(input);
+    if(key===input.sourceStockKey && key===input.sourceStock.key)return input;
+    return {...input,sourceStockKey:key,sourceStock:{...input.sourceStock,key}};
+  });
+  if(!inherited.length)return group(editable);
+  return group(inherited).map(source=>({...source,_carryLocked:true})).concat(group(editable));
 }
 
 function workOrderStockBoxes(stock){
@@ -24011,7 +24036,7 @@ function collectWorkOrderForm(){
   const waiting=!picked&&document.getElementById('wo-pda-waiting')?.checked;
   if(waiting&&(recipe||linked?._carryoverFrom)){alert('배합·이월 작업은 기존 원료 지정 방식으로 저장해주세요.');return null;}
   const sourceInputs=picked?linked.sourceInputs.slice():workOrderCarriedInputs(linked).slice();
-  const usedKeys=new Set(sourceInputs.map(input=>input.sourceStockKey||input.sourceStock?.key||input.sourceStock?.stockRowId));
+  const usedKeys=new Set(sourceInputs.map(workOrderInputKey));
   for(const row of waiting||picked?[]:workOrderSourceRows()){
     if(row.dataset.carryLocked==='1'){
       if(recipe){
@@ -24025,8 +24050,8 @@ function collectWorkOrderForm(){
     const qtyText=row.querySelector('.wo-input-weight').value;
     const boxText=row.querySelector('.wo-input-box-count').value;
     if(!key && !search && !qtyText && !boxText)continue;
-    const verify=globalThis.DBMTInventorySync?.state()==='ready' && !row._sourceInputs;
-    const stock=key && (verify ? findWorkOrderStock(key,row.querySelector('.wo-stock-search')) :
+    const verify=globalThis.DBMTInventorySync?.state()==='ready';
+    const stock=key && (verify ? findWorkOrderStock(key,row.querySelector('.wo-stock-search'),row._sourceStock) :
       row._sourceStock?.key===key ? row._sourceStock : findWorkOrderStock(key));
     if(!stock){alert('각 투입 원료육을 현재고 검색에서 선택해주세요.');return null;}
     const role=row.dataset.blendRole;
@@ -24054,6 +24079,15 @@ function collectWorkOrderForm(){
     if(stock._workOrderStockRows){
       const saved=row._sourceInputs;
       if(saved&&Math.round(saved.reduce((sum,item)=>sum+parseAppNumber(item.inputWeight),0)*100)===qtyHundredths&&totalRecordedBoxes(saved)===boxCount){
+        // 합계가 충분해도 다른 입고분으로 기존 투입량을 대신 채우지 않는다.
+        if(verify && saved.some(input=>{
+          const member=stock._workOrderStockRows.find(s=>s.key===input.sourceStockKey);
+          const boxes=workOrderStockBoxes(member);
+          return !member || Math.round(input.inputWeight*100)>Math.round(member.stock*100) ||
+            (boxes!==null && input.boxCount!=null && input.boxCount>boxes);
+        })){
+          alert(stock.product+': 묶음 안의 개별 재고가 부족합니다. 투입량과 박스수를 확인해주세요.');return null;
+        }
         inputs=saved;
       }else{
         try{inputs=DBMTWorkOrderStockGroups.allocate(stock,qty,boxCount).map(item=>({sourceStockKey:item.stock.key,
@@ -24062,7 +24096,7 @@ function collectWorkOrderForm(){
       }
     }else inputs=[{sourceStockKey:key,sourceStock:workOrderStockSnapshot(stock),inputWeight:qty,boxCount}];
     for(const input of inputs){
-      const identity=input.sourceStockKey||input.sourceStock.key||input.sourceStock.stockRowId;
+      const identity=workOrderInputKey(input);
       if(usedKeys.has(identity)){alert('같은 재고는 한 번만 선택하고 투입량을 합쳐 입력해주세요.');return null;}
       usedKeys.add(identity);sourceInputs.push(input);
     }
@@ -24088,8 +24122,8 @@ function collectWorkOrderForm(){
   }
   if(sourceInputs.length>30){alert('원본 재고 기준으로 한 작업지시에 원료육은 최대 30건까지 입력할 수 있습니다. 투입량을 나누어 입력해주세요.');return null;}
   if(linked){
-    const order=new Map(workOrderSourceInputs(linked).map((source,index)=>[source.sourceStockKey||source.sourceStock?.key||source.sourceStock?.stockRowId,index]));
-    sourceInputs.sort((a,b)=>(order.get(a.sourceStockKey||a.sourceStock?.key||a.sourceStock?.stockRowId)??Infinity)-(order.get(b.sourceStockKey||b.sourceStock?.key||b.sourceStock?.stockRowId)??Infinity));
+    const order=new Map(workOrderSourceInputs(linked).map((source,index)=>[workOrderInputKey(source),index]));
+    sourceInputs.sort((a,b)=>(order.get(workOrderInputKey(a))??Infinity)-(order.get(workOrderInputKey(b))??Infinity));
   }
   if(sourceInputs.length>1 && !val('wo-lot').trim()){alert('여러 원료육을 투입할 때는 생산물 이력번호를 입력해주세요.');return null;}
   const inputWeight=Math.round(sourceInputs.reduce((sum,item)=>sum+Number(item.inputWeight),0)*100)/100;
@@ -25311,7 +25345,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="bulk-transfer-save.js?v=20261221negative1"></script>
 <script src="erp-raw-outbound-save.js?v=20261215sync1"></script>
 <script src="bulk-transfer.js?v=20261221negative1"></script>
-<script src="inventory-sync.js?v=20261221negative1"></script>
+<script src="inventory-sync.js?v=20261221receiptedit1"></script>
 <script src="ledgers.js?v=20261112ledger1"></script>
 <script src="management-profit-core.js?v=20261219cost1"></script>
 <script src="management-profit.js?v=20261218profit1"></script>

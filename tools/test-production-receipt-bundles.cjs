@@ -60,6 +60,13 @@ async function checkIndividualReceiptEdit(page){
   assert.deepEqual(await balance(),[['raw-0',695,0],['raw-1',1959,1],['raw-2',3773,2]]);
   assert.equal(await page.evaluate(()=>DBMTWorkOrderStockGroups.group(bulkOutboundStockOptions(),transactions)
     .find(s=>s.product==='QA 차돌양지')._workOrderStockRows.length),3);
+  for(const key of ['wo-receipt:stale','row|raw-1|가공장','']){
+    await page.evaluate(key=>{
+      userProdEntries[0].inputs[0].sourceStockKey=key;
+      openEditProdEntry('qa-single');
+    },key);
+    assert.equal(await page.locator('#prod-in-sel-1').getAttribute('data-stock-key'),input.sourceStockKey);
+  }
   await page.locator('#prod-in-1 .production-picker-field button').click();
   assert.equal(await page.evaluate(()=>txnStockPickerRows[txnStockPickerIndex]?._workOrderStockRows
     ?.some(s=>s.stockRowId==='raw-0')),true,'Opening the picker should highlight the bundle containing the original receipt');

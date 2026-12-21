@@ -9,6 +9,12 @@ const block=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.in
 const pure={window:{}};
 for(const file of ['stock-ledger.js','work-order-stock-groups.js'])vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),pure);
 const group=pure.window.DBMTWorkOrderStockGroups.group,allocate=pure.window.DBMTWorkOrderStockGroups.allocate;
+const stored={stockRowId:'original',stockLocation:'가공장',sourceStockKey:'row|original|가공장|arrival|2026-12-10'};
+const {inputStockKey}=pure.DBMTStockLedger;
+assert.equal(inputStockKey(stored),stored.sourceStockKey);
+assert.equal(inputStockKey({...stored,stockArrivalDate:''}),'row|original|가공장');
+assert.equal(inputStockKey({...stored,stockRowId:'other'}),'row|other|가공장');
+assert.equal(inputStockKey({...stored,stockLocation:'물류창고'}),'row|original|물류창고');
 const stockRows=rows=>Object.entries(pure.DBMTStockLedger.calculate(rows)).map(([key,row])=>({...row,key}));
 function checkRawShipmentLedger(){
   const allocateRaw=pure.window.DBMTWorkOrderStockGroups.allocateRawOutbound;
@@ -132,6 +138,11 @@ for(let trial=0;trial<150;trial++){
 console.log('PASS: 1137.76KG/50-box mixed remainders, full/partial/zero/unknown counts, per-source capacities, exact ledger posting and cent rounding');
 console.log('PASS: same receipt conditions -> one 101-box choice, exact sums, date/barcode/source preservation, identity boundaries, FIFO partial/full and explicit zero/unknown boxes');
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<main></main>');});
+async function confirmStock(page){
+  await page.locator('#tsp-search-all').press('Enter');
+  // The picker schedules focus on the box field in the next frame.
+  await page.evaluate(()=>new Promise(requestAnimationFrame));
+}
 async function checkSavedMemberEdit(page){
   const saved=await page.evaluate(()=>{
     resetFixture();
@@ -165,6 +176,7 @@ async function checkSavedMemberEdit(page){
   assert.equal(order.sourceInputs[0].sourceStock.price,13500);
   assert.equal(order.sourceInputs[0].sourceStock.stock,41.95);
   assert.equal(order.inputWeight,36.32);assert.equal(order.inputBoxCount,3);
+  await checkSavedReceiptKeysAndLimits(page);
   await page.evaluate(()=>editWorkOrder('qa-existing'));
   const row=page.locator('#wo-source-rows .wo-source-row').first();
   await row.locator('.wo-input-weight').fill('41.96');
@@ -192,6 +204,52 @@ async function checkSavedMemberEdit(page){
   assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'Other receipts with the same LOT must not replace a missing source');
   await page.evaluate(()=>{alerts.pop();delete window.DBMTInventorySync;});
   console.log('PASS: saved individual stock inside a later PDA group, updated price, original weight/box limits and missing source');
+}
+async function checkSavedReceiptKeysAndLimits(page){
+  const result=await page.evaluate(()=>{
+    const ledger=stockMap,orders=workOrders;
+    const [first,second]=['raw-0','raw-1'].map(id=>{
+      const stock=bulkOutboundStockOptions().find(s=>s.stockRowId===id);
+      return {sourceStockKey:stock.key,sourceStock:workOrderStockSnapshot(stock),inputWeight:5,boxCount:1};
+    });
+    const open=inputs=>{
+      workOrders=[{...orders[0],sourceInputs:inputs,inputWeight:5*inputs.length,inputBoxCount:inputs.length}];
+      editWorkOrder(orders[0].id);
+    };
+    const collect=()=>collectWorkOrderForm()?.sourceInputs.map(s=>[s.sourceStock.stockRowId,s.inputWeight,s.boxCount])||null;
+    const keys=['','wo-receipt:stale',second.sourceStockKey].map(key=>{
+      open([{...first,sourceStockKey:key,sourceStock:{...first.sourceStock,key}}]);
+      const input=collectWorkOrderForm()?.sourceInputs[0];
+      return [input?.sourceStock.stockRowId,input?.sourceStockKey];
+    });
+    open([first,second]);
+    const [row]=workOrderSourceRows(),weight=row.querySelector('.wo-input-weight'),boxes=row.querySelector('.wo-input-box-count');
+    const update=(a,b)=>{stockMap={...ledger,[first.sourceStockKey]:{...ledger[first.sourceStockKey],stock:a,stockBoxes:b}};};
+    const original=collect();
+    update(1,2);
+    const insufficientKg=collect();
+    update(10,0);
+    stockMap[second.sourceStockKey]={...ledger[second.sourceStockKey],stockBoxes:2};
+    const insufficientBoxes=collect();
+    update(1,1);
+    weight.value='20.60';
+    const overKg=collect();
+    weight.value='20.59';boxes.value='3';
+    const overBoxes=collect();
+    boxes.value='2';
+    const changed=collect();
+    delete stockMap[first.sourceStockKey];stockMap={...stockMap};
+    weight.value='10';
+    const missing=collect();
+    stockMap=ledger;workOrders=orders;alerts.length=0;
+    return {keys,original,insufficientKg,insufficientBoxes,overKg,overBoxes,changed,missing};
+  });
+  assert.deepEqual(result,{
+    keys:Array(3).fill(['raw-0','row|raw-0|가공장']),original:[['raw-0',5,1],['raw-1',5,1]],
+    insufficientKg:null,insufficientBoxes:null,overKg:null,overBoxes:null,
+    changed:[['raw-0',1,1],['raw-1',19.59,1]],missing:null
+  });
+  console.log('PASS: exact source IDs over stale keys, saved PDA bundle member limits, reallocation only within original receipts');
 }
 async function checkFullWeightInput(page){
   await page.evaluate(()=>{
@@ -260,7 +318,7 @@ async function checkCarryOrderEdits(page){
   await rows.nth(2).locator('.wo-source-stock button').click();
   const candidates=await page.evaluate(()=>txnStockPickerRows.flatMap(row=>(row._workOrderStockRows||[row]).map(s=>s.stockRowId)));
   assert.deepEqual(candidates,['qa-raw-source-2'],'the picker excludes exactly the carried originals');
-  await page.locator('#tsp-search-all').press('Enter');
+  await confirmStock(page);
   await rows.nth(2).locator('.wo-input-weight').fill('7.5');
   await rows.nth(2).locator('.wo-input-box-count').fill('1');
   await reopen();
@@ -330,7 +388,7 @@ async function checkCarryOrderEdits(page){
     await open();assert.equal(await page.locator('#tsp-result-body tr[data-tsp-index]').count(),1);
     assert.match(await page.locator('#tsp-result-body').innerText(),/2313\.93 KG.*101 박스/s);
     for(const width of [1440,390]){await page.setViewportSize({width,height:1000});await page.locator('#txn-stock-picker-modal .edit-modal').screenshot({path:path.join(artifacts,'picker-'+width+'.png')});}
-    await page.locator('#tsp-search-all').press('Enter');
+    await confirmStock(page);
     assert.equal(await row(0).locator('.wo-input-weight').inputValue(),'2313.93');assert.equal(await row(0).locator('.wo-input-box-count').inputValue(),'101');
     await page.locator('#wo-product').fill('QA 생산품');
     await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'editor-group.png')});
@@ -357,7 +415,7 @@ async function checkCarryOrderEdits(page){
       sourceStock:workOrderStockSnapshot(stock),sourceInputs:[{sourceStockKey:stock.key,sourceStock:workOrderStockSnapshot(stock),inputWeight:10,boxCount:1}]};workOrders=[existing];editWorkOrder(existing.id);addWorkOrderSourceRow();});
     await open(1);assert.equal(await page.locator('#tsp-result-body tr[data-tsp-index]').count(),1);
     assert.equal(await page.evaluate(()=>txnStockPickerRows[0]._workOrderStockRows.length),9);
-    await page.locator('#tsp-search-all').press('Enter');
+    await confirmStock(page);
     const disjoint=await page.evaluate(()=>collectWorkOrderForm());assert(disjoint);assert.equal(disjoint.sourceInputs.length,10);assert.equal(new Set(disjoint.sourceInputs.map(input=>input.sourceStock.stockRowId)).size,10);
     await page.evaluate(()=>{resetFixture();const inputs=bulkOutboundStockOptions().slice(0,2).map(stock=>{
       const snapshot=workOrderStockSnapshot(stock);delete snapshot.key;
@@ -375,10 +433,10 @@ async function checkCarryOrderEdits(page){
     assert.equal(await page.locator('#tsp-result-body tr[data-tsp-index]').count(),2,'Different notes/specifications remain separate');
     await page.evaluate(()=>closeTxnStockPicker(false));
     await page.evaluate(records=>{resetFixture();transactions=records;userTransactions=records;stockMap=DBMTStockLedger.calculate(userTransactions);},remainingTransactions);
-    await open();await page.locator('#tsp-search-all').press('Enter');
+    await open();await confirmStock(page);
     assert.equal(await row(0).locator('.wo-input-weight').inputValue(),'1137.76');assert.equal(await row(0).locator('.wo-input-box-count').inputValue(),'50');
     await page.locator('#wo-product').fill('QA 잔량 생산품');
-    const remainingOrder=await page.evaluate(()=>collectWorkOrderForm());assert(remainingOrder);assert.equal(remainingOrder.sourceInputs.length,10);
+    const remainingOrder=await page.evaluate(()=>collectWorkOrderForm());assert(remainingOrder,await page.evaluate(()=>alerts.at(-1)));assert.equal(remainingOrder.sourceInputs.length,10);
     assert.equal(remainingOrder.inputWeight,1137.76);assert.equal(remainingOrder.inputBoxCount,50);
     assert.equal(remainingOrder.sourceInputs.filter(input=>input.boxCount===0).reduce((sum,input)=>sum+Math.round(input.inputWeight*100),0),12784);
     await page.locator('#wo-save-btn').click();await page.waitForFunction(()=>workOrders.length===1&&!workOrderSaving);

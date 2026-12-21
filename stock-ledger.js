@@ -137,6 +137,15 @@ function selectedArrival(txn){
   return /\|arrival\|(\d{4}-\d{2}-\d{2})$/.exec(txn.transferSourceLedgerKey || txn.sourceStockKey || '')?.[1];
 }
 
+// A saved picker key can point to a display group or another receipt. Only
+// recover a legacy arrival suffix when it belongs to this row at this site.
+function inputStockKey(stock, savedKey=stock.sourceStockKey){
+  if(!stock.stockRowId)return savedKey || stock.key || '';
+  const base=receiptKey(stock);
+  const sourceStockKey=[savedKey,stock.key].find(key=>typeof key==='string' && key.startsWith(base+'|arrival|'));
+  return arrivalKey(base,selectedArrival({stockArrivalDate:stock.stockArrivalDate,sourceStockKey}));
+}
+
 function packageIds(txn){
   if(txn._pdaLabelId)return ['label:'+txn._pdaLabelId];
   if(Array.isArray(txn._pdaRawBoxes) && txn._pdaRawBoxes.length){
@@ -847,5 +856,5 @@ function summarize(items){
     totalAmount:items.reduce((sum,row)=>sum+Math.round((Number(row.stock)||0)*(Number(row.price)||0)),0)
   };
 }
-root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey, selectedArrival});
+root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey, selectedArrival, inputStockKey});
 })(globalThis);

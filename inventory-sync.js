@@ -70,16 +70,22 @@
       const options=bulkOutboundStockOptions();
       for(const input of inputs){
         if(!input.dataset.stockKey || input===document.activeElement)continue;
-        const available=input.closest('.production-input-row')?._receiptStockSources
-          ? DBMTWorkOrderStockGroups.group(excludeSelectedProductionInputStock(options,input),transactions) : options;
+        const sources=input.closest('.production-input-row')?._receiptStockSources;
+        let available=options;
+        if(sources){
+          // An additional receipt can have the same display key but is not part of this draft.
+          const keys=new Set(sources.map(stock=>stock.key));
+          const selected=excludeSelectedProductionInputStock(options,input).filter(stock=>keys.has(stock.key));
+          available=DBMTWorkOrderStockGroups.group(selected,transactions);
+        }
         const stock=available.find(row=>row.key===input.dataset.stockKey);
         input.value=stock && stock.stock>0.01 ? getProdInputStockLabel(stock) : '재고 변경 · 다시 선택해주세요';
       }
     }
     for(const row of document.querySelectorAll('.wo-source-row')){
       const key=row.querySelector('.wo-stock-key')?.value;
-      if(!key || row.dataset.carryLocked==='1' || row._sourceInputs)continue;
-      const stock=findWorkOrderStock(key,row.querySelector('.wo-stock-search'));
+      if(!key || row.dataset.carryLocked==='1' || row._sourceInputs?.some(input=>input._pdaPick))continue;
+      const stock=findWorkOrderStock(key,row.querySelector('.wo-stock-search'),row._sourceStock);
       row.querySelector('.wo-source-summary').textContent=stock?workOrderStockLabel(stock):'재고 변경 · 다시 선택해주세요';
     }
   }

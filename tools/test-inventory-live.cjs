@@ -122,6 +122,29 @@ async function testProductionRefresh(page){
   await page.waitForFunction(()=>DBMTInventorySync.state()==='ready',null,{timeout:2500});
   assert.equal(await page.locator('#prod-note').inputValue(),'생산일보 작성 중');
 }
+async function testBundleRefresh(page){
+  const raw=(id,weight)=>({...receipt,id,stockRowId:id,type:'입고',weight,boxCount:1,
+    _pdaRawRequestId:'qa-receive',_pdaAction:'receive'});
+  async function refresh(rows){
+    store.rows=rows;store.version++;
+    await page.evaluate(()=>DBMTInventorySync.check());
+    await ready(page);
+  }
+  await refresh([raw('a',20),raw('b',10)]);
+  await page.evaluate(()=>{
+    initProdForm();
+    resetWorkOrderForm();
+    const group=workOrderStockOptions().find(s=>s.lot==='QA-1215');
+    selectWorkOrderStock(group.key,workOrderSourceRows()[0].querySelector('.wo-stock-search'));
+    selectProdInputStockGroup(1,group);
+    document.getElementById('prod-in-qty-1').value='7';
+  });
+  // A newly received third row belongs to the same display group but neither draft selected it.
+  await refresh([raw('a',19),raw('b',10),raw('c',40)]);
+  assert.match(await page.locator('.wo-source-summary').first().textContent(),/29\.00KG/);
+  assert.match(await page.locator('#prod-in-sel-1').inputValue(),/29\.00KG/);
+  assert.equal(await page.locator('#prod-in-qty-1').inputValue(),'7');
+}
 async function testTransactionQuery(page){
   const panel=page.locator('#p-transactions');
   const query=panel.getByRole('button',{name:'조건 조회',exact:true});
@@ -274,6 +297,7 @@ async function testRegistrationOrder(page){
     await testTransactionQuery(sale);
     await testRegistrationOrder(sale);
     await testProductionRefresh(sale);
+    await testBundleRefresh(sale);
     assert.equal(store.loads,0,'Local saves and remote changes should not force a full download');
     assert.deepEqual(errors,[]);
     console.log('PASS: two clients, automatic receipt and sale, focus, draft preservation, network recovery, conflict, retry and transaction filtering',published||'local');
