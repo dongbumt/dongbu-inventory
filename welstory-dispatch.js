@@ -5,6 +5,20 @@
   const state={snapshot:null,stock:null,token:'',date:'',timer:0,pending:null,failures:0};
   const fmt=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:3});
   const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const dispatchDateAtOffset=(base,offset)=>{
+    const day=new Date(base+'T00:00:00Z');
+    day.setUTCDate(day.getUTCDate()+offset);
+    return day.toISOString().slice(0,10);
+  };
+  const dateShortcuts=()=>host().querySelectorAll('[data-wsr-offset]');
+  function syncDateShortcuts(date){
+    const base=today();
+    for(const button of dateShortcuts()){
+      const active=date===dispatchDateAtOffset(base,Number(button.dataset.wsrOffset));
+      button.setAttribute('aria-pressed',String(active));
+      button.classList.toggle('btn-primary',active);
+    }
+  }
   const timestamp=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short',hour12:false});
   const checkTime=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const slotTime=i=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00');
@@ -29,7 +43,7 @@
   const status=(s,problem=false)=>{field('status').textContent=s;field('status').classList.toggle('wsr-error',problem);};
   function mount(){
     if(!host()||field('date')) return;
-    host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
+    host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><div class="wsr-tools" role="group" aria-label="출고일 빠른 선택"><button class="btn btn-sm" data-wsr-offset="0" type="button" aria-pressed="false">당일</button><button class="btn btn-sm" data-wsr-offset="1" type="button" aria-pressed="false">+1일</button><button class="btn btn-sm" data-wsr-offset="2" type="button" aria-pressed="false">+2일</button><button class="btn btn-sm" data-wsr-offset="3" type="button" aria-pressed="false">+3일</button></div><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
     field('body').closest('section').insertAdjacentHTML('beforeend',`
       <dialog class="ws-card wc-dialog" data-wsr="lots" aria-labelledby="wsr-lots-title">
         <div class="section-header"><div class="card-title" id="wsr-lots-title">이력번호별 현재고</div>
@@ -40,6 +54,13 @@
       </dialog>`);
     field('date').value=today();
     field('date').addEventListener('change',load);
+    for(const button of dateShortcuts()){
+      button.addEventListener('click',()=>{
+        field('date').value=dispatchDateAtOffset(today(),Number(button.dataset.wsrOffset));
+        return load();
+      });
+    }
+    syncDateShortcuts(field('date').value);
     field('refresh').addEventListener('click',load);
     field('excel').addEventListener('click',download);
     field('print').addEventListener('click',printPreview);
@@ -233,6 +254,7 @@
   function load(){
     applyPermissions();if(!allowed()||!field('date'))return;
     const date=field('date').value || today(), t=token();
+    syncDateShortcuts(date);
     if(state.date!==date){reset();state.date=date;status('불러오는 중…');}
     if(state.pending)return state.pending.promise;
     clearTimeout(state.timer);
