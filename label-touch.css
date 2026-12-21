@@ -72,6 +72,11 @@ body.touch-label{--bg:#eff0f2;--line:#bec4ca;--text:#282d32;--muted:#535b63;--bl
 .touch-label .pack-heading{grid-column:1}
 .touch-label .pack-heading strong{display:block;font-size:24px;font-weight:500}
 .touch-label .pack-heading small{font-size:16px;color:var(--muted)}
+.touch-label .pack-heading:has(.output-spec:not([hidden])){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:12px}
+.touch-label .pack-heading:has(.output-spec:not([hidden])) small{grid-column:1;margin-left:0}
+.touch-label .output-spec{grid-column:2;grid-row:1/3;display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:15px;font-weight:600;margin:0;min-width:0}
+.touch-label #output-use-spec{flex:1;min-width:0;width:100%;min-height:42px;padding:5px 8px;font-size:17px;text-overflow:ellipsis}
+@media(max-width:570px){.touch-label .output-spec{grid-column:1/-1;grid-row:3;margin-top:5px}}
 .touch-label .pack-fields{grid-column:1;display:grid;grid-template-columns:1fr 1fr;gap:8px;align-content:start;min-height:0}
 .touch-label .pack-fields label{display:block;font-size:18px;margin-bottom:6px}
 .touch-label .pack-fields small{display:block;font-size:13px;margin-top:4px;color:var(--muted)}

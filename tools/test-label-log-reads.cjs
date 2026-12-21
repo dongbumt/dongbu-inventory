@@ -59,6 +59,7 @@ const server=http.createServer((req,res)=>{
     assert.equal(body.p_work_order_id,'a');assert.deepEqual(body.p_log_ids.slice().sort(),logs.filter(l=>l.workOrderId==='a'&&l.status!=='void').map(l=>l.id).sort());
     confirmInputs=body.p_confirmed_work_order;complete=true;result={ok:true,completions:completions()};
    }else if(name==='dbmt_label_inner_prints')result={ok:true,logs:[],totals:[]};
+   else if(name==='dbmt_work_pick_print'&&body.p_action==='list')result={jobs:[]};
    else if(name!=='dbmt_label_print_get_company_master')throw Error('Unexpected RPC: '+name);
    await route.fulfill({contentType:'application/json',body:JSON.stringify(result)});
   });

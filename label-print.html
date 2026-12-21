@@ -393,7 +393,7 @@
       .topbar, .shell { display: none; }
     }
   </style>
-  <link rel="stylesheet" href="label-touch.css?v=20261207outputproducts1">
+  <link rel="stylesheet" href="label-touch.css?v=20261221spec1">
   <link rel="stylesheet" href="label-lot-ui.css?v=20261029lots1">
 </head>
 <body>
@@ -1219,6 +1219,12 @@
       return false;
     }
 
+    function staleOutputSpec(row,kind){
+      if(kind!=='outer'||!window.DBMTLabelTouch?.outputSpec(row).stale)return false;
+      setStatus('품목의 용도및스펙이 변경되었습니다. 외포장에서 다시 선택해주세요.', 'warn');
+      return true;
+    }
+
     async function printSelectedLabels(kind='outer'){
       if(kind!=='inner') kind='outer';
       if(state.loading) return;
@@ -1245,6 +1251,7 @@
         row = await resolvePorkPrintOrder(row);
         if(!row || newLabelBlocked(row,kind)) return;
       }
+      if(staleOutputSpec(row,kind))return;
       const printRow = {...row, weight, weightOmitted, labelSize:size};
       const batchId = `LPB-${compactDateTime()}-${hashText(`${row.id}-${Date.now()}`).slice(0, 5)}`;
       const records = Array.from({length: count}, (_, index) => makePrintLog(printRow, batchId, index + 1, kind));
@@ -1311,6 +1318,7 @@
         row = await resolvePorkPrintOrder(row);
         if(!row) return;
       }
+      if(staleOutputSpec(row,kind))return;
       const sample = makePrintLog({...row, weight, weightOmitted, labelSize:size}, 'PREVIEW', 1, kind);
       sample.code = 'PREVIEW-0001';
       sample.untrackedLabel = kind==='inner';
@@ -1509,6 +1517,7 @@
 
     function snapshotOrder(row,kind='outer'){
       const product = row.labelProductId ? state.labelProducts.find(p=>String(p.id)===String(row.labelProductId)) : null;
+      const spec=kind==='outer'?window.DBMTLabelTouch?.outputSpec(row):null;
       return {
         ...(row.productSelectionVersion===1?{productSelectionVersion:1}:{}),
         ...(row.outputLotSelectionVersion===1?{outputLotSelectionVersion:1,outputLots:row.outputLots,defaultOutputLot:row.defaultOutputLot}:{}),
@@ -1525,7 +1534,8 @@
         nationalPartName: row.nationalPartName || '',
         taxType: row.taxType || '면세',
         packunit: row.productSelectionVersion===1?(row.packunit||''):(product?.packunit || row.packunit || ''),
-        ...(kind==='outer'?{useSpec:DBMTLabelProducts.resolveUseSpec(row,product)}:{}),
+        ...(kind==='outer'?{useSpec:spec?.value??DBMTLabelProducts.resolveUseSpec(row,product)}:{}),
+        ...(spec&&spec.value!==spec.original?{useSpecSelectionVersion:1}:{}),
         origin: row.origin || '',
         grade: row.grade || '',
         mfgdate: row.mfgdate || row.date || '',
@@ -1665,7 +1675,7 @@
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>
-  <script src="label-touch.js?v=20261209multispec1"></script>
+  <script src="label-touch.js?v=20261221spec1"></script>
   <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-split.js?v=20261201locations"></script>

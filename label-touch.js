@@ -2,7 +2,7 @@
 (function(){
   'use strict';
   let ready=false,current='',historyPage=0,historyPageSize=6,historyOrder='',lastFocus=null,previewReturn=false;
-  const jobs=new Map(),selected=new Set();
+  const jobs=new Map(),selected=new Set(),specChoices=new Map();
   const productStorage='dbmt_label_output_products_v1';
   let productChoices=new Map(),pendingProduct='',productPage=0;
   let quickOptionsCache={};
@@ -30,6 +30,38 @@
   }
   function designatedIds(row){
     return new Set([row?.labelProductId,...(Array.isArray(row?.outputProductIds)?row.outputProductIds:[])].filter(Boolean).map(String));
+  }
+  // Overrides live only in this tab and belong to one work order and output product.
+  function outputSpec(row){
+    const product=registeredProduct(row?.labelProductId);
+    const key=JSON.stringify([row?.id,row?.labelProductId]);
+    const options=DBMTLabelProducts.useSpecs(product);
+    const original=DBMTLabelProducts.resolveUseSpec(row,product);
+    // An issued work order may still specify a value removed from the catalog.
+    if(original&&!options.includes(original))options.unshift(original);
+    const value=specChoices.get(key)??original;
+    return {key,options,original,value,stale:value!==''&&!options.includes(value)};
+  }
+  function syncOutputSpec(row){
+    const select=byId('output-use-spec'),spec=outputSpec(row);
+    select.disabled=state.loading||!state.pin||!row;
+    // Scale readings call sync frequently. Do not disturb an open native select.
+    const signature=JSON.stringify(spec);
+    if(select.dataset.signature!==signature){
+      select.dataset.signature=signature;
+      const options=spec.options.map(value=>new Option(value,value));
+      options.push(new Option('표시 안 함',''));
+      if(spec.stale){
+        const warning=new Option('규격 변경됨 · 다시 선택',spec.value);
+        warning.disabled=true;
+        options.unshift(warning);
+      }
+      select.replaceChildren(...options);
+      select.value=spec.value;
+      select.title=select.selectedOptions[0].text;
+      select.closest('label').hidden=!spec.options.length&&!spec.stale;
+    }
+    return spec;
   }
   function syncProductSelect(row){
     const select=byId('output-product-select'),choice=chosenProduct(),products=state.labelProducts;
@@ -155,6 +187,7 @@
     if(!ready||!byId('scale-value'))return;
     const row=selectedOrder(),s=settings(),live=scale.status();
     const effective=printOrder(),selectionError=productError();
+    const spec=syncOutputSpec(effective);
     if(current!==String(row?.id||''))restore();
     byId('scale-value').textContent=live.value===null?'—':live.value.toFixed(2);
     byId('scale-state').textContent=live.message;
@@ -173,9 +206,10 @@
       byId(`${kind}-copies-btn`).disabled=locked||set.mode==='scale';
       byId(`${kind}-copies-help`).textContent=set.mode==='scale'?'계근당 1장':'매수';
       const print=byId(kind==='outer'?'print-btn':'inner-print-btn');
-      print.disabled=locked||(!w&&!weightOmitted)||!n||!!selectionError;
+      const invalidSpec=kind==='outer'&&spec.stale;
+      print.disabled=locked||(!w&&!weightOmitted)||!n||!!selectionError||invalidSpec;
       print.innerHTML=`<span>${name(kind)}라벨출력</span><small>${!w&&!weightOmitted?'중량 확인 필요':kind==='inner'?`${n}장 · ${weightOmitted?'중량 미표기 · ':''}생산 집계 제외`:`${n}장 · 생산 +${kg(w*n)}`}</small>`;
-      byId(kind==='outer'?'preview-btn':'inner-preview-btn').disabled=state.loading||!row||(!w&&!weightOmitted)||!!selectionError;
+      byId(kind==='outer'?'preview-btn':'inner-preview-btn').disabled=state.loading||!row||(!w&&!weightOmitted)||!!selectionError||invalidSpec;
     }
     byId('print-size').disabled=state.loading||!row; // Shared physical media; inner printing remains available after completion.
     byId('reprint-open').disabled=state.loading||!row||!orderLogsReady();
@@ -298,6 +332,8 @@
     document.body.append(controls);
     const media=document.createElement('label');media.className='touch-media';media.textContent='라벨 크기 ';media.append(byId('print-size'));
     const area=document.createElement('div');area.className='touch-pack-area';area.innerHTML=packageHtml('inner')+packageHtml('outer');editor.replaceWith(area);
+    area.querySelector('[data-package="outer"] .pack-heading').insertAdjacentHTML('beforeend',
+      '<label class="output-spec" hidden>용도및스펙<select id="output-use-spec"></select></label>');
     byId('outer-actions').append(outerPrint,outerPreview);outerPreview.textContent='라벨 미리보기';
     byId('inner-actions').innerHTML=button('내포장라벨출력','id="inner-print-btn"')+button('라벨 미리보기','id="inner-preview-btn"');
     const bottom=document.createElement('section');bottom.className='panel touch-bottom';
@@ -332,6 +368,12 @@
   }
   function wire(){
     byId('output-product-select').onchange=e=>useProduct(e.target.value);
+    byId('output-use-spec').onchange=e=>{
+      const spec=outputSpec(printOrder()),value=e.target.value;
+      if(value===spec.original)specChoices.delete(spec.key);
+      else if(value===''||spec.options.includes(value))specChoices.set(spec.key,value);
+      sync();
+    };
     byId('product-open').onclick=()=>{
       pendingProduct=chosenProduct();productPage=0;byId('product-search').value='';
       byId('product-message').textContent='이 작업에서 자주 쓸 품목은 출력목록에 추가하세요. 검색한 품목은 바로 적용할 수도 있습니다.';
@@ -445,6 +487,6 @@
       byId('calc-output').textContent=calc.value;
     };
   }
-  window.DBMTLabelTouch={get ready(){return ready;},remember,sync,weight,isWeightOmitted,copies,renderHistory,preview,printOrder,productError,closeOrders:()=>closeDialog('work-order-dialog')};
+  window.DBMTLabelTouch={get ready(){return ready;},remember,sync,weight,isWeightOmitted,copies,renderHistory,preview,printOrder,productError,outputSpec,closeOrders:()=>closeDialog('work-order-dialog')};
   document.addEventListener('DOMContentLoaded',init);
 })();

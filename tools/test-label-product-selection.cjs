@@ -70,6 +70,11 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     const edit=async(field,n)=>{await page.locator(`#outer-${field}-btn`).click();await page.locator('#number-input').fill(String(n));await page.locator('#number-apply').click();};
     await page.goto(`http://127.0.0.1:${server.address().port}/label-print.html`);await connect();
     const quick=page.locator('#output-product-select');
+    const spec=page.locator('#output-use-spec');
+    const specValues=()=>spec.locator('option').evaluateAll(options=>options.map(o=>o.value));
+    assert(await spec.isVisible());
+    assert.deepEqual(await specValues(),[baseSpec,''],'Legacy single specification can also be omitted');
+    assert.equal(await spec.locator('option[value=""]').textContent(),'표시 안 함');
     const quickIds=()=>quick.locator('option').evaluateAll(options=>options.map(o=>o.value));
     assert.deepEqual(await quickIds(),['','p1'],'Office choices arrive with the work order');
     await choose('3mm','p2',false);
@@ -114,6 +119,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     await page.locator('[data-close=product-dialog]').click();
     await page.locator('#print-btn').click();await wait();assert.equal(logs.length,1);assert.equal(await page.evaluate(()=>__prints.length),1,await page.locator('#status').textContent());const original=JSON.stringify(logs[0]);
     assert.equal(logs[0].workOrderSnapshot.useSpec,baseSpec,'An order created before the field existed uses its current registered product');
+    assert(!Object.hasOwn(logs[0].workOrderSnapshot,'useSpecSelectionVersion'));
     assert((await page.evaluate(()=>__prints.at(-1)[0])).includes(baseSpec));
     await edit('copies',4);await choose('10mm','p1',false);
     assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().product),'돈등심(기본)','Pending selection is not applied');
@@ -121,6 +127,8 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     await page.locator('#product-dialog').screenshot({path:path.join(dir,'product-picker.png')});
     await page.locator('[data-close=product-dialog]').click();assert.equal(await page.evaluate(()=>DBMTLabelTouch.copies('outer')),4);
     await choose('10mm','p1');assert.equal(await page.evaluate(()=>DBMTLabelTouch.copies('outer')),1);assert.equal(await page.evaluate(()=>DBMTLabelTouch.weight('outer')),5);
+    assert.equal(await spec.inputValue(),selectedSpec,'Keep the saved work-order selection even after a catalog edit');
+    assert((await specValues()).includes(p1.useSpec),'The current catalog choice is also available');
     assert.equal(await page.evaluate(()=>DBMTLabelTouch.printOrder().ingredients),'돼지고기 100% (돈등심(국내산) 100%)');
     assert.equal(await page.locator('#selected-name').textContent(),p1.name);assert.deepEqual(await page.evaluate(()=>state.workOrders[0]),order);
     assert.match(await page.locator('#selected-meta').textContent(),/브랜드 DBMT/);
@@ -131,6 +139,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     assert(!(await page.evaluate(()=>__prints.at(-1)[0])).includes(selectedSpec),'Inner label does not display the specification');
     await edit('copies',2);await page.locator('#print-btn').click();await wait();assert.equal(logs.length,3);assert.equal(JSON.stringify(logs[0]),original);assert.equal(logs[1].workOrderSnapshot.productSelectionVersion,1);assert.equal(logs[1].workOrderSnapshot.itemno,p1.itemno);
     await quick.selectOption('p2');await edit('weight',7.35);await page.locator('#print-btn').click();await wait();assert.equal(await page.locator('#metric-output').textContent(),'22.35 kg');
+    assert(await spec.isHidden(),'Products with no specification do not show the selector');
     assert.equal(logs[3].workOrderSnapshot.labelProductId,p2.id);
     assert.equal(logs[1].workOrderSnapshot.useSpec,selectedSpec);
     assert.equal(logs[3].workOrderSnapshot.useSpec,'','Cleared specification must not carry over from the previous output product');
@@ -167,8 +176,67 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
       const bad=await page.evaluate(()=>[...document.querySelectorAll('.shell button,.pack-fields small')].filter(e=>e.getClientRects().length).filter(e=>{const r=e.getBoundingClientRect(),p=e.closest('.panel')?.getBoundingClientRect();return r.right>innerWidth+1||r.left<0||(p&&r.bottom>p.bottom+1);}).map(e=>e.id||e.textContent));assert.deepEqual(bad,[],`layout ${width}`);
     }
     await page.setViewportSize({width:1280,height:1024});await page.screenshot({path:path.join(dir,'operating-1280.png'),fullPage:true});
+    const alternateSpec='구이용 <5 mm> & 탕';
+    products[0].useSpecs=[products[0].useSpec,alternateSpec];
+    legacyOrder.outputProductIds=['p0','p1'];
+    legacyOrder.useSpecByProduct={p1:''};
     await page.goto(`http://127.0.0.1:${server.address().port}/label-print.html?workOrderId=wo-b`);await connect();
     assert.equal(await page.evaluate(()=>state.selectedId),'wo-b','The work-order list opens the selected order in the dedicated label screen');
+    assert.deepEqual(await specValues(),[products[0].useSpec,alternateSpec,'']);
+    await spec.selectOption(alternateSpec);
+    await quick.selectOption('p1');
+    assert.equal(await spec.inputValue(),'','Honor an explicit omission from the work order');
+    await spec.selectOption(p1.useSpec);
+    const picked=await page.evaluate(()=>snapshotOrder(DBMTLabelTouch.printOrder()));
+    assert.equal(picked.useSpec,p1.useSpec);
+    assert.equal(picked.useSpecSelectionVersion,1);
+    await quick.selectOption('');
+    assert.equal(await spec.inputValue(),alternateSpec,'Remember the choice for this product and work order');
+    assert.deepEqual(await page.evaluate(()=>selectedOrder()),legacyOrder,'A station choice must not rewrite the work order');
+    const inner=await page.evaluate(()=>snapshotOrder(DBMTLabelTouch.printOrder(),'inner'));
+    assert(!Object.hasOwn(inner,'useSpec')&&!Object.hasOwn(inner,'useSpecSelectionVersion'));
+    const printOverride=async(value,size)=>{
+      await page.locator('#print-size').selectOption(size);
+      await spec.selectOption(value);
+      await page.locator('#preview-btn').click();
+      await page.locator('#label-preview-dialog').waitFor();
+      const preview=await page.locator('#label-preview-frame').evaluate(frame=>{
+        const doc=new DOMParser().parseFromString(frame.srcdoc,'text/html');
+        return [...doc.querySelectorAll('.dl-use-spec')].map(row=>row.querySelector('.dl-spec-value').textContent);
+      });
+      assert.deepEqual(preview,value?[value]:[]);
+      await page.locator('#label-preview-close').click();
+      const count=logs.length;
+      await page.locator('#print-btn').click();await wait();
+      assert.equal(logs.length,count+1);
+      const saved=logs.at(-1),printed=await page.evaluate(()=>__prints.at(-1)[0]);
+      assert.equal(saved.sizeKey,size);
+      assert.equal(saved.workOrderSnapshot.useSpec,value);
+      assert.equal(saved.workOrderSnapshot.useSpecSelectionVersion,1);
+      assert(value?printed.includes(value):!printed.includes('용도및스펙'));
+      return saved.id;
+    };
+    const shown=await printOverride(alternateSpec,'7x10');
+    const omitted=await printOverride('','10x10');
+    await page.locator('#reload-btn').click();await wait();
+    assert.equal(await spec.inputValue(),'','Omission survives a refresh of unchanged data');
+    await spec.selectOption(alternateSpec);
+    products[0].useSpecs=[products[0].useSpec];
+    await page.locator('#reload-btn').click();await wait();
+    assert(await page.locator('#print-btn').isDisabled(),'A removed station choice must not print on new labels');
+    assert(await page.locator('#preview-btn').isDisabled());
+    assert(await page.locator('#inner-print-btn').isEnabled(),'Only outer labels use the specification');
+    await page.locator('#reprint-open').click();
+    for(const id of [shown,omitted]){
+      await page.locator(`[data-act=reprint][data-id="${id}"]`).click();await wait();
+      const text=await page.evaluate(()=>__prints.at(-1)[0]);
+      assert(id===shown?text.includes(alternateSpec):!text.includes('용도및스펙'),'Reprint keeps the original station choice');
+    }
+    await page.locator('[data-close=history-dialog]').click();
+    await spec.selectOption('');
+    assert(await page.locator('#print-btn').isEnabled(),'Explicit omission clears the stale selection');
+    await page.reload();await connect();
+    assert.equal(await spec.inputValue(),products[0].useSpec,'Local overrides are not permanent');
     assert.deepEqual(errors,[]);assert.equal(context.pages().length,1);
     console.log('PASS: shared work-order output list, add/remove/failure, quick selection and one-off search, inner/outer labels, snapshots, totals, original reprint, per-order selection/reload, missing products, completion lock and touch layouts.');console.log('Artifacts: '+dir);
   }finally{await browser.close();await new Promise(r=>server.close(r));}

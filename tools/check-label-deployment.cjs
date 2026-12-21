@@ -15,7 +15,7 @@ async function read(file){
   return response.text();
 }
 (async()=>{
-  for(const file of ['label-print.html','label-product-selection.js','label-touch.js','styles/work-order-output-lots.css','label-layout.js','label-print-document.js','vendor/jsbarcode/JsBarcode.code128.min.js']){
+  for(const file of ['label-print.html','label-product-selection.js','label-touch.js','label-touch.css','styles/work-order-output-lots.css','label-layout.js','label-print-document.js','vendor/jsbarcode/JsBarcode.code128.min.js']){
     const expected=execFileSync('git',['show',`${ref}:${file}`],{cwd:repo,encoding:'utf8'});
     assert(normalize(await read(file))===normalize(expected),`${file}: deployed content differs from ${ref}`);
     console.log(`PASS: deployed ${file} matches ${ref}`);
@@ -25,7 +25,8 @@ async function read(file){
   assert.match(main,/label-product-selection\.js\?v=20261209multispec1/);
   assert.match(main,/<script src="label-layout\.js\?v=20261209usespec1"><\/script>/);
   assert.match(main,/return DBMTLabelLayout\.buildBody\(/);
-  assert.match(main,/label-print\.html\?v=20261209multispec1/);
+  const standalone=main.match(/window\.open\('(label-print\.html\?v=[\w.-]+)'[^\n]+id="nav-label-print-standalone"/)?.[1];
+  assert(standalone&&main.includes(`new URL('${standalone}',document.baseURI)`),'Both label entry points must use the same release');
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
     const context=await browser.newContext({viewport:{width:1280,height:1024}});
@@ -50,7 +51,7 @@ async function read(file){
       };
     });
     const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
-    await page.goto(new URL('label-print.html?v=20261209multispec1',base).href);
+    await page.goto(new URL(standalone,base).href);
     await page.evaluate(()=>{
       state.pin='qa-no-real-login';state.logsPin=state.pin;
       state.labelProducts=[{id:'qa-spec-product',name:'돈사태(작업)',useSpec:'국거리용',useSpecs:['국거리용','수육용 · 3 cm 절단']}];
@@ -90,6 +91,26 @@ async function read(file){
       await print.pdf({path:path.join(artifacts,i?'reprint.pdf':'outer.pdf'),preferCSSPageSize:true,printBackground:true});
       await print.close();
     }
+    const spec=page.locator('#output-use-spec');
+    await page.evaluate(()=>DBMTLabelTouch.sync());
+    assert.equal(await spec.inputValue(),'국거리용');
+    for(const value of ['수육용 · 3 cm 절단','']){
+      await spec.selectOption(value);
+      await page.locator('#preview-btn').click();
+      const preview=page.frameLocator('#label-preview-frame');
+      await preview.locator('.dbmt-label-body').waitFor();
+      assert.deepEqual(await preview.locator('.dl-spec-value').allTextContents(),value?[value]:[]);
+      await page.locator('#label-preview-close').click();
+      const count=saves.length;
+      await page.locator('#print-btn').click();
+      await page.waitForFunction(n=>!state.loading&&__releasePrints.length===n,count+1);
+      const snapshot=saves[count].p_logs[0].workOrderSnapshot;
+      assert.equal(snapshot.useSpec,value);
+      assert.equal(snapshot.useSpecSelectionVersion,1);
+      const printed=await page.evaluate(()=>new DOMParser().parseFromString(__releasePrints.at(-1),'text/html').querySelector('.dl-use-spec .dl-spec-value')?.textContent);
+      assert.equal(printed,value||undefined);
+    }
+    console.log('PASS: deployed selector, preview, saved snapshot and printed document agree for both selection and omission');
     const previousLogs=await page.evaluate(()=>JSON.stringify(state.logs));
     await page.locator('#inner-preview-btn').click();
     const innerPreview=page.frameLocator('#label-preview-frame');
@@ -99,10 +120,10 @@ async function read(file){
     assert.match(await innerPreview.locator('.il-trace').textContent(),/L12608194894027/);
     await page.locator('#label-preview-close').click();
     await page.locator('#inner-print-btn').click();
-    await page.waitForFunction(()=>!state.loading&&__releasePrints.length===3);
-    assert.equal(saves.length,2,'Inner printing must not save a log or modify production');
+    await page.waitForFunction(()=>!state.loading&&__releasePrints.length===5);
+    assert.equal(saves.length,4,'Inner printing must not save an outer log or modify production');
     assert.equal(await page.evaluate(()=>JSON.stringify(state.logs)),previousLogs);
-    const inner=await context.newPage();await inner.setContent(await page.evaluate(()=>__releasePrints[2]));
+    const inner=await context.newPage();await inner.setContent(await page.evaluate(()=>__releasePrints.at(-1)));
     await inner.waitForFunction(()=>[...document.images].every(img=>img.complete&&img.naturalWidth>0));
     await inner.emulateMedia({media:'print'});
     assert.equal(await inner.locator('.dbmt-inner-label').count(),1);
