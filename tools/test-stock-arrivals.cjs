@@ -46,6 +46,34 @@ for(const id of ['QA-123','']){
   }
   const secondMove=move('2026-12-11',factory,warehouse,80,8,{stockArrivalDate:back.date,transferSourceLedgerKey:returnKey});
   assert.deepEqual(balances([...transactions,secondMove]),[[factory,receipt.date,300,30],[factory,back.date,120,12],[warehouse,secondMove.date,80,8]].sort());
+  // A selected receipt may go below zero. Even a 0.01 kg shortage belongs to
+  // that receipt, not to another source with the same product and LOT.
+  const other={...receipt,id:'other',stockRowId:id?'QA-other':'',price:6200,weight:80,boxCount:8};
+  for(const weight of [500.01,525]){
+    const shortage=Math.round((500-weight)*100);
+    const postings=[receipt,other,{...sale,price:9000,weight,stockArrivalDate:''}];
+    const sold=calculate(postings);
+    assert.equal(Math.round(sold[originKey].stock*100),shortage);
+    assert.equal(sold[originKey].total_out,weight);
+    assert.equal(sold[originKey].stockBoxes,42);
+    assert.equal(sold[receiptKey(other)].stock,80);
+    assert.equal(calculate(postings,{asOfDate:back.date})[originKey].stock,500);
+    assert(globalThis.DBMTStockLedger.filterRows(Object.values(sold)).includes(sold[originKey]));
+    for(const extra of [{},{transferSourceLedgerKey:originKey,transferBatchId:'test'}]){
+      const transfer={...first,weight,stockArrivalDate:'',...extra};
+      const moved=calculate([receipt,other,transfer]);
+      const target=moved[arrivalKey(receiptKey({...receipt,stockLocation:warehouse}),first.date)];
+      assert.equal(Math.round(moved[originKey].stock*100),shortage);
+      assert.equal(moved[originKey].total_adjust,-weight);
+      assert.equal(moved[originKey].stockBoxes,30);
+      assert.equal(moved[receiptKey(other)].stock,80);
+      assert.deepEqual([target.stock,target.stockBoxes],[weight,20]);
+    }
+  }
+  const overReturn=calculate([...transactions,{...sale,stockArrivalDate:back.date,weight:501}]);
+  assert.deepEqual([overReturn[originKey].stock,overReturn[returnKey].stock,overReturn[returnKey].stockBoxes],[300,-301,12]);
+  const overMove=calculate([...transactions,{...secondMove,weight:501}]);
+  assert.deepEqual([overMove[originKey].stock,overMove[returnKey].stock,overMove[returnKey].stockBoxes],[300,-301,12]);
   const baseline={...base,type:'박스기준',date:'2026-12-11',weight:0,boxCountAfter:24,stockArrivalDate:back.date};
   const corrected=calculate([...transactions,baseline,{...base,type:'재고조정',date:'2026-12-12',weight:-20,boxCount:2,stockArrivalDate:back.date}]);
   assert.deepEqual([corrected[originKey].stock,corrected[originKey].stockBoxes,corrected[returnKey].stock,corrected[returnKey].stockBoxes],[300,30,180,22]);

@@ -177,9 +177,6 @@ async function testEdit(page){
   assert.equal(await a.locator('.bulk-out-edit-note').inputValue(),'메모a 변경');
   assert.deepEqual(await page.evaluate(()=>qaBalance()),[[0,0]]);
   await a.locator('.bulk-out-weight').fill('50');
-  await save.click();
-  assert.equal(await page.evaluate(()=>qa.requests.length),0,'Combined stock limits apply across edited rows');
-  await a.locator('.bulk-out-weight').fill('20');
   await a.locator('.bulk-out-box-count').fill('5');
   await save.click();
   assert.equal(await page.evaluate(()=>qa.requests.length),0,'Combined box limits also apply');
@@ -201,9 +198,9 @@ async function testEdit(page){
   const updated=await page.evaluate(()=>userTransactions);
   assert.deepEqual(updated.map(t=>t.id).sort(),['a','b','c','production','receipt']);
   const first=updated.find(t=>t.id==='a'),second=updated.find(t=>t.id==='b');
-  assert.deepEqual([first.weight,first.boxCount,first.trader,first.amount,first.note],[20,2,'변경 거래처',140000,'메모a 변경']);
+  assert.deepEqual([first.weight,first.boxCount,first.trader,first.amount,first.note],[50,2,'변경 거래처',350000,'메모a 변경']);
   assert.deepEqual([second.price,second.amount,second.note],[0,0,'변경 메모']);
-  assert.deepEqual(await page.evaluate(()=>qaBalance()),[[20,2]]);
+  assert.deepEqual(await page.evaluate(()=>qaBalance()),[[-10,2]],'Combined weight may exceed selected stock without changing the box balance');
   assert.equal(await draft.inputValue(),'미저장 신규 출고');
   await select(page,'a','b');
   await edit.click();
@@ -211,7 +208,7 @@ async function testEdit(page){
   await rows.first().locator('.bulk-out-edit-note').fill('비고만 수정');
   await save.click();
   assert.deepEqual(await page.evaluate(()=>qa.requests[1].p_rows.map(t=>t.id)),[rowId],'Only edited rows should be written');
-  assert.deepEqual(await page.evaluate(()=>qaBalance()),[[20,2]]);
+  assert.deepEqual(await page.evaluate(()=>qaBalance()),[[-10,2]]);
 }
 
 async function testCommonTrader(page){

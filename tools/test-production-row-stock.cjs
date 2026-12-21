@@ -326,7 +326,7 @@ async function testTransactionFlows(page, artifacts) {
     'outboundStockOptionsForEdit', 'availableStockForEdit', 'availableBoxesForEdit', 'ensureOutProductOption', 'bulkOutboundStockLabel',
     'parseTransactionUnitPrice', 'selectTxnStock', 'addTransaction', 'addBulkOutboundRow', 'addBulkOutboundRows', 'clearBulkOutbound',
     'selectBulkOutboundStock', 'refreshBulkOutboundPrice', 'updateBulkOutboundAmount',
-    'outboundStockSnapshot', 'bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
+    'outboundStockSnapshot', 'retainSelectedTxnStock','bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
     'openStockAdjust', 'closeStockAdjust', 'updateStockAdjustPermissions', 'calcStockAdjustDiff', 'saveStockAdjust'
   ];
   await page.addScriptTag({content: `

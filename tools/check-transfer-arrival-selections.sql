@@ -45,19 +45,24 @@ begin
   returned:=original||jsonb_build_object('id',source||'_second','weight',200,'boxCount',20,'stockArrivalDate','2026-12-10',
     'sourceStockKey','row|'||source||'|가공장|arrival|2026-12-10','transferSourceLedgerKey','row|'||source||'|가공장|arrival|2026-12-10');
   begin
-    perform public.dbmt_erp_save_stock_transfer_batch(token,gen_random_uuid(),jsonb_build_array(returned||'{"weight":210}'),snapshot->>'legacyRevision');
-    raise exception 'Spent another arrival to cover the selected arrival';
-  exception when raise_exception then if sqlerrm not like '%선택한 입고분 수량%' then raise; end if; end;
+    perform public.dbmt_erp_save_stock_transfer_batch(token,gen_random_uuid(),jsonb_build_array(returned||'{"stockArrivalDate":"2026-12-09"}'),snapshot->>'legacyRevision');
+    raise exception 'Accepted an arrival that never took place';
+  exception when raise_exception then if sqlerrm not like '%입고 원본%' then raise; end if; end;
   begin
-    perform public.dbmt_erp_save_stock_transfer_batch(token,gen_random_uuid(),jsonb_build_array(original||'{"weight":301}',returned),snapshot->>'legacyRevision');
-    raise exception 'Overdrew the aggregate source';
-  exception when raise_exception then if sqlerrm not like '%재고 중량이 부족%' then raise; end if; end;
-  payload:=jsonb_build_array(original,returned);
+    perform public.dbmt_erp_save_stock_transfer_batch(token,gen_random_uuid(),jsonb_build_array(returned||'{"weight":210,"boxCount":21}'),snapshot->>'legacyRevision');
+    raise exception 'Overdrew the selected arrival box count';
+  exception when raise_exception then if sqlerrm not like '%선택한 입고분 수량%' then raise; end if; end;
+  payload:=jsonb_build_array(original||'{"weight":301}',returned||'{"weight":210}');
   key:=gen_random_uuid();
   result:=public.dbmt_erp_save_stock_transfer_batch(token,key,payload,snapshot->>'legacyRevision');
   if result->>'transactions'<>'2' or result#>>'{rows,1,stockArrivalDate}'<>'2026-12-10' then raise exception 'Distinct arrivals failed: %',result; end if;
   result:=public.dbmt_erp_save_stock_transfer_batch(token,key,payload,snapshot->>'legacyRevision');
   if result->>'alreadySaved'<>'true' then raise exception 'Exact replay failed'; end if;
+  if pda_private.balance(source,'가공장') is distinct from -11 or pda_private.balance(source,'물류창고') is distinct from 511
+    or (select kg from pda_private.erp_transfer_arrival_limits(source,'가공장','2026-12-11','')) is distinct from -1
+    or (select kg from pda_private.erp_transfer_arrival_limits(source,'가공장','2026-12-11','2026-12-10')) is distinct from -10 then
+    raise exception 'A manual overdraw must stay on the selected arrival and credit the full weight once';
+  end if;
 end;
 $test$;
 rollback;

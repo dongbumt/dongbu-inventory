@@ -169,9 +169,8 @@
       const next=readRow(row,edit.lines[i],i);
       if(Object.keys(next).some(key=>next[key]!==row[key])) updates.push(next);
       const key=sourceKey(row);
-      if(!totals.has(key)) totals.set(key,{row,weight:0,boxes:0,changed:false});
+      if(!totals.has(key)) totals.set(key,{row,boxes:0,changed:false});
       const sum=totals.get(key);
-      sum.weight+=Number(next.weight);
       sum.boxes+=Number(next.boxCount || 0);
       if(next.weight!==row.weight || next.boxCount!==row.boxCount) sum.changed=true;
     });
@@ -180,10 +179,8 @@
       if(!sum.changed) continue;
       const row=sum.row, stock=map[key];
       if(!stock) throw Error(row.product+'의 출고일 기준 재고를 찾을 수 없습니다. 개별 수정에서 재고를 확인해주세요.');
-      // A manual ERP shipment of a PDA receipt may exceed the book balance,
-      // except when a particular arrival slice was selected.
+      // Preserve the existing box checks separately from manual weight overdraw.
       if((row._erpRawOutbound || row.erpRawOutbound) && !partitioned.has(bulkOutboundSourceKey(stock))) continue;
-      if(sum.weight>stock.stock+0.000001) throw Error(row.product+'의 출고 합계가 출고일 재고 '+Number(stock.stock).toFixed(2)+' KG를 초과합니다.');
       if(stock.stockBoxes!=null && sum.boxes>stock.stockBoxes) throw Error(row.product+'의 박스 합계가 출고일 재고 '+stock.stockBoxes+'박스를 초과합니다.');
     }
     return updates;

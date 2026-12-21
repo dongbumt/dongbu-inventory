@@ -116,7 +116,8 @@
     const map = getStockMap();
     if(cachedLedgerOptions?.map===map && cachedLedgerOptions.keepKey===keepKey) return cachedLedgerOptions.options;
     const options = Object.entries(map)
-      .filter(([key,stock])=>stock.product && (hasMovableWeight(stock.stock) || key===keepKey))
+      .filter(([key,stock])=>stock.product && (hasMovableWeight(stock.stock) ||
+        (keepKey instanceof Set ? keepKey.has(key) : key===keepKey)))
       .map(([key,stock])=>({
         ...stock, key,
         sourceStockKey:bulkOutboundKeyFromValues(stock.product,stock.lot,stock.origin,stock.packunit,
@@ -156,10 +157,13 @@
         const receiptDate=stockLedgerDateKey(txn.date);
         if(receiptDate && (!receiptDates.has(receiptKey) || receiptDate<receiptDates.get(receiptKey))) receiptDates.set(receiptKey,receiptDate);
       }
-      for(const stock of ledgerOptions()){
+      // A selected receipt may have been depleted by another transaction since
+      // the picker opened. Keep its exact source for the pre-save recheck.
+      const selectedKeys=new Set(rows().map(row=>row._transferStock?.key).filter(Boolean));
+      for(const stock of ledgerOptions(selectedKeys)){
         const dated=datedMap[stock.key];
         result.stocks.set(stock.key,{...stock,currentWeight:stock.stock,currentBoxes:stock.stockBoxes,
-          stock:dated?.stock ?? 0,stockBoxes:dated ? dated.stockBoxes : 0,
+          existsOnDate:Boolean(dated),stock:dated?.stock ?? 0,stockBoxes:dated ? dated.stockBoxes : 0,
           transferReceiptDate:stock.stockArrivalDate || receiptDates.get(stock.stockRowId || stock.key) || stock.inboundDate || ''});
       }
     }catch(error){
@@ -180,7 +184,7 @@
     const from = el('from').value;
     const inventory=moveInventory();
     if(inventory.error) setStatus(inventory.error,true);
-    return Array.from(inventory.stocks.values()).filter(stock=>hasMovableWeight(stock.stock) && normalizeStockLocation(stock.stockLocation)===from &&
+    return Array.from(inventory.stocks.values()).filter(stock=>hasMovableWeight(stock.stock) && hasMovableWeight(stock.currentWeight) && normalizeStockLocation(stock.stockLocation)===from &&
       isStockProductSelectable(stock) && !selected.has(stock.key));
   }
 
@@ -194,11 +198,10 @@
     }
   }
 
-  function shortage(stock,weight,boxes,date){
+  function sourceIssue(stock,boxes,date){
     const details=[stock.product,stock.lot && 'LOT '+stock.lot,receiptDatesLabel(stock)].filter(Boolean).join(' · ');
-    if(weight>stock.stock+0.000001) return details+' · '+date+' 이동일 재고는 '+Number(stock.stock).toFixed(2)+' KG입니다. 이동 중량을 확인해주세요.';
+    if(!stock.existsOnDate) return details+' · '+date+' 이동일 재고는 0.00 KG입니다. 입고일과 이동일을 확인해주세요.';
     if(boxes!=null && stock.stockBoxes!=null && boxes>stock.stockBoxes) return details+' · '+date+' 이동일 재고는 '+stock.stockBoxes+'박스입니다. 이동 박스수를 확인해주세요.';
-    if(weight>stock.currentWeight+0.000001) return details+' · 현재 재고는 '+Number(stock.currentWeight).toFixed(2)+' KG입니다. 이동 중량을 확인해주세요.';
     if(boxes!=null && stock.currentBoxes!=null && boxes>stock.currentBoxes) return details+' · 현재 재고는 '+stock.currentBoxes+'박스입니다. 이동 박스수를 확인해주세요.';
     return '';
   }
@@ -215,7 +218,7 @@
         return;
       }
       showBalance(row,stock);
-      const issue=shortage(stock,Number(row.querySelector('.bulk-transfer-weight').value),parseOptionalBoxCount(row.querySelector('.bulk-transfer-boxes').value),inventory.date);
+      const issue=sourceIssue(stock,parseOptionalBoxCount(row.querySelector('.bulk-transfer-boxes').value),inventory.date);
       if(issue && !message) message=(index+1)+'번째 행 · '+issue;
     });
     setStatus(message,Boolean(message));
@@ -304,7 +307,7 @@
       const weight = Number(row.weight), boxCount = parseOptionalBoxCount(row.boxCount);
       if(!Number.isFinite(weight) || weight<=0 || Math.abs(weight*100-Math.round(weight*100))>0.000001) throw Error(prefix+'이동 중량은 0보다 크게, 소수 둘째 자리까지 입력해주세요.');
       if(Number.isNaN(boxCount)) throw Error(prefix+'박스수는 0 이상의 정수로 입력해주세요.');
-      const issue=shortage(stock,weight,boxCount,date);
+      const issue=sourceIssue(stock,boxCount,date);
       if(issue) throw Error(prefix+issue);
       if(row.note.length>500) throw Error(prefix+'비고는 500자까지 입력해주세요.');
       selected.add(row.key);
@@ -325,7 +328,9 @@
         if(await globalThis.DBMTInventorySync?.beforeSave('transfer')===false || session!==generation || busy)return;
         draft = validate(readDraft());
         const route = DBMTStockLocations.label(draft.fromLocation)+' → '+DBMTStockLocations.label(draft.toLocation);
-        if(!confirm(route+' 재고이동 '+draft.rows.length+'건을 일괄 저장할까요?')) return;
+        const overdrawn=draft.rows.filter(({stock,weight})=>weight>Math.min(stock.stock,stock.currentWeight)+0.000001);
+        const warning=overdrawn.length ? '\n중량을 초과한 '+overdrawn.length+'건은 출발 지점 재고가 마이너스로 반영됩니다.' : '';
+        if(!confirm(route+' 재고이동 '+draft.rows.length+'건을 일괄 저장할까요?'+warning)) return;
       }
       busy = true;
       syncControls();

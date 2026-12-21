@@ -552,6 +552,9 @@ function calculate(transactions, options={}){
     // A scanned box identifies the physical stock even if an older manual form
     // attached a broader source-row selection to the shipment instruction.
     const selection=packageArrival ?? selectedArrival(t);
+    // A manual shipment or transfer can overdraw one selected receipt. Debit it
+    // once, without splitting off the shortage or losing a known box count.
+    const selectedManual=!t._pdaAction && !ids.length && Boolean(stockRowId || selection!==undefined || t.transferSourceLedgerKey);
 
     if(t.type==='박스기준'){
       const baselineKey = stockMapKey(product, lot, unitPrice, t.origin, packunit, stockProddate, stockLocation, stockRowId);
@@ -627,13 +630,14 @@ function calculate(transactions, options={}){
       if(exactSource && selected && exactSource.endsWith('|arrival|'+selected)){
         exactSource=exactSource.slice(0,-('|arrival|'+selected).length);
       }
+      if(selectedManual && !exactSource)exactSource=stockMapKey(product,lot,movePrice,origin,packunit,stockProddate,fromLocation,stockRowId);
       let candidates = (exactSource ? [map[exactSource]].filter(Boolean) : Object.values(map))
         .filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(fromLocation) : sameStockIdentity(s, product, lot, origin, packunit, movePrice, stockProddate, fromLocation)))
-        .filter(s=>s.stock>tolerance)
+        .filter(s=>selectedManual || s.stock>tolerance)
         .sort((a,b)=>String(a.proddate||'').localeCompare(String(b.proddate||'')) || (a.price||0)-(b.price||0));
       candidates.forEach(s=>{
         if(remaining <= 0) return;
-        const moved = Math.min(remaining, Math.max(0, s.stock));
+        const moved = selectedManual ? remaining : Math.min(remaining, Math.max(0, s.stock));
         touch(s);
         s.total_adjust -= moved;
         s.stock -= moved;
@@ -641,7 +645,7 @@ function calculate(transactions, options={}){
         remaining -= moved;
       });
       const hasOrigin = movedBuckets.length===1&&remaining<=tolerance;
-      if(remaining > tolerance){
+      if(remaining > (selectedManual ? 0 : tolerance)){
         const fallback = ensureBucket(product, lot, origin, movePrice, packunit, stockProddate, fromLocation, stockRowId);
         applyBucketProductMeta(fallback, t);
         fallback.total_adjust -= remaining;
@@ -683,10 +687,11 @@ function calculate(transactions, options={}){
       const sourcePrice=t.stockUnitPrice ?? t.sourceStockPrice ?? t.stockPrice ?? (t.type==='사용' ? unitPrice : 0);
       // Legacy picker keys encode fields in a different order. Resolve a new
       // explicit selection from its exact receipt fields before applying FIFO.
-      const chosenSource=selection!==undefined && !stockRowId
-        ? map[stockMapKey(product,lot,sourcePrice,origin,packunit,stockProddate,stockLocation)] : undefined;
-      let candidates = chosenSource ? [chosenSource] : Object.values(map).filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(stockLocation) : sameStockIdentity(s, product, lot, origin, packunit, '', '', stockLocation)));
-      candidates = candidates.filter(s=>s.stock>0.01);
+      const selectedSale=t.type==='출고' && selectedManual;
+      const chosenSource=selectedSale || (selection!==undefined && !stockRowId)
+        ? map[stockMapKey(product,lot,sourcePrice,origin,packunit,stockProddate,stockLocation,stockRowId)] : undefined;
+      let candidates = selectedSale || chosenSource ? [chosenSource].filter(Boolean) : Object.values(map).filter(s=>matchesRow(s) && (stockRowId ? stockLocationKey(s.stockLocation) === stockLocationKey(stockLocation) : sameStockIdentity(s, product, lot, origin, packunit, '', '', stockLocation)));
+      candidates = candidates.filter(s=>selectedSale || s.stock>0.01);
       const preferredStockPrice = selectedStockPrice || (t.type==='사용' ? unitPrice : 0);
       if(stockProddate){
         const exactDate = candidates.filter(s=>stockDateKey(s.proddate || '') === stockProddate);
@@ -706,7 +711,7 @@ function calculate(transactions, options={}){
       }
       candidates.forEach(s=>{
         if(remaining <= 0) return;
-        const used = Math.min(remaining, Math.max(0, s.stock));
+        const used = selectedSale ? remaining : Math.min(remaining, Math.max(0, s.stock));
         touch(s);
         if(t.type==='출고') s.total_out += used;
         else s.total_use += used;
@@ -714,7 +719,7 @@ function calculate(transactions, options={}){
         usedBuckets.push(s);
         remaining -= used;
       });
-      if(remaining > 0.01){
+      if(remaining > (selectedSale ? 0 : 0.01)){
         const fallback = chosenSource ? touch(chosenSource) : ensureBucket(product, lot, origin, t.type==='사용' ? unitPrice : (selectedStockPrice || 0), packunit, stockProddate, stockLocation, stockRowId);
         applyBucketProductMeta(fallback, t);
         if(t.type==='출고') fallback.total_out += remaining;

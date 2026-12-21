@@ -50,12 +50,13 @@
     // These fields describe the selection. Never set an entered amount, price, or quantity.
     const single=el('t-stock-search'),key=el('t-stock-key')?.value;
     if(key && single && !_editTxnId && single!==document.activeElement){
-      const item=getTxnStockSearchOptions().find(s=>s.key===key);
+      const item=getTxnStockSearchOptions(el('t-type')?.value==='사용'?'':key).find(s=>s.key===key);
       single.value=item?bulkOutboundStockLabel(item):'재고 변경 · 다시 선택해주세요';
     }
     const rows=[...document.querySelectorAll('#bulk-outbound-tbody tr')].filter(tr=>tr.querySelector('.bulk-out-key')?.value);
     if(rows.length){
-      const byKey=new Map(bulkOutboundShipmentStockOptions(el('bulk-out-date').value).map(row=>[row.key,row]));
+      const selectedKeys=new Set(rows.map(tr=>tr.querySelector('.bulk-out-key').value));
+      const byKey=new Map(bulkOutboundShipmentStockOptions(el('bulk-out-date').value,selectedKeys).map(row=>[row.key,row]));
       for(const tr of rows){
         const stock=byKey.get(tr.querySelector('.bulk-out-key').value);
         const input=tr.querySelector('.bulk-out-stock-input');

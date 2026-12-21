@@ -162,6 +162,14 @@ async function main(){
       assert.equal(saved[0][0].weight,10);
       assert.deepEqual((await balances()).product,[80,9]);
 
+      await load(form);
+      await form.date.fill(asOf);
+      await picker(form,'product');
+      const [over]=await saveWeight(form,92);
+      assert.equal(over[0].weight,92);
+      assert.equal(over[0].amount,644000);
+      assert.deepEqual((await balances()).product,[-2,9]);
+
       // The historical PDA allocation must use the same dated stock as the picker.
       await load(form);
       await form.date.fill(asOf);

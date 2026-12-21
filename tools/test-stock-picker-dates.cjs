@@ -29,7 +29,7 @@ const pdaReceipts=[
   pdaReceipt('regular',4,1,{_pdaRawRequestId:undefined,_pdaAction:undefined})
 ];
 const helpers=['parseAppNumber','normProdDate','priceKey','priceProductKey','samePriceText','samePriceProductText','normalizeOriginName','originKey','sameOriginText','normalizeStockLocation','stockLocationKey','getTxnStockLocation','stockPriceKey','stockDateKey','stockMapKey','sameStockIdentity','getStockMap','htmlEscape','jsArg','parseOptionalBoxCount','boxCountDisplay',
-  'stockLedgerDateKey','outboundStockSnapshot','bulkOutboundIdentityKey','bulkOutboundKeyFromValues','bulkOutboundStockOptions','bulkOutboundShipmentStockOptions',
+  'stockLedgerDateKey','outboundStockSnapshot','bulkOutboundIdentityKey','bulkOutboundKeyFromValues','bulkOutboundStockOptions','retainSelectedTxnStock','bulkOutboundShipmentStockOptions',
   'bulkOutboundSourceKey','bulkOutboundRawAvailability','bulkOutboundAvailableGroup','bulkOutboundSearchKey','bulkOutboundSearchText','bulkOutboundStockLabel','getEditingTransaction','stockOptionFromTransaction','sameBulkOutboundStockOption','outboundStockOptionsForEdit','availableStockForEdit','availableBoxesForEdit','getTxnStockSearchOptions','selectTxnStock','workOrderStockOptions','workOrderBlendRecipe'];
 const pickerStart=html.indexOf('let txnStockPickerRows ='),pickerEnd=html.indexOf('function selectTxnStock(',pickerStart);
 const setup=`
@@ -469,14 +469,16 @@ async function checkPdaBulkOutbound(browser){
     assert.deepEqual(remaining.get('pda-other-date'),[1,1]);
     assert.deepEqual(remaining.get('regular'),[4,1]);
   }
-  // A manual ordinary receipt shares the LOT but does not allow raw-barcode overdrafts.
+  // The selected manual receipt may go negative without touching PDA rows sharing its LOT.
   await load();
   const ordinary=view(false);
   await ordinary.open.click();await page.locator('#tsp-search-all').fill('QA-PDA-LOT');
   await picks.filter({hasText:'4.00 KG'}).click();await page.locator('#tsp-confirm').click();
   await ordinary.trader.fill('QA 거래처');await ordinary.price.fill('7553');await ordinary.qty.fill('5');
   await ordinary.save.click();
-  assert.equal(moves.size,0);
+  await page.waitForFunction(()=>userTransactions.some(t=>t.type==='출고'&&t.stockRowId==='regular'));
+  assert.equal(moves.size,1);
+  assert.equal((await balances()).find(([id])=>id==='regular')[1],-1);
   assert.equal(creates().length,0);
   await load();
   const single=await select(false);

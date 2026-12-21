@@ -43,7 +43,7 @@ const source=name=>{const match=html.match(new RegExp('(?:async )?function '+nam
       function clearTransactionForm(){_editTxnId=null;}
       function clearBulkOutbound(){document.getElementById('bulk-outbound-tbody').innerHTML='';}
       async function saveTransactionRows(rows){saved.push(structuredClone(Array.isArray(rows)?rows:[rows]));}
-      ${['htmlEscape','jsArg','parseOptionalBoxCount','boxCountDisplay','parseTransactionUnitPrice','autoFillTxnPrice','updateTxnAmtPreview','addTransaction','loadTxnToForm','updateTxnPrice','renderTransactions','addBulkOutboundRow','refreshBulkOutboundPrice','updateBulkOutboundAmount','makeAppId','bulkOutboundShipmentStockOptions','buildBulkOutboundTransactions','saveBulkOutbound'].map(source).join('\n')}
+      ${['htmlEscape','jsArg','parseOptionalBoxCount','boxCountDisplay','parseTransactionUnitPrice','autoFillTxnPrice','updateTxnAmtPreview','addTransaction','loadTxnToForm','updateTxnPrice','renderTransactions','addBulkOutboundRow','refreshBulkOutboundPrice','updateBulkOutboundAmount','makeAppId','retainSelectedTxnStock','bulkOutboundShipmentStockOptions','buildBulkOutboundTransactions','saveBulkOutbound'].map(source).join('\n')}
       function prepareSingle(){
         for(const [id,value] of Object.entries({'t-date':'2026-11-06','t-type':'출고','t-trader':'가상 거래처','t-lot':seed.lot,'t-weight':'5','t-box-count':'1','t-stock-key':bulkOutboundStockOptions()[0].key}))document.getElementById(id).value=value;
         document.getElementById('t-product-select').innerHTML='<option selected>가상 제품</option>';

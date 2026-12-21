@@ -60,11 +60,12 @@
       const map = DBMTStockLedger.calculate(history,{asOfDate});
       for(const [index,row] of rows.entries()){
         const stock = map[row.transferSourceLedgerKey];
-        if(!stock || row.weight > stock.stock + 0.000001 ||
-           (row.boxCount !== null && stock.stockBoxes !== null && row.boxCount > stock.stockBoxes)){
+        // A manual move debits all requested kg, even below zero. Never move
+        // a missing source or overdraw known boxes on this or a later date.
+        if(!stock || (row.boxCount !== null && stock.stockBoxes !== null && row.boxCount > stock.stockBoxes)){
           const balance = stock ? Number(stock.stock).toFixed(2)+' KG · '+stockPickerBoxLabel(stock) : '0 KG';
           const receipt=row.stockArrivalDate ? ' · 지점 입고일 '+row.stockArrivalDate : '';
-          throw new Error((index+1)+'번째 항목 · '+row.product+' · LOT '+(row.lot || '미기록')+receipt+' · '+asOfDate+' 출발 지점 재고는 '+balance+'입니다. 이동일자와 중량·박스수를 확인해주세요.');
+          throw new Error((index+1)+'번째 항목 · '+row.product+' · LOT '+(row.lot || '미기록')+receipt+' · '+asOfDate+' 출발 지점 재고는 '+balance+'입니다. 이동일자와 출발 재고·박스수를 확인해주세요.');
         }
       }
     }

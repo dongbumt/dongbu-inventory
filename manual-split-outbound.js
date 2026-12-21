@@ -55,7 +55,7 @@
       const selections = [];
       for(const group of selectedBySource.values()){
         const usedBarcodes = new Set();
-        let manualWeight = 0;
+        let manualWeight = 0, selectedWeight = 0;
         for(const review of group){
           const chosen = review.boxes.filter(box => box.input.checked).map(box => box.pack);
           const rest = cents(review.row.weight) - chosen.reduce((sum, pack) => sum + cents(pack.weight), 0);
@@ -71,6 +71,7 @@
             usedBarcodes.add(pack.barcode);
           }
           manualWeight += rest;
+          selectedWeight += cents(review.row.weight) - rest;
           if(chosen.length) selections.push({row:review.row, labels:chosen.map(({barcode,revision}) => ({barcode,revision}))});
         }
         for(const review of group){
@@ -78,7 +79,7 @@
         }
         const {source,row} = group[0];
         const available = Math.max(0,cents(source.quantity)-cents(source.heldWeight));
-        if(manualWeight > available) issue ||= `${row.product}의 바코드 미연결 재고는 ${kg(available)}입니다. 출고할 분할 박스를 선택해주세요.`;
+        if(manualWeight > available && selectedWeight < cents(source.heldWeight)) issue ||= `${row.product}의 바코드 미연결 재고는 ${kg(available)}입니다. 출고할 분할 박스를 선택해주세요.`;
       }
       status.textContent = issue;
       submit.disabled = Boolean(issue);
