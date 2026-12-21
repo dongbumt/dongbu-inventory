@@ -40,6 +40,54 @@ const source=name=>{const match=html.match(new RegExp('(?:async )?function '+nam
 const section=(a,b)=>{const start=html.indexOf(a),end=html.indexOf(b,start);assert(start>=0&&end>start,a);return html.slice(start,end);};
 for(const script of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Script(script[1]);
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<main></main>');});
+async function checkIndividualReceiptEdit(page){
+  const raw={type:'입고',date:'2026-10-20',product:'QA 차돌양지',lot:'QA-LOT',stockLocation:'가공장',
+    origin:'호주산',price:13500,_pdaAction:'receive',_pdaRawRequestId:'qa-receive',_isUser:true};
+  const receipts=[[41.95,2],[19.59,1],[37.73,2]].map(([weight,boxCount],i)=>({...raw,id:'in-'+i,
+    stockRowId:'raw-'+i,proddate:'2026-08-'+(25+i),weight,boxCount}));
+  const input={product:raw.product,lot:raw.lot,origin:raw.origin,packunit:'',stockLocation:raw.stockLocation,
+    proddate:receipts[0].proddate,stockRowId:'raw-0',sourceStockKey:'row|raw-0|가공장',stockArrivalDate:'',
+    qty:35,boxCount:2,price:13000,stockUnitPrice:13000,amount:455000,stockNote:''};
+  const previous={id:'qa-single',date:'2026/10/20',job_no:'4',job_type:'생산',note:'수정 전',_isUser:true,
+    inputs:[input],outputs:[{...entry.outputs[0],qty:34,boxCount:2,lot:raw.lot,origin:raw.origin}]};
+  await page.evaluate(({previous,rows})=>{
+    userProdEntries=[previous];userTransactions=rows;transactions=[...rows];invalidateStockMap();
+    requests.length=0;messages.length=0;
+    openEditProdEntry(previous.id);
+  },{previous,rows:[receipts[1],receipts[2],receipts[0],...postings(previous)]});
+  const balance=()=>page.evaluate(()=>Object.values(getStockMap()).filter(s=>s.product==='QA 차돌양지')
+    .map(s=>[s.stockRowId,Math.round(s.stock*100),s.stockBoxes]).sort());
+  assert.deepEqual(await balance(),[['raw-0',695,0],['raw-1',1959,1],['raw-2',3773,2]]);
+  assert.equal(await page.evaluate(()=>DBMTWorkOrderStockGroups.group(bulkOutboundStockOptions(),transactions)
+    .find(s=>s.product==='QA 차돌양지')._workOrderStockRows.length),3);
+  await page.locator('#prod-in-1 .production-picker-field button').click();
+  assert.equal(await page.evaluate(()=>txnStockPickerRows[txnStockPickerIndex]?._workOrderStockRows
+    ?.some(s=>s.stockRowId==='raw-0')),true,'Opening the picker should highlight the bundle containing the original receipt');
+  await page.evaluate(()=>closeTxnStockPicker(false));
+  assert.equal(await page.locator('#prod-in-sel-1').getAttribute('data-stock-key'),input.sourceStockKey);
+  const save=()=>page.evaluate(async()=>{messages.length=0;await saveProdEntry();return {count:requests.length,message:messages.join(' ')};});
+  await page.locator('#prod-note').fill('원본 유지');
+  const note=await save();assert.equal(note.count,1,note.message);
+  assert.deepEqual(await balance(),[['raw-0',695,0],['raw-1',1959,1],['raw-2',3773,2]]);
+  await page.evaluate(()=>openEditProdEntry('qa-single'));
+  await page.locator('#prod-in-qty-1').fill('36');
+  const increased=await save();assert.equal(increased.count,2,increased.message);
+  const saved=await page.evaluate(()=>requests.at(-1).body.p_entry.inputs);
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].sourceStockKey,input.sourceStockKey);assert.equal(saved[0].stockRowId,input.stockRowId);
+  assert.equal(saved[0].price,13000);assert.equal(saved[0].amount,468000);
+  assert.deepEqual(await balance(),[['raw-0',595,0],['raw-1',1959,1],['raw-2',3773,2]]);
+  await page.evaluate(()=>openEditProdEntry('qa-single'));
+  await page.locator('#prod-in-box-count-1').fill('3');
+  const overBoxes=await save();assert.equal(overBoxes.count,2);assert.match(overBoxes.message,/선택 재고 2박스/);
+  await page.locator('#prod-in-box-count-1').fill('2');
+  await page.locator('#prod-in-qty-1').fill('41.96');
+  const overKg=await save();assert.equal(overKg.count,2);assert.match(overKg.message,/선택 재고 41\.95KG/);
+  await page.locator('#prod-in-qty-1').fill('41.95');
+  const full=await save();assert.equal(full.count,3,full.message);
+  assert.deepEqual(await balance(),[['raw-0',0,0],['raw-1',1959,1],['raw-2',3773,2]]);
+  console.log('PASS: individual production input survives regrouping and receipt repricing, original-only kg/box validation and no double deduction');
+}
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -128,6 +176,7 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
     await page.evaluate(()=>addProdInputRow());await page.locator('#prod-in-2 .production-picker-field button').click();await page.locator('#tsp-search-name').fill('QA 돈등심');
     assert.equal(await page.evaluate(()=>txnStockPickerRows.filter(row=>row.product==='QA 돈등심').length),0,'A grouped picker selection excludes every physical source');
     await page.evaluate(()=>closeTxnStockPicker(false));assert.deepEqual(errors,[]);
+    await checkIndividualReceiptEdit(page);assert.deepEqual(errors,[]);
     console.log('PASS: six-source completion -> one editor/list/print/CSV input; exact note-only replay, grouped KG/boxes/unit-price and zero corrections, source dates/stock/output-label preservation, failed-save draft, duplicate/overstock guards and grouped direct-entry picker');
     await checkMobile(browser);
     console.log('Artifacts: '+artifacts);
@@ -143,7 +192,8 @@ async function checkMobile(browser){
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin==='http://mobile.test'){
-      const name=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1),allowed=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css'];
+      const name=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1),allowed=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css',
+        'vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js','ledger-model.js','welstory-model.js','mobile-welstory.js'];
       if(!allowed.includes(name))throw Error('Unexpected asset: '+name);
       return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(path.join(root,name),'utf8')});
     }

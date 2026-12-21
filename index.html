@@ -9326,7 +9326,10 @@ function openTxnStockPicker(initialQuery, targetInput=null){
   });
   refreshTxnStockPickerFilterOptions();
   if(isProductionInputStockPicker()){
-    const selectedStock = selectedKey ? getTxnStockPickerOptions().find(stock=>stock.key === selectedKey) : null;
+    // Highlight the current bundle without replacing the saved individual input.
+    const selectedStock = selectedKey ? getTxnStockPickerOptions().find(stock=>stock.key === selectedKey ||
+      stock._workOrderStockRows?.some(member=>member.key === selectedKey)) : null;
+    if(selectedStock)selectedKey=selectedStock.key;
     const defaultLocation = normalizeStockLocation(selectedStock?.stockLocation || STOCK_LOCATION_DEFAULT);
     const locationSelect = document.getElementById('tsp-search-location');
     if(locationSelect && [...locationSelect.options].some(option=>option.value === defaultLocation)){
@@ -12766,22 +12769,26 @@ function validateProductionStockInputs(inputs, previous, outputs=[]){
     const location = stockLocationKey(input.stockLocation || '');
     const key = `${rowId}|${location}|${input.stockArrivalDate||''}`;
     const matchesArrival=stock=>input.stockArrivalDate===undefined || (stock.stockArrivalDate||'')===input.stockArrivalDate;
+    const originalInputs = (previous?.inputs || []).filter(old=>String(old.stockRowId || '') === rowId &&
+      stockLocationKey(old.stockLocation || '') === location && matchesArrival(old));
+    // A receipt can be repriced and regrouped after posting. Only the original
+    // row, location and arrival can be matched independently of that price.
+    const originalArrivals = new Set(originalInputs.map(old=>old.stockArrivalDate||''));
     const matching = stockRows.filter(stock=>String(stock.stockRowId || '') === rowId &&
       stockLocationKey(stock.stockLocation || '') === location && matchesArrival(stock) &&
-      sameStockIdentity(stock,input.product,input.lot,input.origin,input.packunit,input.stockUnitPrice,input.proddate,input.stockLocation));
-    const restored = (previous?.inputs || []).filter(old=>String(old.stockRowId || '') === rowId &&
-      stockLocationKey(old.stockLocation || '') === location && matchesArrival(old)).reduce((sum,old)=>sum+parseAppNumber(old.qty),0);
+      sameStockIdentity(stock,input.product,input.lot,input.origin,input.packunit,
+        originalArrivals.has(stock.stockArrivalDate||'') ? '' : input.stockUnitPrice,input.proddate,input.stockLocation));
+    const restored = originalInputs.reduce((sum,old)=>sum+parseAppNumber(old.qty),0);
     if(!matching.length && !restored) return `${input.product}: 선택한 생산 재고를 찾을 수 없습니다. 재고를 다시 선택해주세요.`;
     const available = matching.reduce((sum,stock)=>sum+parseAppNumber(stock.stock),0) + restored;
     const qty = (requested.get(key) || 0) + parseAppNumber(input.qty);
     requested.set(key,qty);
-    if(qty > available + 0.01) return `${input.product}: 선택 재고 ${available.toFixed(2)}KG보다 투입 합계 ${qty.toFixed(2)}KG가 큽니다.`;
+    if(Math.round(qty*100) > Math.round(available*100)) return `${input.product}: 선택 재고 ${available.toFixed(2)}KG보다 투입 합계 ${qty.toFixed(2)}KG가 큽니다.`;
     const boxes = parseOptionalBoxCount(input.boxCount);
     if(boxes !== null){
       const boxTotal = (requestedBoxes.get(key) || 0) + boxes;
       requestedBoxes.set(key, boxTotal);
-      const oldBoxes = (previous?.inputs || []).filter(old=>String(old.stockRowId || '') === rowId &&
-        stockLocationKey(old.stockLocation || '') === location && matchesArrival(old)).map(old=>parseOptionalBoxCount(old.boxCount));
+      const oldBoxes = originalInputs.map(old=>parseOptionalBoxCount(old.boxCount));
       if(matching.length && matching.every(stock=>stock.stockBoxes !== null) && oldBoxes.every(old=>old !== null)){
         const availableBoxes = matching.reduce((sum,stock)=>sum+stock.stockBoxes,0) + oldBoxes.reduce((sum,old)=>sum+old,0);
         if(boxTotal > availableBoxes) return `${input.product}: 선택 재고 ${availableBoxes}박스보다 투입 합계 ${boxTotal}박스가 큽니다.`;
@@ -12853,7 +12860,9 @@ function openProdInputStockPicker(id){
     const stockPrice = document.getElementById(`prod-in-stock-price-${id}`)?.value || '';
     const stockLocation = document.getElementById(`prod-in-location-${id}`)?.value || '';
     const stockRowId = document.getElementById(`prod-in-stock-row-id-${id}`)?.value || '';
-    const match = product ? bulkOutboundStockOptions().find(stock => String(stock.stockRowId || '') === stockRowId && (stock.stockArrivalDate||'')===(input.dataset.stockArrivalDate||'') && sameStockIdentity(stock, product, lot, origin, packunit, stockPrice, proddate, stockLocation)) : null;
+    const match = product ? bulkOutboundStockOptions().find(stock => String(stock.stockRowId || '') === stockRowId &&
+      (stock.stockArrivalDate||'')===(input.dataset.stockArrivalDate||'') &&
+      sameStockIdentity(stock, product, lot, origin, packunit, stockRowId ? '' : stockPrice, proddate, stockLocation)) : null;
     if(match) input.dataset.stockKey = match.key;
   }
   const query = input.dataset.stockKey ? undefined : (document.getElementById(`prod-in-product-${id}`)?.value || input.value || '');
