@@ -28,7 +28,30 @@
 .ws-table-wrap table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px}
 .ws-overview{min-width:980px}
 .ws-overview .ws-product-names{min-width:100px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
-.ws-stock-detail td:nth-child(4),.ws-stock-detail td:nth-child(5){white-space:pre;line-height:1.6}
+.ws-stock-detail td:nth-child(4),.ws-stock-detail td:nth-child(5){white-space:pre-wrap;line-height:1.6}
+html:has(.ws-detail-dialog[open]){overflow:hidden}
+.ws-detail-dialog{box-sizing:border-box;width:min(1160px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 32px);margin:auto;padding:0;border:1px solid var(--border,#d7dce1);border-radius:10px;background:#fff;color:inherit;box-shadow:0 16px 48px #14213236;overscroll-behavior:contain}
+.ws-detail-dialog::backdrop{background:rgb(20 28 38 / 42%)}
+.ws-detail-dialog [data-ws-el="detail"]{padding:18px 20px 12px;overflow-wrap:anywhere}
+.ws-detail-dialog .ws-list-head{position:sticky;top:0;z-index:2;background:#fff;font-size:16px;border-bottom:1px solid var(--border,#d7dce1);padding:10px 0;margin-top:-10px}
+.ws-detail-dialog .ws-list-head strong{flex:1 1 280px}
+.ws-detail-dialog .ws-list-head .ws-detail-total{font-size:15px;font-weight:700;color:inherit;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ws-detail-dialog .ws-table-wrap{overscroll-behavior:contain;max-height:60dvh}
+.ws-detail-dialog table :is(th,td):nth-last-child(-n+2):not([colspan]){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ws-detail-dialog table td:last-child:not([colspan]){font-weight:600}
+@media(max-width:910px){
+  .ws-detail-dialog{width:calc(100% - 20px);max-height:calc(100dvh - 20px)}
+  .ws-detail-dialog [data-ws-el="detail"]{padding:12px}
+  .ws-detail-dialog .ws-list-head strong{flex-basis:100%;font-size:15px}
+  .ws-detail-dialog table{display:block}
+  .ws-detail-dialog table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .ws-detail-dialog table tbody{display:block}
+  .ws-detail-dialog table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 0;border-bottom:1px solid var(--border,#d7dce1)}
+  .ws-detail-dialog table tr td{padding:0;border:0;line-height:1.4;white-space:pre-wrap}
+  .ws-detail-dialog table td[data-label]::before{display:block;content:attr(data-label);font-size:11px;color:#64748b;font-weight:400}
+  .ws-detail-dialog table td:nth-child(3),.ws-detail-dialog table td:last-child{grid-row:1;font-weight:600}
+  .ws-detail-dialog table td[colspan],.ws-detail-dialog table td[data-label="납품 품목"]{grid-column:1/-1}
+}
 .ws-table-wrap th,.ws-table-wrap td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
 .ws-table-wrap th{position:sticky;top:0;background:#f4f5f6;z-index:1;font-size:11px;color:#475569;white-space:nowrap}
 .ws-table-wrap td small{display:block;font-size:11px;line-height:1.5;color:#64748b}

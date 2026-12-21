@@ -333,13 +333,19 @@ async function checkStockDocuments(page,button,el){
     window.remote=data;return DBMTWelstoryManagement.load();
   },data);
   assert.equal(await page.evaluate(()=>docCalls.length),0,'Look up documents only when the detail is open');
-  const detail=el('detail');
+  const detail=el('detail'),dialog=el('detail-dialog');
   await button('stock','spicy').click();
+  assert(await dialog.evaluate(d=>d.matches(':modal')));
+  assert.equal(await detail.locator('#ws-detail-title').textContent(),'가상급식 · 목전지(제육) · 현재 비축재고');
+  assert.equal(await detail.locator('.ws-detail-total').textContent(),'합계 10 kg');
   assert.deepEqual(await detail.locator('th').allTextContents(),
     ['보관 지점','입고(생산)일','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']);
   assert.equal(await detail.getByRole('link',{name:'미트워치'}).getAttribute('href'),'https://www.meatwatch.go.kr/');
   assert.equal(await detail.getByRole('link',{name:'축산물품질평가원'}).getAttribute('href'),'https://www.data.go.kr/data/15057101/openapi.do');
   assert.match(await detail.innerText(),/조회 중/);
+  await page.keyboard.press('Escape');
+  assert(await dialog.isHidden());
+  assert(await button('stock','spicy').evaluate(b=>b===document.activeElement));
   await button('stock','rib').click();
   const domestic=detail.locator('tbody tr').filter({has:page.getByText('DOMESTIC',{exact:true})});
   assert.deepEqual((await domestic.locator('td').allTextContents()).slice(3,5),
@@ -357,6 +363,9 @@ async function checkStockDocuments(page,button,el){
   assert(calls.every(row=>row.session==='a'&&row.product===product.name&&row.lot));
   assert.equal(calls.find(row=>row.lot==='IMPORT').origin,product.origin,'Use linked product origin if the receipt lacks one');
   assert.equal(calls.find(row=>row.lot==='DOMESTIC').origin,'국내산','Use the lot’s actual origin when available');
+  await checkDialogSize(page,dialog,'stock');
+  await page.mouse.click(4,4);
+  assert(await dialog.isHidden());
   await button('stock','spicy').click();
   await page.evaluate(()=>finishImport({status:'found',records:[
     {number:'SAMPLE-BL',date:'2026-11-29'},{number:'SECOND-BL',date:'2026-11-30'}
@@ -365,6 +374,7 @@ async function checkStockDocuments(page,button,el){
   assert.deepEqual((await imported.locator('td').allTextContents()).slice(3,5),
     ['SAMPLE-BL\nSECOND-BL','2026-11-29\n2026-11-30'],'Display all imported bills of lading and their paired dates');
   await button('close-detail').click();
+  assert.equal(await detail.textContent(),'');
   await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
   console.log('PASS: first domestic certificate, missing issue date, multiple imported bills of lading, and stale detail lookups.');
 }
@@ -417,6 +427,41 @@ async function checkMaterialSettings(page,button,el){
   console.log('PASS: independent material and product saves, permissions, draft retention, unlinked specs and stale revisions.');
 }
 
+async function checkScrolledList(page,button,el){
+  const extra=Array.from({length:30},(_,i)=>({...spec('extra'+i,'테스트'+i),trader:'가게'+i}));
+  await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},{...snapshot,specs:[...extra,...specs]});
+  await el('query').fill('목전지');
+  const position=()=>el('rows').evaluate(rows=>[window.scrollY,rows.closest('.ws-table-wrap').scrollTop]);
+  for(const type of ['stock','sales']){
+    const source=button(type,'rib');
+    await source.scrollIntoViewIfNeeded();
+    const before=await position();
+    assert(before[1]>0);
+    await source.click();
+    assert(await el('detail-dialog').isVisible());
+    assert.deepEqual(await position(),before);
+    await button('close-detail').click();
+    assert.deepEqual(await position(),before);
+    assert.equal(await el('query').inputValue(),'목전지');
+    assert(await source.evaluate(b=>b===document.activeElement));
+  }
+  await el('query').fill('');
+  await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
+  console.log('PASS: both detail dialogs preserve the scrolled list, filter and focus.');
+}
+
+async function checkDialogSize(page,dialog,key){
+  const viewport=page.viewportSize();
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:780});
+    assert(await dialog.evaluate(d=>[d,d.querySelector('.ws-table-wrap')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+    const close=await dialog.locator('[data-ws="close-detail"]').boundingBox();
+    assert(close&&close.y>=0&&close.y+close.height<=780&&close.x+close.width<=width);
+    if(process.env.WS_ARTIFACTS)await page.screenshot({path:path.join(process.env.WS_ARTIFACTS,key+'-'+width+'.png')});
+  }
+  await page.setViewportSize(viewport);
+}
+
 async function browserCheck(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -426,6 +471,8 @@ async function browserCheck(){
     const source=fs.readFileSync(path.join(repo,'index.html'),'utf8');
     const section=source.match(/<div class="tab-panel" id="p-welstory-management"><\/div>/)?.[0];
     assert(section);await page.setContent(section);
+    await page.locator('#p-welstory-management').evaluate(p=>p.classList.add('active'));
+    await page.addStyleTag({path:path.join(repo,'styles/main.css')});
     await page.evaluate(data=>{
       window.remote=data;window.session='a';window.rights={view:true,update:true};
       window.specRights={view:true,update:false};
@@ -462,6 +509,7 @@ async function browserCheck(){
     const button=(action,id)=>page.locator('[data-ws="'+action+'"]'+(id?'[data-id="'+id+'"]':''));
     const el=name=>page.locator('[data-ws-el="'+name+'"]');
     await checkStockDocuments(page,button,el);
+    await checkScrolledList(page,button,el);
     await checkDeliverySelection(page,button,el);
     await checkMaterialSettings(page,button,el);
     const initial=structuredClone(sharedSnapshot);
@@ -493,9 +541,19 @@ async function browserCheck(){
     await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},snapshot);
     assert.equal(await button('stock','spicy').textContent(),'65 kg');
     await button('stock','spicy').click();assert.equal(await el('detail').locator('tbody tr').count(),2);
+    await button('close-detail').click();
     assert.equal(await button('stock','rib').textContent(),'46 kg');
     assert.equal(await button('sales','rib').textContent(),'90 kg/월');
     await button('sales','rib').click();assert.match(await el('detail').textContent(),/삼성\(평택센터\)/);
+    assert(await el('detail-dialog').evaluate(d=>d.matches(':modal')));
+    assert.equal(await el('detail').locator('#ws-detail-title').textContent(),'가상급식 · 목전지(갈비) · 평균 월사용량 산출 내역');
+    assert.equal(await el('detail').locator('.ws-detail-total').textContent(),'90 kg/월');
+    assert.deepEqual(await el('detail').locator('th').allTextContents(),['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량']);
+    assert.deepEqual(await el('detail').locator('tbody td:first-child').allTextContents(),['2026-12-01','2026-11-30']);
+    await checkDialogSize(page,el('detail-dialog'),'usage');
+    await page.keyboard.press('Escape');
+    assert(await el('detail-dialog').isHidden());
+    assert(await button('sales','rib').evaluate(b=>b===document.activeElement));
     await button('issues').click();await page.locator('[data-ws-issue]').selectOption('spicy');
     await button('review').click();assert.equal(await el('aliases').inputValue(),'가상급식제육');
     await button('save-map').click();await page.waitForFunction(()=>document.querySelector('[data-ws="stock"][data-id="spicy"]').textContent==='83 kg');
@@ -586,6 +644,7 @@ async function browserCheck(){
     assert.match(await totals.textContent(),/QA-FIN.*6 kg.*QA-RAW.*78 kg.*합계 84 kg/);
     assert.equal(await el('detail').locator('tbody tr').count(),2);
     assert.match(await el('detail').locator('thead').textContent(),/납품 품목/);
+    await button('close-detail').click();
     await button('settings','rib').click();
     assert.deepEqual(await choices(),['finished','raw']);
     await el('preset').fill('');await button('save-map').click();
@@ -612,6 +671,7 @@ async function browserCheck(){
     await button('stock','all').click();
     assert.match(await el('detail').locator('strong').textContent(),/품목 전체 재고/);
     assert.equal(await el('detail').locator('tbody tr').count(),whole.line('all').stockRows.length);
+    await button('close-detail').click();
     assert.equal(await button('sales','all').textContent(),'60 kg/월');
     await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},usageSnapshot);
     assert.equal(await page.locator('#p-welstory-management input[type=month]').count(),0);
@@ -620,6 +680,7 @@ async function browserCheck(){
     await button('sales','spicy').click();
     assert.equal(await el('detail').locator('tbody tr').count(),2);
     assert.match(await el('detail').textContent(),/60\.13/);
+    await button('close-detail').click();
     assert.equal(await button('sales','rib').textContent(),'120 kg/월');
     await button('sales','rib').click();
     assert.match(await el('detail').textContent(),/10\s*일/);
@@ -629,6 +690,9 @@ async function browserCheck(){
     await page.evaluate(()=>DBMTWelstoryManagement.refreshLocal());
     await page.waitForFunction(()=>document.querySelector('[data-ws="sales"][data-id="spicy"]')?.textContent==='460.01 kg/월');
     assert.equal(await button('sales','rib').textContent(),'109.09 kg/월');
+    assert.equal(await el('detail').locator('.ws-detail-total').textContent(),'109.09 kg/월');
+    await button('close-detail').click();
+    assert(await button('sales','rib').evaluate(b=>b===document.activeElement));
     await button('sales','spicy').click();assert.match(await el('detail').textContent(),/2026-12-03/);
     await page.clock.setFixedTime(new Date('2026-12-31T15:00:00Z'));
     await page.evaluate(()=>DBMTWelstoryManagement.refreshLocal());
@@ -640,6 +704,8 @@ async function browserCheck(){
     assert(await button('print').isEnabled(),'view-only users can print the report');
     await page.evaluate(()=>{window.session='';DBMTWelstoryManagement.applyPermissions();});
     assert.equal(await el('rows').textContent(),'');
+    assert(await el('detail-dialog').isHidden());
+    assert.equal(await el('detail').textContent(),'');
     console.log('PASS: browser report, sales/stock drilldown, alias review, rep filter, SKU selection, whole-SKU stock, Korea date and year rollover, permissions.');
   }finally{await browser.close();}
 }
