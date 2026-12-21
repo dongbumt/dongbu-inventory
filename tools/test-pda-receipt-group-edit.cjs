@@ -24,6 +24,116 @@ assert.equal(allocate(Array.from({length:500},()=>({weight:10000000})),499999999
 for(const target of [0,-1,Infinity,NaN,1.001,.01])assert.throws(()=>allocate(seed,target));
 assert.throws(()=>allocate([{weight:0}],1));assert.equal(JSON.stringify(seed),before);
 console.log('PASS: exact proportional hundredths, stable ties, positive originals and safe large integer allocation');
+
+async function testSplitReceiptPrices(page){
+  await page.setViewportSize({width:1440,height:960});
+  const cartons=[18.73,18.64,18.19].map((weight,i)=>({
+    id:'qa-box-'+i,barcode:'QA-SCAN-000'+i,originalTransactionId:'qa-receive-'+i,weight
+  }));
+  const receipt={...seed[0],id:cartons[0].originalTransactionId,product:'QA 냉장살치살',storage:'냉장',
+    _pdaRawPackageId:cartons[0].id,_pdaCode:cartons[0].barcode,_pdaRawBoxes:cartons,
+    _pdaRawMergedIds:cartons.slice(1).map(box=>box.originalTransactionId),boxCount:3,weight:55.56,
+    _pdaRawScannedWeight:55.56,_pdaRawEditRevision:3};
+  const other={...seed[5],product:'별도 입고',lot:'QA-OTHER'};
+  const original=[receipt,other];
+  await page.evaluate(rows=>{
+    userTransactions=structuredClone(rows);transactions=[...userTransactions];
+    requests=[];failed=true;allowUpdate=false;allowConfirm=true;
+    DBMTAuth.can=(menu,action)=>menu==='transactions'&&(action==='view'||(action==='update'&&allowUpdate));
+    window.DBMTAuth=DBMTAuth;
+    window.DBMTInventorySync={beforeSave:async()=>'qa-revision',localChanged:()=>{}};
+    Object.assign(window,{transactionWritePending:0,productionWritePending:0,inventoryRefreshPromise:null,
+      localCoreRevision:0,markLocalCoreChanged:()=>{localCoreRevision++;}});
+    renderTransactions();
+  },original);
+  await page.addScriptTag({path:path.join(root,'pda-receipt-split.js')});
+  const dialog=page.locator('#txn-pda-detail-dialog');
+  const details=page.locator('#t-body tr').filter({hasText:receipt.product}).getByRole('button',{name:'박스별',exact:true});
+  const open=dialog.locator('#txn-pda-split-open'),save=dialog.locator('#txn-pda-split-save');
+  const selected=dialog.locator('#txn-pda-split-selected-price'),remaining=dialog.locator('#txn-pda-split-remaining-price');
+  const checks=dialog.locator('input[data-pda-split-box]');
+  await details.click();
+  assert(await open.isHidden()||await open.isDisabled(),'View-only users cannot split a receipt');
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{
+    allowUpdate=true;
+    sbRpc=async(name,body)=>{
+      requests.push(structuredClone({name,body}));
+      if(name!=='dbmt_erp_split_pda_receipt_prices')throw Error('Unexpected RPC');
+      await new Promise(resolve=>setTimeout(resolve,80));
+      if(failed)return {ok:false,message:'QA 분리 거절'};
+      const row=userTransactions[0], [first,middle,last]=row._pdaRawBoxes;
+      const kept={...row,weight:36.92,boxCount:2,price:37000,stockUnitPrice:37000,amount:1366040,
+        _pdaRawScannedWeight:36.92,_pdaRawEditRevision:4,_pdaRawBoxes:[first,last],_pdaRawMergedIds:[last.originalTransactionId]};
+      const split={...row,id:middle.originalTransactionId,stockRowId:'qa-new-source',weight:18.64,boxCount:1,
+        price:38000,stockUnitPrice:38000,amount:708320,_pdaRawEditRevision:1,_pdaRawScannedWeight:18.64,
+        _pdaCode:middle.barcode,_pdaRawPackageId:middle.id};
+      delete split._pdaRawBoxes;delete split._pdaRawMergedIds;
+      return {ok:true,rows:[kept,split],revision:'qa-next-revision'};
+    };
+  });
+  await details.click();await open.click();
+  assert.equal(await checks.count(),3);
+  const submit=()=>save.evaluate(button=>button.click());
+  await selected.fill('38000');await remaining.fill('37000');
+  await submit();
+  for(const box of await checks.all())await box.check();
+  await submit();
+  await checks.nth(0).uncheck();await checks.nth(2).uncheck();
+  assert.equal(await checks.nth(1).inputValue(),cartons[1].id);
+  assert.match(await dialog.locator('#txn-pda-split-selected-summary').innerText(),/18\.64/);
+  assert.match(await dialog.locator('#txn-pda-split-remaining-summary').innerText(),/36\.92/);
+  for(const invalid of ['','-1','37000','1000000001']){await selected.fill(invalid);await submit();}
+  await selected.fill('38000');await remaining.fill('');await submit();
+  await remaining.fill('37000');
+  await page.evaluate(()=>{allowConfirm=false;});await submit();
+  assert.equal(await page.evaluate(()=>requests.length),0,'Invalid splits and cancellation must not write');
+  await page.evaluate(()=>{allowConfirm=true;userTransactions[0]._pdaRawEditRevision++;});
+  await save.click();
+  await page.waitForFunction(()=>document.getElementById('txn-pda-split-status').textContent.includes('변경'));
+  assert.equal(await page.evaluate(()=>requests.length),0,'Another edit while the dialog is open invalidates the split');
+  await page.evaluate(()=>{userTransactions[0]._pdaRawEditRevision--;});
+  await save.click();
+  await page.waitForFunction(()=>document.getElementById('txn-pda-split-status').textContent.includes('QA 분리 거절'));
+  assert.deepEqual(await page.evaluate(()=>userTransactions),original,'Rejected splits must not alter the ledger');
+  assert(await checks.nth(1).isChecked());assert.equal(await selected.inputValue(),'38000');
+  await page.evaluate(()=>{failed=false;});
+  await save.evaluate(button=>{button.click();button.click();});
+  await dialog.waitFor({state:'hidden'});
+  const calls=await page.evaluate(()=>requests);
+  assert.equal(calls.length,2,'One rejected request and one successful save, including repeated clicks');
+  assert.deepEqual(calls[1],{name:'dbmt_erp_split_pda_receipt_prices',body:{
+    p_token:'qa-token',p_rows:[{id:receipt.id,revision:3,selected:[cartons[1].id]}],
+    p_selected_price:38000,p_remaining_price:37000,p_expected_revision:'qa-revision'
+  }});
+  assert.equal(await details.count(),2);
+  assert.match(await page.locator('#t-count').innerText(),/PDA 4박스/);
+  assert.deepEqual(await page.evaluate(()=>userTransactions.find(row=>row.product==='별도 입고')),other);
+  const stock=await page.evaluate(()=>DBMTStockLedger.rows(DBMTStockLedger.calculate(transactions))
+    .filter(row=>row.product==='QA 냉장살치살').map(row=>[row.stockBoxes,row.stock,row.price]).sort((a,b)=>a[0]-b[0]));
+  assert.deepEqual(stock,[[1,18.64,38000],[2,36.92,37000]]);
+  assert.equal(await page.evaluate(()=>transactionWritePending+transactionPricePendingIds.size),0);
+  // A displayed line can also contain multiple sources, including a corrected total.
+  const mixed=[{...receipt,weight:55.60,_pdaRawWeightDelta:.04},{...seed[5],product:receipt.product}];
+  await page.evaluate(rows=>{
+    failed=true;userTransactions=rows;transactions=[...rows];renderTransactions();
+  },mixed);
+  await details.click();await open.click();
+  assert.equal(await checks.count(),4);
+  await selected.fill('38000');await remaining.fill('0');
+  await checks.first().check();
+  assert(await save.isDisabled(),'A corrected receipt cannot be split by original scan weights');
+  await checks.first().uncheck();await checks.last().check();
+  assert.match(await dialog.locator('#txn-pda-split-remaining-summary').innerText(),/55\.60/);
+  await save.click();
+  await page.waitForFunction(()=>document.getElementById('txn-pda-split-status').textContent.includes('QA 분리 거절'));
+  assert.deepEqual(await page.evaluate(()=>requests.at(-1).body.p_rows),[
+    {id:receipt.id,revision:3,selected:[]},{id:seed[5].id,revision:0,selected:[seed[5]._pdaRawPackageId]}
+  ]);
+  assert.deepEqual(await page.evaluate(()=>userTransactions),mixed);
+  console.log('PASS: split a scanned 55.56 KG receipt into 18.64 and 36.92 KG with separate prices, validation, permissions, cancellation, failure and retry');
+}
+
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><main></main>');});
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -130,6 +240,7 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
     await edit();await page.evaluate(()=>deleteTransaction(_editTxnId));
     assert.equal(await page.evaluate(()=>userTransactions.length),0);assert.equal(await page.evaluate(()=>pdaRawReceiptEditRows.length),0);
     assert.equal(await page.evaluate(()=>_editTxnId),null);assert.equal(await page.evaluate(()=>requests.at(-1).p_delete_ids.length),10);
+    await testSplitReceiptPrices(page);
     assert.deepEqual(errors,[]);
     console.log('PASS: aggregate edit opens upper form; 101 boxes/10 receipts, exact total and amount, preserved dates/barcodes/scan weights/notes, atomic request, canonical revisions, stock totals, individual edit, failure/cancel/permission/offline/stale/pending/no-op guards, reset and 1440/390px layouts');
     console.log('Artifacts: '+artifacts);

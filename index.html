@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261221pdamove1">
+<link rel="stylesheet" href="styles/main.css?v=20261221pdaprices1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -4260,6 +4260,20 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   <div id="txn-pda-detail-modes" role="group" aria-label="입고 상세 보기" style="margin-bottom:10px;" hidden>
     <button type="button" class="btn btn-secondary btn-sm" data-detail-mode="boxes" onclick="document.getElementById('txn-pda-detail-dialog').dataset.detailMode='boxes';renderPdaTransactionDetails()">박스별</button>
     <button type="button" class="btn btn-secondary btn-sm" data-detail-mode="receipts" onclick="document.getElementById('txn-pda-detail-dialog').dataset.detailMode='receipts';renderPdaTransactionDetails()">입고별</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="txn-pda-split-open" data-detail-mode="split" hidden>단가 분리</button>
+  </div>
+  <div id="txn-pda-split-panel" hidden>
+    <p>단가가 다른 박스를 선택하고 두 그룹의 kg당 단가를 입력하세요.</p>
+    <div class="txn-split-prices">
+      <label>선택 박스 <strong id="txn-pda-split-selected-summary"></strong>
+        <input id="txn-pda-split-selected-price" type="number" inputmode="decimal" min="0" max="1000000000" step="any" placeholder="선택 단가 (원/kg)" required>
+      </label>
+      <label>나머지 박스 <strong id="txn-pda-split-remaining-summary"></strong>
+        <input id="txn-pda-split-remaining-price" type="number" inputmode="decimal" min="0" max="1000000000" step="any" placeholder="나머지 단가 (원/kg)" required>
+      </label>
+      <button type="button" class="btn btn-primary" id="txn-pda-split-save" disabled>단가 분리 저장</button>
+    </div>
+    <p id="txn-pda-split-status" role="status"></p>
   </div>
   <div class="tbl-wrap" style="max-height:65vh;overflow:auto;">
     <table style="min-width:720px;"><thead id="txn-pda-detail-head"><tr><th>박스 바코드</th><th style="text-align:right;">중량(KG)</th><th style="text-align:right;">단가</th><th style="text-align:right;">금액</th><th>비고</th><th>관리</th></tr></thead><tbody id="txn-pda-detail-body"></tbody></table>
@@ -12446,6 +12460,7 @@ function renderPdaTransactionDetails(){
       if(head)head.innerHTML='<tr><th>박스 바코드</th><th>중량(KG)</th><th>단가</th><th>금액</th><th>제조일</th><th>바코드 기한</th><th>원본 비고</th></tr>';
       body.innerHTML=rows.flatMap(row=>(Array.isArray(row._pdaRawBoxes)?row._pdaRawBoxes:[{barcode:row._pdaCode,weight:row._pdaRawScannedWeight??row.weight}]).map(box=>`<tr><td style="font-family:monospace;max-width:280px;overflow-wrap:anywhere;">${htmlEscape(String(box.barcode||'').replaceAll(String.fromCharCode(29),'|'))}</td><td style="text-align:right;">${Number(box.weight).toFixed(2)}</td><td style="text-align:right;">${Number(row.price||0).toLocaleString()}</td><td style="text-align:right;">${Math.round(Number(box.weight)*Number(row.price||0)).toLocaleString()}</td><td>${htmlEscape(box.mfgdate||row.proddate||row.mfgdate||'-')}</td><td>${htmlEscape(DBMTReceiptExpiry.barcodeLabel(row,box))}</td><td>${htmlEscape(row.note||'-')}</td></tr>`)).join('');
     }
+    window.DBMTPdaReceiptSplit?.render(rows,mode);
     return;
   }
   if(head)head.innerHTML='<tr><th>박스 바코드</th><th>중량(KG)</th><th>단가</th><th>금액</th><th>비고</th><th>관리</th></tr>';
@@ -25306,6 +25321,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="daily-production-sources.js?v=20261219day1"></script>
 <script src="daily-production.js?v=20261219day1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
+<script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
 <script src="m02-auth.js?v=20261219day1"></script>
 </body>
 </html>
