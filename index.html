@@ -23838,7 +23838,15 @@ function workOrderStockOptions(targetInput=null){
 }
 
 function findWorkOrderStock(key,targetInput=null){
-  return workOrderStockOptions(targetInput).find(s => s.key === key) || null;
+  if(!key)return null;
+  // A saved input can refer to one receipt now shown inside a PDA group.
+  // Match its full stock key so only that receipt's current balance is used.
+  for(const stock of workOrderStockOptions(targetInput)){
+    if(stock.key===key)return stock;
+    const member=stock._workOrderStockRows?.find(row=>row.key===key);
+    if(member)return member;
+  }
+  return null;
 }
 
 function workOrderCarriedInputs(order){

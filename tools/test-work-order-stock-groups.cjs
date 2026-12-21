@@ -132,6 +132,67 @@ for(let trial=0;trial<150;trial++){
 console.log('PASS: 1137.76KG/50-box mixed remainders, full/partial/zero/unknown counts, per-source capacities, exact ledger posting and cent rounding');
 console.log('PASS: same receipt conditions -> one 101-box choice, exact sums, date/barcode/source preservation, identity boundaries, FIFO partial/full and explicit zero/unknown boxes');
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<main></main>');});
+async function checkSavedMemberEdit(page){
+  const saved=await page.evaluate(()=>{
+    resetFixture();
+    const raw={type:'입고',date:'2026-12-21',product:'차돌양지',lot:'QA-LOT',stockLocation:'가공장',
+      brand:'TEYS',origin:'호주산',price:13500,_pdaAction:'receive',_pdaRawRequestId:'qa-receive'};
+    const receipts=[[41.95,2],[19.59,1],[37.73,2]].map(([weight,boxCount],i)=>({...raw,id:'in-'+i,
+      stockRowId:'raw-'+i,proddate:'2026-08-'+(25+i),weight,boxCount}));
+    const finished={id:'made',type:'생산입고',date:'2026-12-20',proddate:'2026-12-20',stockRowId:'made',
+      product:'차돌양지(작업)',stockLocation:'가공장',lot:raw.lot,price:13938,weight:1.32,boxCount:1};
+    transactions=userTransactions=[{...receipts[0],price:0},finished];
+    stockMap=DBMTStockLedger.calculate(transactions);
+    const inputs=['raw-0','made'].map((id,i)=>{
+      const stock=bulkOutboundStockOptions().find(s=>s.stockRowId===id);
+      return {sourceStockKey:stock.key,sourceStock:workOrderStockSnapshot(stock),inputWeight:i?1.32:35,boxCount:i?1:2};
+    });
+    workOrders=[{id:'qa-existing',date:'2026-12-22',product:finished.product,lot:raw.lot,sourceInputs:inputs,inputWeight:36.32,inputBoxCount:3}];
+    editWorkOrder('qa-existing');
+    // A price correction and two more receipts have put the original row inside a bundle.
+    transactions=userTransactions=[receipts[1],finished,receipts[2],receipts[0]];
+    stockMap=DBMTStockLedger.calculate(transactions);
+    window.DBMTInventorySync={state:()=> 'ready',beforeSave:async()=>true};
+    const bundle=workOrderStockOptions().find(s=>s._workOrderStockRows);
+    return {key:inputs[0].sourceStockKey,stock:bundle.stock,boxes:bundle.stockBoxes};
+  });
+  assert.equal(saved.stock,99.27);assert.equal(saved.boxes,5);
+  await page.locator('#wo-title').fill('변경된 작업명');
+  const order=await page.evaluate(async()=>{await saveWorkOrder();return workOrders[0];});
+  assert.equal(order.title,'변경된 작업명',await page.evaluate(()=>alerts.at(-1)));
+  assert.deepEqual(order.sourceInputs.map(i=>[i.sourceStock.stockRowId,i.inputWeight,i.boxCount]),[['raw-0',35,2],['made',1.32,1]]);
+  assert.equal(order.sourceInputs[0].sourceStockKey,saved.key);
+  assert.equal(order.sourceInputs[0].sourceStock.price,13500);
+  assert.equal(order.sourceInputs[0].sourceStock.stock,41.95);
+  assert.equal(order.inputWeight,36.32);assert.equal(order.inputBoxCount,3);
+  await page.evaluate(()=>editWorkOrder('qa-existing'));
+  const row=page.locator('#wo-source-rows .wo-source-row').first();
+  await row.locator('.wo-input-weight').fill('41.96');
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null);
+  assert.match(await page.evaluate(()=>alerts.pop()),/현재 재고 41\.95 KG/);
+  await row.locator('.wo-input-weight').fill('34');
+  await row.locator('.wo-input-box-count').fill('3');
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null);
+  assert.match(await page.evaluate(()=>alerts.pop()),/현재 재고 2박스/);
+  await row.locator('.wo-input-box-count').fill('2');
+  const edited=await page.evaluate(()=>collectWorkOrderForm());
+  assert.equal(edited.sourceInputs[0].sourceStockKey,saved.key);
+  assert.equal(edited.sourceInputs[0].inputWeight,34);
+  await page.evaluate(()=>{
+    const changed=Object.values(stockMap).find(s=>s.stockRowId==='raw-0');
+    changed.stockArrivalDate='2026-12-22';
+    stockMap={...stockMap};
+  });
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'A new arrival at the same site has a different stock key');
+  await page.evaluate(()=>{
+    alerts.pop();
+    transactions=userTransactions=transactions.filter(t=>t.stockRowId!=='raw-0');
+    stockMap=DBMTStockLedger.calculate(transactions);
+  });
+  assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null,'Other receipts with the same LOT must not replace a missing source');
+  await page.evaluate(()=>{alerts.pop();delete window.DBMTInventorySync;});
+  console.log('PASS: saved individual stock inside a later PDA group, updated price, original weight/box limits and missing source');
+}
 async function checkFullWeightInput(page){
   await page.evaluate(()=>{
     resetFixture();
@@ -242,7 +303,7 @@ async function checkCarryOrderEdits(page){
       let transactions=structuredClone(seed),userTransactions=transactions,workOrders=[],stockMap=DBMTStockLedger.calculate(transactions),busy=false;
       const STOCK_LOCATION_DEFAULT='가공장',STOCK_LOCATION_SECONDARY='물류창고',labelProducts=[],LBL_DEFAULTS={},EXCEL_TRANSACTIONS=[];
       const normalizeStockLocation=v=>v||STOCK_LOCATION_DEFAULT,stockLocationKey=v=>String(v||STOCK_LOCATION_DEFAULT),normalizeOriginName=v=>v||'';
-      const parseAppNumber=v=>Number(v)||0,stockDateKey=v=>v||'',bulkOutboundKeyFromValues=(p,l,o,pack,date,price,loc,id)=>['row',encodeURIComponent(id),loc].join('|');
+      const parseAppNumber=v=>Number(v)||0,stockDateKey=v=>v||'',bulkOutboundKeyFromValues=(p,l,o,pack,date,price,loc,id,arrival)=>DBMTStockLedger.arrivalKey(['row',encodeURIComponent(id),loc].join('|'),arrival);
       const getStockMap=()=>stockMap;
       let bulkOutboundStockOptionsCacheMap=null,bulkOutboundStockOptionsCacheRows=null;
       const htmlEscape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -326,6 +387,7 @@ async function checkCarryOrderEdits(page){
     await row(0).locator('.wo-input-weight').fill('1000');
     const editedRemainder=await page.evaluate(()=>collectWorkOrderForm());assert(editedRemainder);assert.equal(editedRemainder.inputWeight,1000);assert.equal(editedRemainder.inputBoxCount,50);
     await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'zero-box-remainders.png')});
+    await checkSavedMemberEdit(page);
     await checkFullWeightInput(page);
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'work-order-carryover.js'),'utf8')});
     await checkCarryOrderEdits(page);
