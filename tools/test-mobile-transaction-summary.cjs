@@ -12,7 +12,8 @@ const boxes=count=>Array.from({length:count},(_,i)=>({...first,id:`qa-box-${i}`,
 const sources=Array.from({length:3},(_,i)=>({id:`qa-production-${i}`,date:'2026-10-20',type:'생산입고',product:first.product,labelProductId:first.labelProductId,lot:first.lot,origin:first.origin,packunit:first.packunit,stockLocation:'가공장',stockRowId:`qa-stock-${i}`,weight:200,price:5315,amount:1063000}));
 const initial=[...sources,...boxes(42)];
 const rawReceipts=require('./pda-raw-receipt-fixture.cjs');
-const allowedFiles=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css'];
+const allowedFiles=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css',
+  'vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js','ledger-model.js','welstory-model.js','mobile-welstory.js'];
 const base=process.env.DBMT_MOBILE_TEST_BASE||'http://mobile-summary.test/';
 const remote=!!process.env.DBMT_MOBILE_TEST_BASE;
 (async()=>{
@@ -98,6 +99,15 @@ const remote=!!process.env.DBMT_MOBILE_TEST_BASE;
     assert.equal(await page.locator('#transaction-list .more').count(),0,'Aggregate all boxes before the display limit');
     await replaceRows(boxes(250).map(({_pdaRequestId,_pdaLabelId,...row})=>({...row,_pdaRawRequestId:_pdaRequestId,_pdaRawPackageId:_pdaLabelId})));
     assert.equal(await rows.count(),1);assert.equal(await page.locator('#transaction-count').innerText(),'1건 · PDA 250박스');
+    const transfers=boxes(4).map((row,i)=>({...row,type:'재고이동',trader:'',traderId:'',_pdaAction:'transfer',
+      _pdaRequestId:i<2?'qa-move-a':'qa-move-b',fromLocation:'가공장',toLocation:'물류창고',
+      proddate:'2026-10-20',stockProddate:'2026-10-20',expdate:'2027-10-19',stockUnitPrice:5315,price:5315,amount:63780}));
+    await replaceRows([...sources,...transfers]);await page.locator('#tx-type').selectOption('재고이동');
+    assert.equal(await rows.count(),1,'Show matching PDA transfers from two requests together');
+    assert.match(await page.locator('#transaction-count').innerText(),/1건.*4박스/);
+    assert.match(await rows.innerText(),/가공장 → 물류창고/);assert.match(await rows.innerText(),/생산 2026-10-20/);
+    assert.match(await rows.innerText(),/48kg/);assert.match(await rows.innerText(),/4박스/);assert.match(await rows.innerText(),/255,120원/);
+    assert.deepEqual(await page.evaluate(()=>snapshot.transactions.filter(row=>row.type==='재고이동')),transfers);
     await replaceRows(rawReceipts);await page.locator('#tx-type').selectOption('입고');
     assert.equal(await rows.count(),1);assert.equal(await page.locator('#transaction-count').innerText(),'1건 · PDA 101박스');
     assert.match(await rows.innerText(),/2,313\.93kg/);assert.match(await rows.innerText(),/101박스/);

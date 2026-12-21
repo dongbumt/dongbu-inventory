@@ -205,7 +205,7 @@
   <script src="stock-ledger.js?v=20261221negative1"></script>
   <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
   <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
-  <script src="pda-transaction-summary.js?v=20261218lotexpiry1"></script>
+  <script src="pda-transaction-summary.js?v=20261221pdamove1"></script>
   <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
   <script src="stock-receipt-view.js?v=20261218lotexpiry1"></script>
   <script src="sync-activity.js?v=20261217opt1"></script>
@@ -343,7 +343,11 @@
       const rows=DBMTPdaTransactionSummary.group(DBMTWorkOrderStockGroups.productionTransactions(filtered,snapshot?.transactions||[]),row=>String(row.stockLocation||row.location||'').trim()||'가공장',snapshot?.transactions||[]);
       const pdaBoxes=DBMTPdaTransactionSummary.countBoxes(filtered);
       const totalWeight=rows.reduce((sum,row)=>sum+number(row.weight),0),totalAmount=rows.reduce((sum,row)=>sum+number(row.amount),0);document.getElementById('transaction-count').textContent=`${rows.length}건${pdaBoxes?` · PDA ${pdaBoxes}박스`:''}`;document.getElementById('transaction-summary').innerHTML=`<span>중량 <strong>${qty(totalWeight)}kg</strong></span><span>금액 <strong>${money(totalAmount)}원</strong></span>`;
-      document.getElementById('transaction-list').innerHTML=rows.length?limitedRows(rows,row=>`<div class="row"><div class="row-top"><div class="row-title">${transactionTag(row.type,row._pdaProvisional===true)} ${text(row.product||'-')}</div><div class="row-value">${qty(row.weight)}kg</div></div><div class="meta"><span>${text(dateValue(row.date))}</span><span>${text(row.trader||'-')}</span><span>${text(row.origin||'-')}</span><span>LOT ${text(row.lot||'-')}</span>${row.boxCount!=null&&row.boxCount!==''?`<span>${qty(row.boxCount)}박스</span>`:''}${number(row.amount)?`<span>${money(row.amount)}원</span>`:''}${DBMTPdaTransactionSummary.note(row)?`<span>비고 ${text(DBMTPdaTransactionSummary.note(row))}</span>`:''}</div></div>`):empty('거래내역');
+      document.getElementById('transaction-list').innerHTML=rows.length?limitedRows(rows,row=>{
+        const transfer=DBMTPdaTransactionSummary.isTransfer(row);
+        const production=transfer&&DBMTPdaTransactionSummary.productionDate(row);
+        return `<div class="row"><div class="row-top"><div class="row-title">${transactionTag(row.type,row._pdaProvisional===true)} ${text(row.product||'-')}</div><div class="row-value">${qty(row.weight)}kg</div></div><div class="meta"><span>${text(dateValue(row.date))}</span><span>${text(transfer?DBMTStockLocations.transactionLabel(row):row.trader||'-')}</span><span>${text(row.origin||'-')}</span><span>LOT ${text(row.lot||'-')}</span>${production?`<span>생산 ${text(production)}</span>`:''}${row.boxCount!=null&&row.boxCount!==''?`<span>${qty(row.boxCount)}박스</span>`:''}${number(row.amount)?`<span>${money(row.amount)}원</span>`:''}${DBMTPdaTransactionSummary.note(row)?`<span>비고 ${text(DBMTPdaTransactionSummary.note(row))}</span>`:''}</div></div>`;
+      }):empty('거래내역');
     }
     function prodItems(row,key){return Array.isArray(row?.[key])?row[key]:[]}
     function prodItemLabel(item){return `${item.product||item.name||'-'} ${qty(item.qty??item.weight)}kg`}

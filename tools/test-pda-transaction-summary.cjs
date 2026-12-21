@@ -69,6 +69,27 @@ const datedSources=[...datedPda,datedManual,...['생산입고','출고','입고'
 }))];
 const datedBefore=JSON.stringify(datedSources);
 const summaryApi=pure.window.DBMTPdaTransactionSummary;
+const moves=Array.from({length:72},(_,i)=>({...first,type:'재고이동',trader:'',traderId:'',product:'미후지(작업)',packunit:'',
+  id:'move-'+i,_pdaAction:'transfer',_pdaRequestId:'move-batch-'+(i%2),_pdaLabelId:'move-label-'+i,_pdaCode:'DB2610201200-ABC1'+String(i).padStart(2,'0'),
+  stockRowId:'source-'+(i%3),stockNote:'푸드박스(제육)',fromLocation:'가공장',toLocation:'물류창고',weight:10,price:4447,stockUnitPrice:4447,amount:44470}));
+const beforeMoves=JSON.stringify(moves),[move]=group(moves);
+assert.deepEqual([move.boxCount,move.weight,move.amount,move._pdaSummaryRows.length],[72,720,3201840,72]);
+assert.equal(summaryApi.countBoxes(moves),72);
+assert.equal(JSON.stringify(moves),beforeMoves);
+assert.equal(group([moves[0]])[0],moves[0]);
+for(const field of ['date','product','labelProductId','lot','proddate','fromLocation','toLocation','brand','origin','storage','price','note','stockNote','_pdaAction']){
+  assert.equal(group([moves[0],{...moves[1],[field]:field==='price'?4448:'different'}]).length,2,'Separate PDA moves by '+field);
+}
+assert.equal(group([moves[0],{...moves[1],stockProddate:first.proddate,proddate:''}]).length,1);
+assert.equal(group(moves.slice(0,2).map(row=>({...row,proddate:''}))).length,2,'Do not infer a production date from the transfer date');
+assert.equal(group(moves.slice(0,2).map(row=>({...row,_pdaAction:undefined}))).length,2,'Leave manual transfers alone');
+const rawMoves=moves.slice(0,2).map(({_pdaRequestId,_pdaLabelId,_pdaCode,...row},i)=>({...row,id:'raw-move-'+i,
+  _pdaRawRequestId:'raw-batch-'+i,boxCount:2,weight:10.01,amount:44514,
+  _pdaRawBoxes:i?[{id:'raw-1',weight:4.21},{id:'raw-2',weight:5.8}]:undefined}));
+const [rawMove]=group(rawMoves);
+assert.deepEqual([rawMove.boxCount,rawMove.weight,rawMove.amount],[4,20.02,89028]);
+assert.equal(group([...rawMoves,...moves]).length,2,'Raw and finished goods have separate move details');
+assert.equal(summaryApi.countBoxes(rawMoves),4);
 const expiry=pure.window.DBMTReceiptExpiry;
 const earliest=rows=>expiry.dateFor(expiry.byLot(rows),datedManual.lot);
 const scan=(ai,day)=>({barcode:'0109506000134352'+ai+day.slice(2).replaceAll('-','')+'3103005230',expdate:day});
@@ -264,6 +285,40 @@ const server=http.createServer((req,res)=>{
     assert.equal(await page.evaluate(()=>__print.count),2);assert.match(await page.evaluate(()=>__print.table),/3mm \/ A업체/);assert.match(await page.evaluate(()=>__print.table),/5mm \/ B업체/);
     await page.locator('#p-transactions').getByRole('button',{name:'CSV 저장',exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>__csv.rows.filter(row=>row[1]==='출고').map(row=>row[11]).sort()),['3mm / A업체','5mm / B업체']);
+    const showMoves=rows=>page.evaluate(async data=>{
+      userTransactions=structuredClone(data);transactions=[...userTransactions];
+      document.getElementById('t-filter-type').value='재고이동';await runTransactionSearch();
+    },rows);
+    await showMoves(moves);
+    assert.equal(await page.locator('#t-body tr').count(),1);
+    assert.match(await page.locator('#t-count').innerText(),/1건.*72박스/);
+    assert.equal(await row.locator('.txn-col-weight').innerText(),'720.00');
+    assert.equal(await row.locator('.txn-col-amount').innerText(),'3,201,840');
+    assert.match(await row.locator('.txn-col-lot').innerText(),/생산 2026-10-13/);
+    assert.equal(await row.locator('input,button').count(),1,'Only the read-only drill-down is available');
+    const route=await row.locator('.txn-col-origin span').last().boundingBox(),lot=await row.locator('.txn-col-lot').boundingBox();
+    assert(route.x+route.width<=lot.x,'The warehouse route must not cover the lot');
+    await page.locator('#t-table').screenshot({path:path.join(artifacts,'move-summary.png')});
+    await row.getByRole('button',{name:'박스별'}).click();
+    assert.equal(await page.locator('#txn-pda-detail-body tr').count(),72);
+    assert.equal(await page.locator('#txn-pda-detail-body input,#txn-pda-detail-body button').count(),0);
+    assert.match(await page.locator('#txn-pda-detail-title').innerText(),/재고이동/);
+    assert.match(await page.locator('#txn-pda-detail-summary').innerText(),/가공장 → 물류창고.*72박스.*720\.00/);
+    assert.equal(new Set(await page.locator('#txn-pda-detail-body tr td:first-child').allTextContents()).size,72);
+    await page.keyboard.press('Escape');
+    await page.locator('#p-transactions').getByRole('button',{name:'인쇄',exact:true}).click();
+    assert.equal(await page.evaluate(()=>__print.count),1);
+    await page.locator('#p-transactions').getByRole('button',{name:'CSV 저장',exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>__csv.rows.slice(1).map(r=>[r[7],Number(r[8]),r[10]])),[[720,72,3201840]]);
+    assert.equal(await page.evaluate(()=>JSON.stringify(userTransactions)),beforeMoves);
+    await showMoves(rawMoves);
+    assert.match(await page.locator('#t-count').innerText(),/1건.*4박스/);
+    await row.getByRole('button',{name:'상세'}).click();
+    assert.match(await page.locator('#txn-pda-detail-summary').innerText(),/4박스.*20\.02/);
+    assert.equal(await page.locator('#txn-pda-detail-body tr').count(),2);
+    assert.match(await page.locator('#txn-pda-detail-body').innerText(),/4\.21 \/ 5\.80/);
+    await page.keyboard.press('Escape');
+    console.log('PASS: grouped PDA moves, read-only original details, route layout, print and CSV.');
     // Ten independent receipts become one display row without losing their 101 barcodes.
     await page.evaluate(async rows=>{
       userTransactions=structuredClone(rows);transactions=[...userTransactions];

@@ -9,7 +9,7 @@
 <script src="ledger-model.js?v=20261201locations"></script>
 <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
 <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
-<script src="pda-transaction-summary.js?v=20261218lotexpiry1"></script>
+<script src="pda-transaction-summary.js?v=20261221pdamove1"></script>
 <script src="transaction-bulk-date.js?v=20261215receipt1"></script>
 <script src="transaction-outbound-edit.js?v=20261221negative1"></script>
 <script src="manual-split-outbound.js?v=20261221negative1"></script>
@@ -40,7 +40,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261221tracefilter">
+<link rel="stylesheet" href="styles/main.css?v=20261221pdamove1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -12295,6 +12295,7 @@ function renderTransactions(){
   const pdaBoxes = DBMTPdaTransactionSummary.countBoxes(filtered);
   document.getElementById('t-count').textContent=`(${rows.length}건${pdaBoxes ? ` · PDA ${pdaBoxes}박스` : ''})`;
   document.getElementById('t-table')?.classList.toggle('txn-list-has-details',rows.some(t=>Array.isArray(t._pdaRawBoxes)||t._pdaSummaryRows));
+  document.getElementById('t-table')?.classList.toggle('txn-list-has-moves',rows.some(t=>t.type==='재고이동'));
   const b=document.getElementById('t-body');
   if(!rows.length){
     b.innerHTML='<tr><td colspan="13" style="text-align:center;color:#888;padding:24px;">조회 결과가 없습니다.</td></tr>';
@@ -12304,6 +12305,8 @@ function renderTransactions(){
     .filter(p=>p.id).map(p=>[String(p.id),String(p.brand||'').trim()]));
   b.innerHTML=rows.map(t=>{
     const isPdaSummary = Boolean(t._pdaSummaryRows);
+    const isPdaMove = DBMTPdaTransactionSummary.isTransfer(t);
+    const productionDate = isPdaMove && DBMTPdaTransactionSummary.productionDate(t);
     const domId = String(t.id || '').replace(/[^a-zA-Z0-9_-]/g, '_');
     const isStockAdjust = t.type === '재고조정';
     const isStockMove = t.type === '재고이동';
@@ -12327,7 +12330,7 @@ function renderTransactions(){
     <td class="txn-col-date"><span class="txn-date-cell">${dateSelection?.checkbox(t) || ''}<time>${date}</time></span></td>
     <td class="txn-col-type"><span class="badge badge-${badgeClass}" style="${t.type==='생산입고'?'opacity:0.8;font-size:9px;':''}">${type}</span></td>
     <td class="txn-col-trader">${trader}</td><td class="txn-col-product">${product}${t.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(t.packunit)}</span>`:''}</td><td class="txn-col-brand">${brand}</td><td class="txn-col-origin">${origin}${storage?` <span style="font-size:10px;color:#2980b9;border:1px solid #d6eaf8;border-radius:4px;padding:1px 5px;">${storage}</span>`:''}${location?` <span style="font-size:10px;color:#6c3483;border:1px solid #eadcf8;border-radius:4px;padding:1px 5px;">${location}</span>`:''}</td>
-    <td class="txn-col-lot">${lot}</td>
+    <td class="txn-col-lot">${lot}${productionDate?`<small>생산 ${htmlEscape(productionDate)}</small>`:''}</td>
     <td class="txn-col-boxes">${isBoxBaseline ? `${boxCountDisplay(t.boxCountAfter)} <small>기준</small>` : boxCountDisplay(t.boxCount)}</td>
     <td class="txn-col-weight">${weight.toFixed(2)}</td>
     <td class="txn-col-price">
@@ -12342,13 +12345,15 @@ function renderTransactions(){
     <td class="txn-col-manage"><span class="txn-list-actions">
       ${t._receiptUseRows
         ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openEditProdEntry(${jsArg(t._prodId)})">생산일보</button>`
+        : isPdaMove
+          ? '<span style="font-size:11px;color:#666;">PDA 이동</span>'
         : isPdaSummary
           ? (t._pdaLabelId || t._pdaReceiptSummary ? `<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button> <button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>` : '')
           : t._isUser
-            ? (isStockMove && t._pdaAction==='transfer' ? '<span style="font-size:11px;color:#666;">PDA 이동</span>' : `${isStockAdjust || isBoxBaseline ? '' : `<button class="btn btn-sm" style="background:#2980b9;color:#fff;" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>`}<button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>`)
+            ? `${isStockAdjust || isBoxBaseline ? '' : `<button class="btn btn-sm" style="background:#2980b9;color:#fff;" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>`}<button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>`
             : '<span style="font-size:10px;color:#aaa">원본</span>'}
-      ${isPdaSummary || DBMTPdaTransactionSummary.isRawReceipt(t)
-        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openPdaTransactionDetails(${jsArg(t.id)})">박스별</button>` : ''}
+      ${isPdaSummary || DBMTPdaTransactionSummary.isRawReceipt(t) || (isPdaMove && t._pdaRawBoxes?.length)
+        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openPdaTransactionDetails(${jsArg(t.id)})">${isPdaMove&&t._pdaRawRequestId?'상세':'박스별'}</button>` : ''}
     </span></td>
   </tr>`;
   }).join('');
@@ -12366,8 +12371,8 @@ function findPdaTransactionSummary(id){
 
 let pdaTransactionDetailIds=[];
 function openPdaTransactionDetails(id,mode='boxes'){
-  const receipt=userTransactions.find(row=>String(row.id)===String(id)&&DBMTPdaTransactionSummary.isRawReceipt(row));
-  const summary=receipt ? {_pdaSummaryRows:[receipt]} : findPdaTransactionSummary(id);
+  const single=userTransactions.find(row=>String(row.id)===String(id)&&(DBMTPdaTransactionSummary.isRawReceipt(row)||DBMTPdaTransactionSummary.isTransfer(row)));
+  const summary=single ? {_pdaSummaryRows:[single]} : findPdaTransactionSummary(id);
   if(!summary) return;
   pdaTransactionDetailIds=summary._pdaSummaryRows.map(row=>String(row.id));
   document.getElementById('txn-pda-detail-dialog').dataset.detailMode=mode;
@@ -12394,10 +12399,26 @@ function renderPdaTransactionDetails(){
     button.classList.toggle('btn-primary',active);button.classList.toggle('btn-secondary',!active);
   });}
   const head=document.getElementById('txn-pda-detail-head');
+  const kg=rows.reduce((sum,row)=>sum+Math.round(Number(row.weight||0)*100),0)/100;
+  const amount=rows.reduce((sum,row)=>sum+Number(row.amount||0),0);
+  if(rows.every(DBMTPdaTransactionSummary.isTransfer)){
+    const raw=Boolean(first._pdaRawRequestId);
+    const production=DBMTPdaTransactionSummary.productionDate(first);
+    document.getElementById('txn-pda-detail-title').textContent=raw?'원료육 재고이동 내역':'박스별 재고이동 내역';
+    summary.textContent=[first.date,DBMTStockLocations.transactionLabel(first),first.product,first.lot,production&&'생산 '+production].filter(Boolean).join(' · ')+
+      ` / ${DBMTPdaTransactionSummary.countBoxes(rows)}박스 · ${kg.toFixed(2)} KG · ${Math.round(amount).toLocaleString()}원`;
+    if(head)head.innerHTML='<tr><th>'+(raw?'박스별 중량(KG)':'박스 바코드')+'</th><th>박스수</th><th>이동중량(KG)</th><th>단가</th><th>금액</th><th>비고</th></tr>';
+    body.innerHTML=rows.map(row=>{
+      const detail=raw?row._pdaRawBoxes?.map(box=>Number(box.weight).toFixed(2)).join(' / '):DBMTLabelLayout.encodePrintCode(row._pdaCode||'');
+      return `<tr><td style="max-width:280px;overflow-wrap:anywhere;">${htmlEscape(detail||'-')}</td>
+        <td>${DBMTPdaTransactionSummary.boxCount(row)}</td><td>${Number(row.weight||0).toFixed(2)}</td>
+        <td>${Number(row.price||0).toLocaleString()}</td><td>${Math.round(Number(row.amount||0)).toLocaleString()}</td>
+        <td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td></tr>`;
+    }).join('');
+    return;
+  }
   document.getElementById('txn-pda-detail-title').textContent=first.type==='입고'?'박스별 입고 내역':'박스별 출고 내역';
   if(rawReceipts){
-    const kg=rows.reduce((sum,row)=>sum+Math.round(Number(row.weight||0)*100),0)/100;
-    const amount=rows.reduce((sum,row)=>sum+Number(row.amount||0),0);
     const delta=rows.reduce((sum,row)=>sum+Math.round(Number(row._pdaRawWeightDelta||0)*100),0)/100;
     summary.textContent=`${first.date} · ${first.trader||''} · ${first.product||''} · ${first.lot||''} / ${DBMTPdaTransactionSummary.countBoxes(rows)}박스 · 장부 ${kg.toFixed(2)} KG · ${Math.round(amount).toLocaleString()}원`+
       (delta?` · 스캔 합계 ${(kg-delta).toFixed(2)} KG · 정정 ${delta.toFixed(2)} KG`:'');
@@ -12414,8 +12435,6 @@ function renderPdaTransactionDetails(){
     return;
   }
   if(head)head.innerHTML='<tr><th>박스 바코드</th><th>중량(KG)</th><th>단가</th><th>금액</th><th>비고</th><th>관리</th></tr>';
-  const kg=rows.reduce((sum,row)=>sum+Math.round(Number(row.weight||0)*100),0)/100;
-  const amount=rows.reduce((sum,row)=>sum+Number(row.amount||0),0);
   summary.textContent=`${first.date} · ${first.trader||''} · ${first.product||''} · ${first.lot||''} / ${rows.length}박스 · ${kg.toFixed(2)} KG · ${Math.round(amount).toLocaleString()}원`;
   body.innerHTML=rows.map(row=>`<tr><td style="font-family:monospace;max-width:280px;overflow-wrap:anywhere;">${htmlEscape(row._pdaRawPackageId?String(row._pdaCode||'').replaceAll(String.fromCharCode(29),'|'):DBMTLabelLayout.encodePrintCode(row._pdaCode||''))}</td>
     <td style="text-align:right;">${Number(row.weight||0).toFixed(2)}</td><td style="text-align:right;"><input type="number" aria-label="박스 단가" value="${Number(row.price||0)}" onchange="updateTxnPrice(${jsArg(row.id)},this.value)" ${typeof DBMTAuth==='object'&&!DBMTAuth.can('transactions','update')?'disabled':''} style="width:80px;text-align:right;"></td>

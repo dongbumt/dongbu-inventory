@@ -193,12 +193,15 @@
   #bulk-outbound-tbody .bulk-out-edit-product{font-size:12px;overflow-wrap:anywhere;}
   #bulk-outbound-tbody .bulk-out-edit-product small{display:block;color:#666;}
   #t-table .txn-col-type{width:58px;}
+  #t-table.txn-list-has-moves .txn-col-type{width:66px;}
   #t-table .txn-col-trader{width:9%;}
   #t-table .txn-col-product{width:11%;}
   #t-table .txn-col-brand{width:8%;}
   #t-table .txn-col-origin{width:8%;}
   #t-table .txn-col-product>span,#t-table .txn-col-origin>span{display:inline-block;white-space:nowrap;}
+  #t-table .txn-col-origin>span:last-child{max-width:100%;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;}
   #t-table .txn-col-lot{width:104px;font-family:var(--font-mono);font-size:10.5px;}
+  #t-table .txn-col-lot small{display:block;margin-top:3px;color:#64748b;font:10px var(--font-sans,sans-serif);}
   #t-table .txn-col-boxes{width:42px;text-align:right;}
   #t-table .txn-col-weight{width:64px;text-align:right;}
   #t-table .txn-col-price{width:66px;text-align:right;}
@@ -208,6 +211,7 @@
   #t-table.txn-list-has-details .txn-col-trader{width:8%;}
   #t-table.txn-list-has-details .txn-col-product{width:9%;}
   #t-table.txn-list-has-details .txn-col-brand,#t-table.txn-list-has-details .txn-col-origin{width:6.5%;}
+  #t-table.txn-list-has-moves .txn-col-origin{width:clamp(102px,11%,148px);}
   #t-table .badge{padding:2px 5px;white-space:normal;}
   #t-table .txn-list-price-input{width:100%;min-width:0;max-width:66px;text-align:right;font-size:11px;padding:2px 3px;border:1px solid #ddd;border-radius:4px;background:#fffff8;}
   #t-table .txn-list-actions{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;}
