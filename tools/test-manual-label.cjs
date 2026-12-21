@@ -79,6 +79,9 @@ const server=http.createServer((req,res)=>{
   await page.addScriptTag({url:base+'/company-master.js'});
   await page.addScriptTag({url:base+'/distribution-products.js'});
   await page.addScriptTag({url:base+'/manual-label.js'});await page.evaluate(()=>DBMTManualLabel.init());
+  const specField=page.locator('#lbl-use-spec-field'),spec=page.locator('#lbl-use-spec');
+  const specOptions=()=>spec.locator('option').evaluateAll(options=>options.map(o=>[o.value,o.textContent]));
+  assert(await specField.isHidden(),'A blank label has no use/spec choices');
   assert.equal(await page.locator('#lbl-workorder-select').count(),0);assert.equal(await page.locator('#lbl-product').getAttribute('readonly'),'');
   await page.locator('#manual-label-print').click();assert.match(await page.evaluate(()=>alerts.at(-1)),/등록된 제품/);
   await page.locator('#lbl-product').click();assert.equal(await page.locator('#tpp-kind-product').getAttribute('aria-pressed'),'true');
@@ -95,6 +98,15 @@ const server=http.createServer((req,res)=>{
   await page.locator('#lbl-preview-frame').evaluate(frame=>frame.contentWindow.DBMTLabelPrintReady);
   const code=await preview.locator('[data-barcode-kind=product]').first().getAttribute('data-barcode-value');assert.match(code,/^ML[A-Z0-9]+$/);
   assert.match(await preview.locator('.dbmt-label-body').innerText(),/구이용 · 7 mm/);
+  assert(await specField.isVisible());
+  assert.deepEqual(await specOptions(),[['구이용 · 7 mm','구이용 · 7 mm'],['','표시 안 함']]);
+  assert.equal(await spec.inputValue(),'구이용 · 7 mm','Single legacy useSpec remains the default');
+  await spec.selectOption('');
+  await preview.locator('.dl-use-spec').waitFor({state:'detached'});
+  await page.evaluate(()=>DBMTManualLabel.init());
+  assert.equal(await spec.inputValue(),'','Reopening the menu keeps an explicit omission');
+  await spec.selectOption('구이용 · 7 mm');
+  await preview.locator('.dl-spec-value').filter({hasText:'구이용 · 7 mm'}).waitFor();
   assert.equal(await page.locator('#lbl-manufacturer-choice').inputValue(),'default');
   assert.equal(await preview.locator('.dl-company-name').textContent(),'주식회사 동부엠티');
   const maker=page.locator('#lbl-manufacturer-choice');
@@ -104,6 +116,7 @@ const server=http.createServer((req,res)=>{
   const distribution={phone:'032-579-3920',address:'인천광역시 서해구 가좌로96번길 11',licenseno:'2014-0209300'};
   await maker.selectOption('dongbu_distribution');
   assert.equal(await page.locator('#lbl-product-id').inputValue(),'','Changing company clears the previous catalog identity');
+  assert(await specField.isHidden(),'Changing catalogs clears the previous product specification');
   assert(await page.locator('#lbl-preview-frame').isHidden());
   await page.evaluate(()=>DBMTManualLabel.openPicker());
   assert.deepEqual(await page.evaluate(()=>txnProductPickerRows.map(row=>row.id)),['dist-b','dist-lamb']);
@@ -118,6 +131,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await preview.locator('img[alt="HACCP"]').count(),0);
   assert.equal(await preview.locator('.dl-report-value').textContent(),'QA-DIST-REPORT');
   assert.doesNotMatch(await preview.locator('.dbmt-label-body').innerText(),/용도및스펙|구이용 · 7 mm/);
+  assert(await specField.isHidden(),'A product without a registered specification has no selector');
   assert.equal(await preview.locator('[data-barcode-kind=product]').first().getAttribute('data-barcode-value'),code);
   await page.evaluate(()=>{DBMTManualLabel.init();document.dispatchEvent(new CustomEvent('dbmt-company-master-changed'));});
   assert.equal(await maker.inputValue(),'dongbu_distribution','Reopening and master refresh preserve manufacturer selection');
@@ -236,6 +250,51 @@ const server=http.createServer((req,res)=>{
   }
   console.log('PASS: lamb/pork/beef notice rules in office and station, lamb preview/print and footer fit at both sizes');
   await maker.selectOption('default');
+  const special='수육 <3cm> & "절단"';
+  const master=await page.evaluate(second=>{
+    const item={...labelProducts[0],id:'p-spec',name:'가상 후지(작업)',useSpec:'제육',
+      useSpecs:[' 제육 ','',second,'제육',' '+second+' ']};
+    labelProducts.push(item);
+    const before=structuredClone(item);
+    DBMTManualLabel.selectProduct(item.id);
+    return before;
+  },special);
+  assert.deepEqual(await specOptions(),[['제육','제육'],[special,special],['','표시 안 함']]);
+  assert.equal(await spec.inputValue(),'제육');
+  await preview.locator('.dl-spec-value').filter({hasText:'제육'}).waitFor();
+  for(const [size,choice] of [['7x10',special],['10x10','']]){
+    await page.locator('#lbl-size').selectOption(size);
+    await spec.selectOption(choice);
+    await page.locator('#lbl-weight').fill('1.25');
+    await page.evaluate(()=>DBMTManualLabel.init());
+    assert.equal(await spec.inputValue(),choice,'Edits and re-opening preserve the chosen specification');
+    if(choice)await preview.locator('.dl-spec-value').filter({hasText:choice}).waitFor();
+    else await preview.locator('.dl-use-spec').waitFor({state:'detached'});
+    await page.locator('#lbl-preview-frame').evaluate(frame=>frame.contentWindow.DBMTLabelPrintReady);
+    const shown=await preview.locator('.dbmt-label-body').evaluate(node=>node.outerHTML);
+    if(choice){
+      assert.equal(await preview.locator('.dl-spec-value').textContent(),choice);
+      assert.match(shown,/&lt;3cm&gt; &amp;/);
+    }else assert.doesNotMatch(shown,/용도및스펙|제육|수육/);
+    const count=await page.evaluate(()=>__printRequests.length);
+    await page.locator('#manual-label-print').click();
+    await page.waitForFunction(n=>__printRequests.length===n+1&&!document.getElementById('manual-label-print').disabled,count);
+    assert.equal(await page.evaluate(()=>__printRequests.at(-1).artwork),shown,'Printed artwork matches '+size+' preview');
+    assert.equal(await spec.inputValue(),choice,'Printing preserves the draft');
+  }
+  assert.deepEqual(await page.evaluate(()=>labelProducts.find(p=>p.id==='p-spec')),master,'Manual choices never change the master record');
+  await page.evaluate(()=>DBMTManualLabel.selectProduct('p-b'));
+  assert.equal(await spec.inputValue(),'구이용 · 7 mm','An omitted spec must not carry over to another product');
+  await page.evaluate(()=>DBMTManualLabel.selectProduct('p-a'));
+  assert(await specField.isHidden());
+  await page.evaluate(()=>DBMTManualLabel.selectProduct('p-spec'));
+  await spec.selectOption(special);
+  await page.evaluate(()=>DBMTManualLabel.reset());
+  assert(await specField.isHidden());
+  await page.evaluate(()=>DBMTManualLabel.selectProduct('p-spec'));
+  assert.equal(await spec.inputValue(),'제육','Reset restores the first registered option');
+  await page.locator('#lbl-weight').fill('1');
+  console.log('PASS: 라벨출력 registered specs, explicit omission, escaped options, preview/print parity, reset and master isolation');
   await page.evaluate(()=>DBMTManualLabel.selectProduct('p-blend'));
   await page.locator('#lbl-size').selectOption('7x10');
   await page.locator('#lbl-lot').fill('803000000071');

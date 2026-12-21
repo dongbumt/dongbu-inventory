@@ -12,6 +12,24 @@
     const id=value('product-id');
     return catalogProducts().find(row=>String(row.id)===id&&row.isActive!==false)||null;
   }
+  function syncUseSpec(row){
+    const field=el('use-spec'),specs=row?DBMTLabelProducts.useSpecs(row):[];
+    const productKey=row?JSON.stringify([isDistributionCatalog(),String(row.id)]):'';
+    const optionsKey=JSON.stringify(specs);
+    if(field.dataset.productKey!==productKey||field.dataset.optionsKey!==optionsKey){
+      // An explicit empty choice belongs to this product, even after a catalog refresh.
+      const previous=field.dataset.productKey===productKey&&field.options.length?field.value:null;
+      field.dataset.productKey=productKey;
+      field.dataset.optionsKey=optionsKey;
+      field.replaceChildren(...specs.map(spec=>new Option(spec,spec)));
+      if(specs.length){
+        field.add(new Option('표시 안 함',''));
+        field.value=previous===null?specs[0]:specs.includes(previous)?previous:'';
+      }
+      el('use-spec-field').hidden=!specs.length;
+    }
+    return specs.includes(field.value)?field.value:'';
+  }
   function permitted(action='view'){
     return Boolean(global.DBMTAuth?.isPersonal()&&DBMTAuth.can('label',action));
   }
@@ -99,6 +117,7 @@
   function clear(){
     clearTimeout(state.timer);state.initialized=false;state.barcode='';state.previewKey='';state.manufacturerKind='default';
     document.getElementById('manual-label-form').reset();el('product-id').value='';el('product').value='';
+    syncUseSpec(null);
     clearTraceDraft();syncTraceFields('');
     el('product-meta').textContent='품목관리에서 등록한 제품을 선택하세요.';
     el('preview-frame').removeAttribute('srcdoc');
@@ -168,6 +187,7 @@
   function collect(){
     syncManufacturerChoice();
     const row=selectedProduct();
+    const useSpec=syncUseSpec(row);
     const species=slaughterhouseSpecies(row);
     syncTraceFields(species);
     if(!row||value('product')!==String(row.name||''))return null;
@@ -175,7 +195,7 @@
     const distribution=manufacturerKind()==='dongbu_distribution';
     return {...data,...(species?{slaughterhouseName:value('slaughterhouse')}:{}),
       itemno:distribution&&isMasterItemNo(data.itemno)?'':data.itemno,showHaccp:!distribution,
-      product:row.name,useSpec:row.useSpec||'',mfgdate:fmtLblDate(data.mfgdate),expdate:fmtLblDate(data.expdate),
+      product:row.name,useSpec,mfgdate:fmtLblDate(data.mfgdate),expdate:fmtLblDate(data.expdate),
       weight:DBMTLabelWeight.valid(data.weight)?Number(data.weight).toFixed(2):'',lotText:data.lot,
       productBarcode:state.barcode,crossFacilityNotice:labelCrossFacilityNoticeFromText(row.name,data.ingredients)};
   }
@@ -289,6 +309,7 @@
     updatePreview();
   });
   document.addEventListener('dbmt-company-master-changed',()=>{if(state.initialized)updatePreview();});
+  document.addEventListener('dbmt-product-catalog-changed',()=>{if(state.initialized&&!isDistributionCatalog())updatePreview();});
   document.addEventListener('dbmt-distribution-products-changed',()=>{if(state.initialized&&isDistributionCatalog())updatePreview();});
   let resizeTimer;global.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(document.getElementById('p-label').classList.contains('active'))updatePreview();},100);});
   global.DBMTManualLabel={init,reset,openPicker,pickerKey,selectProduct,updatePreview,print,applyPermissions,catalogProducts,isDistributionCatalog};
