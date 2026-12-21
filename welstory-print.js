@@ -39,26 +39,27 @@
     ];
     return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>삼성웰스토리 납품현황 - 동부엠티 ERP</title>
       <style>
-        @page{size:A4 landscape;margin:10mm}
+        @page{size:A4 landscape;margin:7mm}
         *{box-sizing:border-box}
-        body{margin:0;font:9pt/1.45 "Malgun Gothic","맑은 고딕",sans-serif;color:#222;background:white}
-        header{margin-bottom:3mm;break-inside:avoid;break-after:avoid}
-        h1{margin:0 0 1.5mm;font-size:16pt}
-        .company{float:right;margin-top:2mm;font-size:9pt;color:#555}
-        p{margin:0}
+        body{margin:0;font:9pt/1.2 "Malgun Gothic","맑은 고딕",sans-serif;color:#222;background:white}
+        header{display:flex;align-items:baseline;flex-wrap:wrap;gap:1mm 5mm;margin-bottom:2mm;break-inside:avoid;break-after:avoid}
+        h1{margin:0;font-size:14pt}
+        p{margin:0;font-size:8.5pt}
+        .company{margin-left:auto;color:#555}
         table{width:100%;border-collapse:collapse;table-layout:fixed}
         thead{display:table-header-group}
         tr{break-inside:avoid;page-break-inside:avoid}
-        th,td{border:0.2mm solid #aaa;padding:1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-        th{background:#eee}
+        th,td{border:0.2mm solid #aaa;padding:0.55mm 1mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+        th{background:#eee;padding-block:0.9mm}
         td{white-space:pre-line}
         .number,th:nth-child(n+5){text-align:right;font-variant-numeric:tabular-nums}
         small{display:block;color:#444;font-size:8pt}
         .ws-low-stock{color:#c62828;font-weight:700}
-        @media screen{body{max-width:277mm;margin:10mm auto;padding:0 2mm}}
+        @media screen{body{max-width:283mm;margin:7mm auto}}
       </style></head><body>
-      <header><span class="company">동부엠티 ERP</span><h1>삼성웰스토리 납품현황</h1>
-      <p>${escape([asOf && '기준일 ' + asOf, period, format.format(rows.length) + '개 스펙'].filter(Boolean).join(' · '))}</p></header>
+      <header><h1>삼성웰스토리 납품현황</h1>
+      <p>${escape([asOf && '기준일 ' + asOf, period, format.format(rows.length) + '개 스펙'].filter(Boolean).join(' · '))}</p>
+      <span class="company">동부엠티 ERP</span></header>
       <table><colgroup>${columns.map(([,width]) => '<col style="width:' + width + '%">').join('')}</colgroup>
       <thead><tr>${columns.map(([label]) => '<th scope="col">' + label + '</th>').join('')}</tr></thead>
       <tbody>${rows.map(renderRow).join('')}</tbody></table></body></html>`;
