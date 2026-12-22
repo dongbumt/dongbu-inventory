@@ -338,12 +338,20 @@
       body{width:280mm;height:192mm;color:#111;font:11pt/1.25 "Malgun Gothic",sans-serif}
       header{display:flex;align-items:baseline;justify-content:space-between;padding-bottom:3mm}
       h1,p{margin:0}h1{font-size:16pt}
-      table{width:100%;border-collapse:collapse;line-height:1.22}
+      table{width:100%;table-layout:fixed;border-collapse:collapse;line-height:1.22}
+      th:nth-child(1){width:27%}
+      th:nth-child(2){width:29%}
+      th:nth-child(3){width:13%}
+      th:nth-child(4){width:8%}
+      th:nth-child(5){width:8%}
+      th:nth-child(6){width:8%}
+      th:nth-child(7){width:7%}
       th,td{border:1px solid #999;padding:calc(max(0px,.65em - 5.5px) + var(--extra-gap,0px)) .38em}
       th{background:#eee;print-color-adjust:exact}
       .wsr-short{color:#c62828;font-weight:700;print-color-adjust:exact}
       th,td:nth-child(n+4){white-space:nowrap}
-      td{word-break:keep-all;overflow-wrap:anywhere}
+      td{vertical-align:top}
+      td:nth-child(-n+3){white-space:normal;word-break:normal;overflow-wrap:anywhere}
       td:nth-child(n+3){text-align:center}
       tr{break-inside:avoid}
     `;
