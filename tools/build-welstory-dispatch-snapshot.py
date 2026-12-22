@@ -9,7 +9,10 @@ def main():
     ap.add_argument('--report',type=Path,required=True); ap.add_argument('--excel',type=Path)
     ap.add_argument('--source',action='append',default=[],help='due YYYY-MM-DD,round 1 or 2,count,download path or empty for zero')
     ap.add_argument('--output',type=Path,required=True); ap.add_argument('--sku-map',type=Path)
+    ap.add_argument('--checkpoint',type=Path,help='new private manifest path; retain only after verified ERP readback')
     opt=ap.parse_args()
+    if opt.checkpoint and opt.checkpoint.resolve() == opt.output.resolve():
+        ap.error('--checkpoint and --output must differ')
     day=datetime.date.fromisoformat(opt.ship)
     stamp=datetime.datetime.fromisoformat(opt.observed)
     assert stamp.tzinfo is not None
@@ -38,12 +41,19 @@ def main():
         else: center,store,name,q,u,b,due=rr
         signature=(center,store,q,u,due)
         assoc[signature].add(name);inputs[signature+(name,)]+=1
+    evidence=[]
     for spec in opt.source:
         due,round_,count,path=spec.split(',',3); n=int(count); i=int(round_)
         assert (due,i) in expected and (due,i) not in seen
         seen.add((due,i))
-        if not n: assert not path;continue
-        w=openpyxl.load_workbook(io.BytesIO(Path(path).read_bytes()),data_only=True,read_only=True)
+        if n<0: raise ValueError('Negative source row count')
+        if not n:
+            assert not path
+            evidence.append(dict(due=due,round=i,count=0,sha256=None))
+            continue
+        source_bytes=Path(path).read_bytes()
+        evidence.append(dict(due=due,round=i,count=n,sha256=hashlib.sha256(source_bytes).hexdigest()))
+        w=openpyxl.load_workbook(io.BytesIO(source_bytes),data_only=True,read_only=True)
         rows=list(w.active.values)[2:]
         assert len(rows)==n
         for r in rows:
@@ -100,5 +110,20 @@ def main():
         if total is not None and summary: assert wb.active.cell(8+len(summary),8).value==total
     out=dict(day=opt.ship,observed=opt.observed,rows=list(grouped.values()),summary=summary,total=total,excel=xls,filename=opt.excel.name if opt.excel else None)
     opt.output.write_text(json.dumps(out,ensure_ascii=False),encoding='utf8')
+    if opt.checkpoint:
+        if not __debug__: raise RuntimeError('Publication proof requires full source validation')
+        import os
+        import tempfile
+        manifest=dict(day=opt.ship,observed=opt.observed,rows=list(grouped.values()),
+                      sources=sorted(evidence,key=lambda x:(x['due'],x['round'])))
+        fd,tmp=tempfile.mkstemp(dir=opt.checkpoint.parent,prefix='.dispatch-checkpoint-')
+        try:
+            with os.fdopen(fd,'w',encoding='utf8') as handle:
+                json.dump(manifest,handle,ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.link(tmp,opt.checkpoint)  # fail closed if this revision already exists
+        finally:
+            os.unlink(tmp)
     print(f"Validated {len(grouped)} outlet/center/item lines, {len(summary)} summary lines, {total} kg.")
 if __name__=='__main__':main()
