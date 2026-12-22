@@ -1,0 +1,48 @@
+name: Test Welstory dispatch baseline
+on:
+  push:
+    branches: ["codex/dispatch-baseline-registration"]
+  pull_request:
+    paths:
+      - "supabase/migrations/*welstory_dispatch*.sql"
+      - "tools/test-welstory-dispatch-baseline.sql"
+      - ".github/workflows/welstory-dispatch-baseline-test.yml"
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ci-only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run synthetic dispatch fixture
+        run: |
+          set -eu
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          create schema welstory_private;
+          create role anon;
+          create role authenticated;
+          create role service_role;
+          SQL
+          for file in \
+              supabase/migrations/20261215030525_welstory_dispatch_request.sql \
+              supabase/migrations/20261215035400_welstory_dispatch_morning_history.sql \
+              supabase/migrations/20261222234000_welstory_dispatch_baseline.sql \
+              tools/test-welstory-dispatch-baseline.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$file"
+          done
