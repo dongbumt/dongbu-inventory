@@ -6,3 +6,15 @@
 .wsr-table td:last-child{color:#64748b}
 .wsr-card .wc-lots{max-height:55vh}
 .wsr-card [data-wsr=lot-codes]{overflow-wrap:anywhere}
+
+/* Keep long outlet lists from redistributing the dispatch columns. */
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"]{table-layout:fixed;min-width:840px}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(1){width:27%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(2){width:29%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(3){width:13%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(4){width:8%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(5){width:8%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(6){width:8%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] th:nth-child(7){width:7%}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] td{vertical-align:top}
+.wsr-card .wsr-table table[aria-label="최신 출고 내역"] td:nth-child(-n+3){white-space:normal;word-break:normal;overflow-wrap:anywhere}
