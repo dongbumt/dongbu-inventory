@@ -97,9 +97,11 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
       window.confirm=()=>true;window.alert=s=>messages.push(s);const toast=s=>messages.push(s);
       const showPage=()=>initProdForm(),autoSetJobNo=()=>{},getProdEntryNote=e=>e.note,getProdJobType=e=>e.job_type;
       const getProdInputStockLabel=e=>e.product,normalizeSamsungMeta=()=>null,samsungMetaOptionKey=()=>'';
-      const refreshProdInputSamsungOptions=()=>{},refreshProdOutSamsungProducts=()=>{},getCommonProdInputOrigin=()=>'';
-      const updateProdOutputOriginField=(el,value)=>el.value=value,samsungVendorOptionsHtml=()=>'<option value="">선택 안 함</option>';
-      const updateProdOutputOriginsFromInputs=()=>{};
+      const refreshProdInputSamsungOptions=()=>{},refreshProdOutSamsungProducts=()=>{};
+      const samsungVendorOptionsHtml=()=>'<option value="">선택 안 함</option>';
+      ${source('normalizeOriginName')}
+      ${source('clearProdInputStockSelection')}
+      ${block('function getCommonProdInputOrigin()', 'function openProdOutputProductPicker(')}
       const getProdInputSamsungMeta=()=>null,normalizeStockLocation=v=>v||'가공장',parseAppNumber=v=>Number(v)||0;
       const getProdOutSamsungMeta=()=>null,getPrice=()=>0,nationalPartNameForCode=()=>'',normalizeLabelProductTaxType=v=>v||'면세';
       const labelProducts=[{id:'qa-product',name:'냉장돈등심'},{id:'qa-other',name:'수정 생산품',packunit:'EA',origin:'미국산'}];
@@ -131,17 +133,47 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     assert.match(await erp.locator('#prod-label-notice').textContent(),/라벨 분할된 생산품의 품목·중량·박스수는 직접 변경할 수 없습니다/);
     assert.match(await erp.locator('#prod-label-notice').textContent(),/이미 인쇄된 라벨과 재출력 내용은 유지/);
     const snapshot=structuredClone(entry);
-    Object.assign(snapshot.outputs[0],{stockRowId:'qa-snapshot-a',grade:'CH',packunit:'5KG',brand:'출력 당시 브랜드',factoryNo:'QA-01',productCode:'QA-ORIGINAL',stockLocation:'가공장'});
-    snapshot.outputs.push({...snapshot.outputs[0],stockRowId:'qa-snapshot-b',qty:5,boxCount:1,note:'분할 생산품'});
+    Object.assign(snapshot.outputs[0],{stockRowId:'qa-snapshot-a',origin:'미국산/국내산',grade:'CH',packunit:'5KG',brand:'출력 당시 브랜드',factoryNo:'QA-01',productCode:'QA-ORIGINAL',stockLocation:'가공장'});
+    snapshot.outputs.push({...snapshot.outputs[0],stockRowId:'qa-snapshot-b',origin:'국내산',qty:5,boxCount:1,note:'분할 생산품'});
     await erp.evaluate(record=>{userProdEntries=[record];openEditProdEntry(record.id);},snapshot);
+    await erp.evaluate(()=>{
+      selectProdInputStock(1,'수정 원료','RAW-A','미국산','',100,'입고',5000);
+      addProdInputRow();
+      selectProdInputStock(2,'추가 원료','RAW-B','국내산','',10,'입고',6000);
+    });
+    const origins=()=>erp.locator('[id^="prod-out-origin-"]').evaluateAll(fields=>fields.map(el=>el.value));
+    assert.deepEqual(await origins(),['미국산/국내산','국내산'],'Adding a different origin must preserve each printed output');
+    await erp.evaluate(()=>{addProdOutputRow();clearProdInputStockSelection(2);});
+    assert.deepEqual(await origins(),['미국산/국내산','국내산','미국산'],'Only a new output follows the common input origin');
+    await erp.evaluate(()=>selectProdInputStock(2,'추가 원료','RAW-B','국내산','',10,'입고',6000));
+    assert.deepEqual(await origins(),['미국산/국내산','국내산','']);
     await erp.locator('#prod-in-qty-1').fill('90');
+    await erp.locator('#prod-out-origin-1').fill(''); // Exercise the save fallback independently of the UI.
     await erp.evaluate(()=>saveProdEntry());await erp.waitForFunction(()=>modalIds.length===1);
     const inputCorrection=await erp.evaluate(()=>requests.at(-1).body);
     assert.equal(inputCorrection.p_entry.inputs[0].qty,90);
+    assert.deepEqual(inputCorrection.p_entry.inputs.map(row=>row.origin),['미국산','국내산']);
     for(let i=0;i<2;i++){
       const output=inputCorrection.p_entry.outputs[i],original=snapshot.outputs[i];
-      for(const key of ['stockRowId','grade','packunit','brand','factoryNo','productCode','stockLocation','qty','boxCount'])assert.equal(output[key],original[key],key+' must retain the printed snapshot while inputs change');
+      for(const key of ['stockRowId','origin','grade','packunit','brand','factoryNo','productCode','stockLocation','qty','boxCount'])assert.equal(output[key],original[key],key+' must retain the printed snapshot while inputs change');
+      const receipt=inputCorrection.p_transaction_rows.find(row=>row.type==='생산입고'&&row.stockRowId===original.stockRowId);
+      assert.equal(receipt.origin,original.origin);
     }
+    await erp.evaluate(()=>openEditProdEntry('prod_label_qa'));
+    assert.deepEqual(await origins(),['미국산/국내산','국내산']);
+    await erp.evaluate(record=>{
+      record.outputs[1].origin='';
+      userProdEntries=[record];userTransactions=[];transactions=[];openEditProdEntry(record.id);
+      selectProdInputStock(1,'교체 원료','RAW-D','호주산','',100,'입고',5000);
+    },snapshot);
+    assert.deepEqual(await origins(),['미국산/국내산',''],'Replacing the only input must also preserve a blank label origin');
+    await erp.evaluate(()=>saveProdEntry());
+    assert.deepEqual(await erp.evaluate(()=>requests.at(-1).body.p_transaction_rows.filter(row=>row.type==='생산입고').map(row=>row.origin)),['미국산/국내산','']);
+    await erp.evaluate(record=>{delete record._labelCompletion;userProdEntries=[record];openEditProdEntry(record.id);
+      selectProdInputStock(1,'일반 원료','RAW-C','호주산','',100,'입고',5000);
+    },snapshot);
+    assert.deepEqual(await origins(),['호주산','호주산'],'Ordinary production keeps automatic origin selection');
+    console.log('PASS: printed origins retained per stock row in editor, journal and receipts, normal automatic origin selection');
     await erp.evaluate(record=>{userProdEntries=[record];userTransactions=[];transactions=[];requests=[];modalIds=[];openEditProdEntry(record.id);},entry);
     assert.equal(await erp.locator('#prod-out-box-count-1').inputValue(),'2','Automatically counted outer boxes load into the ordinary production editor');
     for(const id of ['prod-date','prod-job-no','prod-note','prod-job-type','prod-in-product-1','prod-in-qty-1','prod-in-price-1','prod-out-product-1','prod-out-qty-1','prod-out-price-1','prod-output-add-btn']) assert(await erp.locator('#'+id).isEnabled(),id);
