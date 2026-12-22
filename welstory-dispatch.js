@@ -98,12 +98,11 @@
       const match=part.trim().match(/^(.+?)\s+([\d,]+(?:\.\d+)?)\s*(BOX|KG|PAC)$/i);
       if(!match){td.append(part);continue;}
       const [,center,qty,unit]=match;
-      const group=td.ownerDocument.createElement('span');
-      group.style.whiteSpace='nowrap';
+      // Let long outlet names wrap; only the quantity and its unit stay together.
       const amount=td.ownerDocument.createElement('strong');
       amount.textContent='('+qty+' '+unit+')';
-      group.append(center.replace(/\s+(\d+)$/,' $1번')+' ',amount);
-      td.append(group);
+      amount.style.whiteSpace='nowrap';
+      td.append(center.replace(/\s+(\d+)$/,' $1번')+' ',amount);
     }
   }
   function renderPack(td,value){
