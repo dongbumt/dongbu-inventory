@@ -213,7 +213,7 @@
           const li=document.createElement('li'), unit=units[x.unit]||x.unit;
           const qty=x.kind==='added'?'+'+number(x.after)+' '+unit:x.kind==='removed'?number(x.before)+' '+unit+' → 0':number(x.before)+' → '+number(x.after)+' '+unit;
           const weight=x.beforeBoxKg!==x.afterBoxKg&&x.kind==='changed'?' · 박스당 '+kg(x.beforeBoxKg)+' → '+kg(x.afterBoxKg):'';
-          li.append(badge(x.slot,kinds[x.kind]),' '+x.center+' · '+x.store+' / '+x.name+' '+qty+weight+(x.previousSlot<x.slot-1?' ('+slotTime(x.previousSlot)+' 이후 확인)':''));
+          li.append(badge(x.slot,kinds[x.kind]),' '+x.center+' · '+x.store+' / '+x.name+' '+qty+weight+(x.previousSlot==null && x.previousAt?' (새 기준 '+checkTime.format(new Date(x.previousAt))+' 이후 확인)':x.previousSlot!=null && x.previousSlot<x.slot-1?' ('+slotTime(x.previousSlot)+' 이후 확인)':''));
           ul.append(li);
         }
         group.append(ul);
@@ -226,7 +226,7 @@
   }
   function render(s){
     state.stock=null;
-    field('time').textContent='최종 확인 '+timestamp.format(new Date(s.checkedAt));
+    field('time').textContent='최종 확인 '+timestamp.format(new Date(s.checkedAt))+(s.baselineAt?' · 새 비교 기준 '+timestamp.format(new Date(s.baselineAt)):'');
     field('total').textContent='총중량 '+kg(s.totalKg);
     const marks=renderMorning(s.morning);
     const tracked=Boolean(s.morning?.rounds?.length);
