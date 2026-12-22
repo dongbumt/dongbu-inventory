@@ -466,7 +466,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261221spec1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261222cancel1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -4437,6 +4437,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           </div>
           <input type="hidden" id="wo-label-product-id">
           <div id="wo-extra-products" aria-label="추가 출력품목"></div>
+          <small id="wo-completed-notice" hidden>생산완료된 작업지시는 기본 생산품목·추가 출력품목 변경과 작업지시 삭제가 제한됩니다.</small>
           <div id="wo-product-specs"></div>
         </div>
         <div class="form-group" style="grid-column:1/-1;">
@@ -8845,6 +8846,12 @@ function confirmTxnProductPicker(){
   if(!selectedProduct || selectedProduct.isActive === false){ renderTxnProductPicker(true); return; }
   if(txnProductPickerTargetInput){
     const targetInput = txnProductPickerTargetInput;
+    if(['workorder-output','workorder-extra-output'].includes(targetInput.dataset?.pickerContext) &&
+       (targetInput.readOnly || targetInput.disabled)){
+      closeTxnProductPicker(false);
+      alert('생산완료된 작업지시의 품목은 변경할 수 없습니다.');
+      return;
+    }
     if(targetInput.dataset?.pickerContext === 'workorder-extra-output'){
       if(workOrderBlendRecipe(selectedProduct.name)&&!workOrderBlendRecipe()){
         alert('우민찌(지방15%) 라벨에는 한우지방 도축장이 필요합니다. 기본 생산품목에서 우민찌(지방15%)를 선택해주세요.');
@@ -9257,6 +9264,7 @@ function inventorySyncNotice(){
 
 // The active picker is shared by single/bulk outbound, transfers, production and work orders.
 function inventorySyncRefreshPicker(changed){
+  if(changed && activePageId()==='p-workorders') globalThis.DBMTWorkOrders?.refreshProductLocks?.();
   if(activePageId()==='p-transactions' && transactionListQueryActive && !inventoryRefreshPromise){
     updateTransactionSearchStatus();
   }
@@ -23711,7 +23719,7 @@ function openWorkOrderStockPicker(target){
 
 function openWorkOrderProductPicker(){
   const input = document.getElementById('wo-product');
-  if(input) openTxnProductPicker(document.getElementById('wo-label-product-id')?.value ? '' : input.value, input);
+  if(input && !input.readOnly) openTxnProductPicker(document.getElementById('wo-label-product-id')?.value ? '' : input.value, input);
 }
 
 function handleWorkOrderPickerKeydown(event,kind){
@@ -23826,6 +23834,7 @@ function setWorkOrderExtraProducts(ids,selections){
     return `<span class="wo-extra-product"><input type="hidden" value="${htmlEscape(id)}"><span>${htmlEscape(name)}</span><button type="button" aria-label="${htmlEscape(name)} 제외" title="출력품목에서 제외" onclick="this.closest('.wo-extra-product').remove(); renderWorkOrderSpecChoices(); refreshWorkOrderPreview()">×</button></span>`;
   }).join('');
   renderWorkOrderSpecChoices(selections);
+  globalThis.DBMTWorkOrders?.refreshProductLocks?.();
   window.DBMTWorkOrderOutputLots?.refresh();
 }
 
@@ -24251,6 +24260,7 @@ function editWorkOrder(id){
 
 async function deleteWorkOrder(id){
   if(workOrderSaving)return;
+  if(window.DBMTWorkOrders?.isCompleted?.(id)){alert('생산완료된 작업지시는 삭제할 수 없습니다. 연결된 생산일보를 확인해주세요.');return;}
   const row = workOrders.find(x => String(x.id) === String(id));
   if(!row) return;
   const version=window.DBMTWorkOrders?.versionFor(id);
@@ -24294,6 +24304,7 @@ function renderWorkOrders(){
   if(!wrap) return;
   if(!rows.length){
     wrap.innerHTML = '<div style="color:#aaa;text-align:center;padding:20px;">조건에 맞는 작업지시가 없습니다.</div>';
+    globalThis.DBMTWorkOrders?.refreshProductLocks?.();
     return;
   }
   wrap.innerHTML = `<table style="min-width:680px;">
@@ -24312,12 +24323,13 @@ function renderWorkOrders(){
           ${r._carryoverTo?'':`<button class="btn btn-secondary btn-sm" onclick="DBMTWorkPicks.open(${jsArg(r.id)})">${r.pdaWaiting?'PDA 대기':'PDA'}</button>
           <button class="btn btn-secondary btn-sm" title="작업지시 QR 출력" onclick="DBMTWorkPicks.qr(${jsArg(r.id)})">QR</button>`}
           <button class="btn btn-primary btn-sm" ${r.pdaWaiting?'disabled':''} onclick="selectLabelWorkOrder(${jsArg(r.id)})">라벨</button>
-          ${r._carryoverTo||r._carryoverFrom?'':`<button class="btn btn-danger btn-sm" onclick="deleteWorkOrder(${jsArg(r.id)})">삭제</button>`}
+          ${r._carryoverTo||r._carryoverFrom?'':`<button class="btn btn-danger btn-sm" data-delete-work-order onclick="deleteWorkOrder(${jsArg(r.id)})">삭제</button>`}
           ${r.pdaWaiting||r.sourceInputs?.some(i=>i._pdaPick)?'':window.DBMTWorkOrderCarryover?.buttonHtml(r)||''}
           </div>
         </td>
       </tr>`).join('')}</tbody>
   </table>`;
+  globalThis.DBMTWorkOrders?.refreshProductLocks?.();
 }
 
 function workOrderLabelData(row){
@@ -24417,7 +24429,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261221spec1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261222cancel1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 
@@ -25345,7 +25357,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="production-output-note.js?v=20261220prodnote2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>
-<script src="work-orders-sync.js?v=20261217opt1"></script>
+<script src="work-orders-sync.js?v=20261222completed1"></script>
 <script src="product-catalog-sync.js?v=20261217opt1"></script>
 <script src="vendor/qrcode-generator/qrcode.js"></script>
 <script src="work-order-picks.js?v=20261217"></script>

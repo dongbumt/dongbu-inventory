@@ -5,6 +5,7 @@
   const jobs=new Map(),selected=new Set(),specChoices=new Map();
   const productStorage='dbmt_label_output_products_v1';
   let productChoices=new Map(),pendingProduct='',productPage=0;
+  let cancellation=null,cancelRequest=null;
   let quickOptionsCache={};
   try{const saved=JSON.parse(localStorage.getItem(productStorage)||'[]');if(Array.isArray(saved))productChoices=new Map(saved.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&typeof e[1]==='string'));}catch(e){/* Optional station preference; printing does not depend on storage. */}
   const byId=id=>document.getElementById(id);
@@ -233,13 +234,59 @@
     byId('cancel-transfer-open').hidden=!completed;
     byId('cancel-transfer-open').disabled=state.loading||!completed||!!row?._carryoverTo;
     byId('complete-production-btn').hidden=!!completed;
-    byId('cancel-transfer-confirm').disabled=state.loading;
+    syncCancelApproval();
     document.querySelectorAll('#cancel-transfer-dialog [data-close]').forEach(b=>b.disabled=state.loading);
     document.querySelectorAll('#history-body button,#history-body input').forEach(el=>{if(state.loading)el.disabled=true;});
     document.querySelectorAll('#order-list button,#date-filter,#today-btn,#all-btn,#search-filter,#clear-search-btn').forEach(el=>el.disabled=state.loading);
   }
   function closeDialog(id){const d=byId(id);if(!d.open)return;d.close();if(lastFocus?.isConnected&&!lastFocus.hidden)lastFocus.focus();else byId('work-order-open').focus();}
   function openDialog(id){lastFocus=document.activeElement;byId(id).showModal();if(id==='history-dialog')fitHistoryPage();}
+  function syncCancelApproval(){
+    const id=byId('cancel-admin-id'),password=byId('cancel-admin-password');
+    const ready=!state.loading && cancellation && isCurrentCancellation(cancellation.workOrderId,cancellation.productionId);
+    id.disabled=password.disabled=!ready;
+    byId('cancel-transfer-confirm').disabled=!ready || !id.value.trim() || !/^\d{4}$/.test(password.value);
+  }
+  function clearCancellation(){
+    cancelRequest?.abort();
+    cancelRequest=cancellation=null;
+    byId('cancel-admin-id').value=byId('cancel-admin-password').value='';
+    byId('cancel-transfer-target').textContent='';
+    byId('cancel-transfer-outputs').replaceChildren();
+    byId('cancel-transfer-total').textContent='';
+    byId('cancel-transfer-details').hidden=true;
+    byId('cancel-transfer-error').textContent='';
+    syncCancelApproval();
+  }
+  async function openCancellation(){
+    const row=selectedOrder(),done=row&&completionFor(row.id);
+    if(state.loading || !done || !isCurrentCancellation(String(row.id),done.productionId))return;
+    clearCancellation();
+    const request=cancelRequest=new AbortController();
+    const dialog=byId('cancel-transfer-dialog'),target=byId('cancel-transfer-target');
+    target.textContent='연결된 생산일보를 확인하고 있습니다…';
+    openDialog('cancel-transfer-dialog');
+    try{
+      // The selected label product and work order can differ from the edited journal.
+      const data=await previewProductionCancellation(String(row.id),done.productionId,request.signal);
+      if(request.signal.aborted || !dialog.open)return;
+      const formatKg=value=>value.toLocaleString('ko-KR',{maximumFractionDigits:6})+' KG';
+      const total=data.outputs.reduce((sum,item)=>sum+item.qty,0);
+      target.textContent=`작업일 ${data.date} · 작업번호 ${data.jobNo}`;
+      byId('cancel-transfer-outputs').innerHTML=data.outputs.map(item=>{
+        const info=[item.lot&&`이력번호 ${item.lot}`,item.boxCount!=null&&`${item.boxCount}박스`].filter(Boolean).join(' · ');
+        return `<tr><td>${html(item.product)}${info?`<small>${html(info)}</small>`:''}</td><td>${formatKg(item.qty)}</td></tr>`;
+      }).join('');
+      byId('cancel-transfer-total').textContent=formatKg(total);
+      byId('cancel-transfer-details').hidden=false;
+      cancellation=data;
+      syncCancelApproval();
+    }catch(error){
+      if(request.signal.aborted || !dialog.open)return;
+      target.textContent='생산일보 확인 실패';
+      byId('cancel-transfer-error').textContent=`${error.message} 돌아가서 새로고침 후 다시 확인해주세요.`;
+    }
+  }
   function estimatedHistoryPageSize(){
     const mobile=window.innerWidth<=570;
     // Reserve space for the heading, pager and footer. Wrapped content is checked after rendering.
@@ -360,7 +407,29 @@
       <dialog id="number-dialog" class="touch-dialog number-dialog"><h2 id="number-title"></h2><input id="number-input" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="라벨 숫자 입력"><div id="number-keys">${['7','8','9','4','5','6','1','2','3','.','0','⌫'].map(k=>button(k,`data-number="${k}"`)).join('')}</div><p id="number-error" role="alert"></p><footer>${button('취소','data-close="number-dialog"')}${button('적용','id="number-apply" class="dark"')}</footer></dialog>
       <dialog id="scale-dialog" class="touch-dialog"><h2>저울 연결</h2><p>A&amp;D FG-150KAL · COM2 / 2400 / 7E1</p><p>SM을 종료한 뒤 연결을 누르고 <b>COM2</b>를 선택하세요. 브라우저를 다시 열면 연결 버튼으로 재연결하세요.</p><p>저울 표시값을 그대로 사용합니다. 용기무게는 저울에서 설정하고, 첫 출력 전 표시 중량과 일치하는지 확인하세요.</p><p id="scale-dialog-status" role="status"></p><footer>${button('연결','id="scale-connect"')}${button('연결 해제','id="scale-disconnect"')}${button('닫기','data-close="scale-dialog"')}</footer></dialog>`);
     document.body.insertAdjacentHTML('beforeend',`<dialog id="work-order-dialog" class="touch-dialog work-order-dialog" aria-labelledby="work-order-title"><h2 id="work-order-title">작업지시 선택</h2><p>작업을 누르면 전환됩니다. 검색하거나 닫기만 하면 현재 작업은 유지됩니다.</p><div id="work-order-content"></div><footer>${button('현재 작업 유지 · 닫기','data-close="work-order-dialog"')}</footer></dialog>
-      <dialog id="cancel-transfer-dialog" class="touch-dialog" aria-labelledby="cancel-transfer-title"><h2 id="cancel-transfer-title">생산일보 전송을 취소할까요?</h2><p id="cancel-transfer-target"></p><ul><li>연결된 생산일보를 삭제하고 원료·생산품 재고 반영과 부자재 사용을 함께 취소합니다.</li><li>사무실에서 해당 생산일보에 추가·수정한 내용도 취소됩니다. 재전송 시 출력이력 기준으로 새 생산일보를 만듭니다.</li><li>기존 라벨 출력이력은 유지됩니다. 잘못 출력한 외포장 이력은 재출력 목록에서 삭제한 뒤 다시 출력하세요.</li><li>출고·재투입·이동 또는 다른 작업지시에 연결된 생산품은 먼저 연결 내역을 정리해야 합니다.</li></ul><p id="cancel-transfer-error" role="alert"></p><footer>${button('돌아가기','data-close="cancel-transfer-dialog"')}${button('생산일보 삭제 · 전송 취소','id="cancel-transfer-confirm" class="dark"')}</footer></dialog>`);
+      <dialog id="cancel-transfer-dialog" class="touch-dialog" aria-labelledby="cancel-transfer-title">
+        <h2 id="cancel-transfer-title">생산일보 전송을 취소할까요?</h2>
+        <p id="cancel-transfer-target" role="status"></p>
+        <div id="cancel-transfer-details" hidden>
+          <table aria-label="취소할 생산일보의 생산품">
+            <thead><tr><th scope="col">생산품명</th><th scope="col">생산 중량</th></tr></thead>
+            <tbody id="cancel-transfer-outputs"></tbody>
+            <tfoot><tr><th scope="row">합계</th><td id="cancel-transfer-total"></td></tr></tfoot>
+          </table>
+          <ul>
+            <li>위 생산일보와 사무실에서 수정한 내용을 삭제하고 원료·생산품 재고 반영 및 부자재 사용을 취소합니다.</li>
+            <li>라벨 출력이력은 유지됩니다. 재전송 전에 잘못된 외포장 이력을 삭제하고 다시 출력하세요.</li>
+            <li>출고·재투입·이동 또는 다른 작업지시에 연결된 생산품은 먼저 연결 내역을 정리하세요.</li>
+          </ul>
+          <h3>ERP 시스템 관리자 승인</h3>
+          <div class="cancel-admin-fields">
+            <label>관리자 아이디<input id="cancel-admin-id" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" disabled required></label>
+            <label>비밀번호<input id="cancel-admin-password" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="숫자 4자리" autocomplete="off" disabled required></label>
+          </div>
+        </div>
+        <p id="cancel-transfer-error" role="alert"></p>
+        <footer>${button('돌아가기','data-close="cancel-transfer-dialog" autofocus')}${button('생산일보 삭제 · 전송 취소','id="cancel-transfer-confirm" class="dark" disabled')}</footer>
+      </dialog>`);
     byId('work-order-content').append(left);
     document.body.insertAdjacentHTML('beforeend',`<dialog id="product-dialog" class="touch-dialog product-dialog" aria-labelledby="product-dialog-title"><h2 id="product-dialog-title">생산품목 / 스펙 변경</h2><p id="product-message" role="status"></p><div class="product-search"><input id="product-search" type="search" placeholder="품목명 검색" aria-label="생산품목명 검색">${button('지움','id="product-search-clear"')}</div>${button('작업지시 기본품목','id="product-default"')}<div id="product-list"></div><nav class="history-pager">${button('이전','id="product-prev"')}<span id="product-page"></span>${button('다음','id="product-next"')}</nav><p id="product-selection-detail"></p><footer>${button('닫기','data-close="product-dialog"')}${button('출력목록에 추가','id="product-membership"')}${button('다음 출력부터 적용','id="product-apply" class="dark"')}</footer></dialog>
       <dialog id="product-totals-dialog" class="touch-dialog history-dialog" aria-labelledby="product-totals-title"><h2 id="product-totals-title">품목별 외포장 생산현황</h2><p id="product-totals-summary"></p><div id="product-totals-list"></div><footer>${button('닫기','data-close="product-totals-dialog"')}</footer></dialog>`);
@@ -395,16 +464,18 @@
     byId('work-order-dialog').addEventListener('keydown',e=>{
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeDialog('work-order-dialog');}
     });
-    byId('cancel-transfer-open').onclick=()=>{
-      const row=selectedOrder(),done=row&&completionFor(row.id);if(state.loading||!done)return;
-      const dialog=byId('cancel-transfer-dialog');dialog.dataset.workOrderId=String(row.id);dialog.dataset.productionId=done.productionId;
-      byId('cancel-transfer-target').textContent=`${row.title||row.product} · ${done.date||''} #${done.jobNo||''} 생산일보`;
-      byId('cancel-transfer-error').textContent='';openDialog('cancel-transfer-dialog');
-    };
+    byId('cancel-transfer-open').onclick=openCancellation;
+    byId('cancel-admin-id').oninput=byId('cancel-admin-password').oninput=syncCancelApproval;
+    byId('cancel-transfer-dialog').addEventListener('close',e=>{if(!e.target.open)clearCancellation();});
+    window.addEventListener('pagehide',()=>{byId('cancel-transfer-dialog').close();clearCancellation();});
     byId('cancel-transfer-dialog').addEventListener('cancel',e=>{if(state.loading)e.preventDefault();});
     byId('cancel-transfer-confirm').onclick=async()=>{
-      const dialog=byId('cancel-transfer-dialog');
-      if(await cancelProductionTransfer(dialog.dataset.workOrderId,dialog.dataset.productionId))closeDialog('cancel-transfer-dialog');
+      syncCancelApproval();
+      if(byId('cancel-transfer-confirm').disabled || !byId('cancel-transfer-dialog').open)return;
+      const pending=cancelProductionTransfer(cancellation,byId('cancel-admin-id').value.trim(),byId('cancel-admin-password').value);
+      byId('cancel-admin-id').value=byId('cancel-admin-password').value='';
+      cancellation=null;
+      if(await pending)closeDialog('cancel-transfer-dialog');
       else byId('cancel-transfer-error').textContent=byId('status').textContent;
     };
     byId('inner-print-btn').onclick=()=>printSelectedLabels('inner');byId('inner-preview-btn').onclick=()=>previewSelectedLabel('inner');

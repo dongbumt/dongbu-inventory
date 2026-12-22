@@ -22,6 +22,7 @@ const server=http.createServer((req,res)=>{
       const fail=message=>route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({code:'P0001',message})});
       if(name==='dbmt_label_print_get_data')result={appData:{workOrders:[],labelProducts:[],labelPrintLogs:[]},completions:[]};
       else if(name==='dbmt_label_print_get_company_master')result={};
+      else if(name==='dbmt_work_pick_print'&&body.p_action==='list')result={jobs:[]};
       else if(name==='dbmt_label_weight_search'){
         const rows=body.p_query?[...packages.values()].filter(p=>p.state==='in_stock'&&p.location===body.p_location&&(p.printCode.endsWith(body.p_query)||p.code===body.p_query)&&(!body.p_product||p.product.includes(body.p_product))):[];
         result={ok:true,locations:['가공장','물류창고'],rows:rows.slice(body.p_offset,body.p_offset+50),count:rows.length};
@@ -76,7 +77,9 @@ const server=http.createServer((req,res)=>{
     assert(await page.locator('#lws-search-button').isEnabled(),'A definite stale rejection releases the failed request');stale=false;
     await search(encode(firstCode));assert.equal(await page.locator('#lws-rows [data-select]').count(),0,'Retired parent is absent from current stock search');
     assert.deepEqual(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('dbmt_label_weight_pending_'))),[]);
-    assert.deepEqual(errors,[]);assert(requests.every(r=>r.name.startsWith('dbmt_label_weight_')||['dbmt_label_print_get_data','dbmt_label_print_get_company_master'].includes(r.name)));
+    assert.deepEqual(errors,[]);assert(requests.every(r=>r.name.startsWith('dbmt_label_weight_')||
+      (r.name==='dbmt_work_pick_print'&&r.body.p_action==='list')||
+      ['dbmt_label_print_get_data','dbmt_label_print_get_company_master'].includes(r.name)));
     console.log('PASS: real label station, stock suffix popup/explicit selection, weights, nested split, lost response/reload/idempotency, leaf-only actual label printing, stale recovery and 320/390/768/1366px');
     await page.locator('#lws-close').click();
     const erp=await context.newPage();erp.setDefaultTimeout(15000);erp.on('pageerror',e=>errors.push(e.message));erp.on('dialog',d=>d.accept());

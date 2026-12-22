@@ -44,7 +44,7 @@ const server=http.createServer(async(req,res)=>{
       await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
       await page.addScriptTag({content:`
         let workOrders=[],workOrderPendingSave=null,workOrderSaving=false;window.workOrderEditVersion=null;
-        const labelProducts=[];let sequence=0;window.messages=[];window.failures=[];
+        const labelProducts=[],DBMTLabelProducts={useSpecs:()=>[]};let sequence=0;window.messages=[];window.failures=[];
         const toast=v=>messages.push(v),getSupabasePassword=()=>window.qaToken,localDateString=()=> '2026-10-19';
         window.qaToken='fixture';window.DBMTAuth={isPersonal:()=>!!window.qaToken,can:()=>true};
         window.alert=v=>failures.push(v);window.confirm=()=>true;
@@ -86,6 +86,27 @@ const server=http.createServer(async(req,res)=>{
     await b.evaluate(()=>saveWorkOrder());assert.equal(rows.length,2,'Another PC saving a stale list must retain the first PC row');
     await a.evaluate(()=>DBMTWorkOrders.refresh());
     const id=rows.find(r=>r.product==='PC A 생산물').id;
+    // Completion may arrive through inventory sync while the work-order version stays the same.
+    await a.evaluate(id=>{
+      editWorkOrder(id);
+      setWorkOrderExtraProducts(['qa-extra']);
+      userProdEntries=[{_labelCompletion:{workOrderId:id}}];
+      DBMTWorkOrders.refreshProductLocks();
+    },id);
+    assert.equal(await a.locator('#wo-product').isEditable(),false);
+    assert.equal(await a.locator('#wo-title').isEditable(),true);
+    assert.equal(await a.locator('#wo-completed-notice').isVisible(),true);
+    assert.equal(await a.locator('#wo-product ~ button:disabled,#wo-extra-products button:disabled').count(),3);
+    assert.equal(await a.locator('[data-delete-work-order]:disabled').count(),1);
+    const priorWrites=writes.length;
+    await a.evaluate(id=>deleteWorkOrder(id),id);
+    assert.equal(writes.length,priorWrites);
+    assert.match(await a.evaluate(()=>failures.at(-1)),/생산완료/);
+    await a.evaluate(()=>{userProdEntries=[];DBMTWorkOrders.refreshProductLocks();});
+    assert.equal(await a.locator('#wo-product').isEditable(),true);
+    assert.equal(await a.locator('#wo-product ~ button:disabled,#wo-extra-products button:disabled,[data-delete-work-order]:disabled').count(),0);
+    assert.equal(await a.locator('#wo-completed-notice').isVisible(),false);
+    console.log('PASS: completed work order product lock, extra outputs, delete guard and cancellation');
     await a.evaluate(id=>editWorkOrder(id),id);await b.evaluate(id=>editWorkOrder(id),id);
     await a.locator('#wo-title').fill('A가 수정');await a.evaluate(()=>saveWorkOrder());
     await b.locator('#wo-title').fill('B가 수정 중');const edited=await b.evaluate(()=>workOrderDraftSignature());

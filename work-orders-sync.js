@@ -12,6 +12,34 @@
     const el=document.getElementById('wo-sync-status');
     if(el) el.textContent=message;
   }
+  // For users with access to the journal, reflect completions and cancellations
+  // as inventory sync arrives. The server checks all writes independently.
+  function completedIds(){
+    const ids=new Set();
+    if(typeof userProdEntries!=='undefined'){
+      for(const entry of userProdEntries){
+        const id=entry._labelCompletion?.workOrderId;
+        if(id && !entry.deleted_at && !entry.deletedAt) ids.add(String(id));
+      }
+    }
+    return ids;
+  }
+  function isCompleted(id){return completedIds().has(String(id));}
+  function refreshProductLocks(){
+    const ids=completedIds();
+    const locked=ids.has(document.getElementById('wo-edit-id')?.value);
+    const notice=document.getElementById('wo-completed-notice');
+    if(notice)notice.hidden=!locked;
+    const product=document.getElementById('wo-product');
+    if(product)product.readOnly=locked;
+    for(const button of document.querySelectorAll('#wo-product ~ button, #wo-extra-products button')){
+      button.disabled=locked;
+    }
+    for(const button of document.querySelectorAll('#wo-list-wrap [data-delete-work-order]')){
+      button.disabled=ids.has(button.closest('[data-work-order-id]').dataset.workOrderId);
+      button.title=button.disabled?'생산완료된 작업지시는 삭제할 수 없습니다.':'';
+    }
+  }
   function refreshVisible(){
     clearTimeout(timer);
     if(visible())void refresh();
@@ -123,7 +151,8 @@
   function carry(args){return mutate('dbmt_erp_carry_work_order',args);}
   function cancelCarry(id,version){return mutate('dbmt_erp_cancel_work_order_carryover',{p_id:id,p_expected_version:version},true);}
   function versionFor(id){return ready&&Object.prototype.hasOwnProperty.call(versions,String(id))?versions[String(id)]:null;}
-  global.DBMTWorkOrders={start,stop,refresh,write,versionFor,isReady:()=>ready,getCarryState,carry,cancelCarry};
+  global.DBMTWorkOrders={start,stop,refresh,write,versionFor,isReady:()=>ready,getCarryState,carry,cancelCarry,
+    isCompleted,refreshProductLocks};
   for(const name of ['focus','online','dbmt-sync-active'])global.addEventListener(name,refreshVisible);
   document.addEventListener('visibilitychange',refreshVisible);
 })(window);

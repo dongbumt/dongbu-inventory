@@ -393,7 +393,7 @@
       .topbar, .shell { display: none; }
     }
   </style>
-  <link rel="stylesheet" href="label-touch.css?v=20261221spec1">
+  <link rel="stylesheet" href="label-touch.css?v=20261222cancel1">
   <link rel="stylesheet" href="label-lot-ui.css?v=20261029lots1">
 </head>
 <body>
@@ -975,21 +975,42 @@
       } finally { setLoading(false); }
     }
 
-    async function cancelProductionTransfer(workOrderId, productionId){
+    function isCurrentCancellation(workOrderId, productionId){
+      const row=selectedOrder();
+      return !!state.pin && !!row && !row._carryoverTo && String(row.id)===workOrderId &&
+        !!productionId && completionFor(workOrderId)?.productionId===productionId;
+    }
+
+    async function previewProductionCancellation(workOrderId, productionId, signal){
+      const data=await sbRpc('dbmt_label_cancel_preview',{
+        p_pin:state.pin,p_work_order_id:workOrderId,p_production_id:productionId
+      },{signal});
+      if(data?.ok!==true || data.workOrderId!==workOrderId || data.productionId!==productionId ||
+         !isCurrentCancellation(workOrderId,productionId) || typeof data.version!=='string' || !data.version.trim() ||
+         !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || typeof data.jobNo!=='string' || !data.jobNo.trim() ||
+         !Array.isArray(data.outputs) || !data.outputs.length || data.outputs.some(output=>
+           typeof output?.product!=='string' || !output.product.trim() || !Number.isFinite(output.qty) || output.qty<=0)){
+        throw new Error(data?.message || '취소할 생산일보의 작업일·작업번호·생산품명·중량을 확인할 수 없습니다.');
+      }
+      return data;
+    }
+
+    async function cancelProductionTransfer({workOrderId,productionId,version}, loginId, loginPassword){
       if(state.loading) return false;
-      const completed = completionFor(workOrderId);
-      if(!state.pin || String(state.selectedId)!==String(workOrderId) || !completed || completed.productionId!==productionId){
+      if(!isCurrentCancellation(workOrderId,productionId) || !version || !loginId || !/^\d{4}$/.test(loginPassword)){
         setStatus('전송 상태가 변경되었습니다. 새로고침 후 다시 확인해주세요.', 'warn');
         return false;
       }
       setLoading(true);
-      setStatus('전송 취소 및 연결된 재고 반영 취소 중...', 'warn');
+      setStatus('관리자 승인 및 생산일보 전송 취소 처리 중…', 'warn');
       try {
-        const result = await sbRpc('dbmt_label_cancel_production', {
-          p_pin:state.pin,p_work_order_id:String(workOrderId),p_production_id:productionId
+        const result = await sbRpc('dbmt_label_cancel_production_approved', {
+          p_pin:state.pin,p_work_order_id:workOrderId,p_production_id:productionId,
+          p_version:version,p_login_id:loginId,p_login_password:loginPassword
         });
-        const cancelled = result?.completions?.find(item=>String(item.workOrderId)===String(workOrderId));
-        if(result?.ok!==true || !Array.isArray(result.completions) || cancelled?.productionId!==productionId || cancelled.deleted!==true){
+        const matches = Array.isArray(result?.completions) ? result.completions.filter(item=>String(item?.workOrderId)===workOrderId) : [];
+        if(result?.ok!==true || result.productionId!==productionId || matches.length!==1 ||
+           matches[0].productionId!==productionId || matches[0].deleted!==true || !isCurrentCancellation(workOrderId,productionId)){
           throw new Error(result?.message || '서버의 전송 취소 상태를 확인하지 못했습니다.');
         }
         state.completions=result.completions;
@@ -997,8 +1018,9 @@
         setStatus('전송 취소 완료. 생산일보와 연결된 원료·생산품 재고 및 부자재 사용을 취소했습니다. 출력이력은 유지되며 수정 후 재전송할 수 있습니다.', 'ok');
         return true;
       } catch(err){
-        // Never unlock optimistically. Retry targets this exact journal generation.
-        setStatus(`전송 취소 확인 실패: ${err.message || err} (새로고침으로 상태를 확인하거나 다시 시도하세요.)`, 'err');
+        // Keep printing locked if the response is ambiguous, even after a lost connection.
+        const message=String(err.message || err).replaceAll(loginPassword,'****');
+        setStatus(`전송 취소 확인 실패: ${message} 돌아가서 새로고침 후 다시 확인해주세요.`, 'err');
         return false;
       } finally { setLoading(false); }
     }
@@ -1675,7 +1697,7 @@
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>
-  <script src="label-touch.js?v=20261221spec1"></script>
+  <script src="label-touch.js?v=20261222cancel1"></script>
   <link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-split.js?v=20261201locations"></script>
