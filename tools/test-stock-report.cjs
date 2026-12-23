@@ -191,6 +191,35 @@ async function testLogic(){
   repack.userTransactions.splice(1,1);repack.invalidateStockMap();
   assert.equal(bucket(repack.getStockMap(),made.product).stockBoxes,4);
   assert.equal(sum(repack.getStockMap()),20,'Repacking must not add KG');
+  const merge={...repackBase,date:'2026-09-02',type:'재고조정',weight:0,boxCount:-3,
+    _labelWeightSplitId:'qa_merge',_labelWeightMergeId:'qa_merge',_labelWeightMergedLabelId:'qa_new',stockArrivalDate:''};
+  repack.userTransactions.unshift(merge);repack.invalidateStockMap();
+  assert.equal(bucket(repack.getStockMap(),made.product).stockBoxes,1,'Split then merge even when the merge arrives first');
+  assert.equal(sum(repack.getStockMap()),20);
+  assert.equal(repack.boxCountDisplay(-3,'-',merge),'-3');
+  assert.equal(repack.boxCountDisplay(-3,'-',{...merge,_labelWeightMergeId:''}),'-');
+  assert.equal(repack.boxCountDisplay(-3,'-',{...merge,type:'입고'}),'-');
+  const arrival=harness();
+  const atDepot={...repackBase,stockLocation:'물류창고'};
+  const move={...repackBase,type:'재고이동',fromLocation:'가공장',toLocation:'물류창고',stockUnitPrice:6000};
+  arrival.userTransactions=[
+    {...repackBase,date:'2026-09-01',type:'생산입고',weight:40,boxCount:4},
+    {...move,date:'2026-09-02',weight:10,boxCount:1},
+    {...move,date:'2026-09-03',weight:30,boxCount:3},
+    {...merge,...atDepot,date:'2026-09-04',boxCount:-2,stockArrivalDate:'2026-09-03'},
+    {...atDepot,date:'2026-09-05',type:'출고',weight:30,boxCount:1,stockUnitPrice:6000,_pdaLabelId:'qa_new'}
+  ];
+  const balances=date=>Object.values(arrival.getStockMap(date)).filter(row=>row.stock>0)
+    .map(row=>[row.stockArrivalDate,row.stock,row.stockBoxes]).sort();
+  assert.deepEqual(balances('2026-09-04'),[['2026-09-02',10,1],['2026-09-03',30,1]]);
+  assert.deepEqual(balances('2026-09-05'),[['2026-09-02',10,1]],'Merged PDA label ships only its own arrival');
+  arrival.userTransactions.splice(-1,1,
+    {...atDepot,date:'2026-09-05',type:'재고조정',weight:0,boxCount:1,stockArrivalDate:'2026-09-03',
+      _labelWeightSplitId:'qa_resplit',_labelWeightChildIds:['qa_child1','qa_child2']},
+    {...atDepot,date:'2026-09-06',type:'재고이동',fromLocation:'물류창고',toLocation:'가공장',weight:15,boxCount:1,
+      stockUnitPrice:6000,_pdaLabelId:'qa_child1'});
+  arrival.invalidateStockMap();
+  assert.deepEqual(balances('2026-09-06'),[['2026-09-02',10,1],['2026-09-03',15,1],['2026-09-06',15,1]]);
   console.log('PASS: cutoff, inclusive dates, production, transfers, adjustments, cost/LOT buckets, cache isolation, filters, permissions, CSV, stale guards');
 }
 

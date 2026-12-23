@@ -43,6 +43,13 @@ const raw=M.product(ctx,{...filters,productId:'raw'});assert.equal(raw.closing.w
 assert.equal(M.product(ctx,{...filters,from:'2026-11-02',productId:'raw'}).opening.boxes,10,'box baseline restores known count');
 assert.equal(M.date('2026-13-01'),'');assert.equal(M.date('2026-02-30'),'');assert.equal(M.date('2026/1/2'),'2026-01-02');
 assert.equal(M.boxes(''),null);assert.equal(M.boxes(0),0);assert.equal(M.boxes(-1),null);
+const mergedCtx=M.prepare({...snapshot,transactions:[tx[3],t('merge','재고조정','생산품',0,-1,100,{
+  stockRowId:'finished',labelProductId:'out-a',packunit:'5KG',_labelWeightSplitId:'qa_merge',_labelWeightMergeId:'qa_merge'
+})]});
+const merged=M.product(mergedCtx,{...filters,productId:'out-a'});
+assert.deepEqual(merged.closing,{weight:8,boxes:1});
+assert.equal(merged.outgoing.boxes,1);assert.equal(merged.outgoing.weight,0);
+assert.equal(merged.rows.find(row=>row.id==='merge').kind,'조정출');
 assert.equal(M.prepare({...snapshot,transactions:[...tx,tx[0]]}).transactions.length,tx.length,'posting id deduplication');
 assert.equal(M.productFor({product:'원료',origin:'미국산',packunit:'5KG'},ctx).id,'raw','unique registered item keeps historical packing');
 assert.equal(M.productFor({product:'생산품',origin:'미국산',packunit:'5KG'},ctx),null,'packing must not merge distinct brands');

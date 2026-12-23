@@ -6,8 +6,8 @@
 <title>동부엠티 ERP 시스템</title>
 <link rel="icon" type="image/x-icon" href="assets/company-erp.ico">
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261221receiptedit1"></script>
-<script src="ledger-model.js?v=20261201locations"></script>
+<script src="stock-ledger.js?v=20261223merge1"></script>
+<script src="ledger-model.js?v=20261223merge1"></script>
 <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
 <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
 <script src="pda-transaction-summary.js?v=20261221pdamove1"></script>
@@ -466,7 +466,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261222cancel1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261223merge1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -4562,7 +4562,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
      라벨 출력
 ══════════════════════════════════════════ -->
 <div class="tab-panel" id="p-label">
-  <div class="label-weight-toolbar"><button id="label-weight-open" type="button" class="btn btn-secondary label-weight-launch"><img src="vendor/lucide/scissors.svg" alt="">중량분할</button></div>
+  <div class="label-weight-toolbar">
+    <button id="label-weight-open" type="button" class="btn btn-secondary label-weight-launch"><img src="vendor/lucide/scissors.svg" alt="">중량분할</button>
+    <button id="label-merge-open" type="button" class="btn btn-secondary label-weight-launch" disabled>중량합치기</button>
+  </div>
   <div class="manual-label-grid">
     <div class="card">
       <div class="card-title"><div class="ct-bar" style="background:#646c74;"></div>🏷️ 라벨 내용 입력</div>
@@ -10532,8 +10535,8 @@ function parseOptionalBoxCount(value){
   const count = Number(value);
   return Number.isSafeInteger(count) && count >= 0 ? count : NaN;
 }
-function boxCountDisplay(value, missing='-'){
-  const count = parseOptionalBoxCount(value);
+function boxCountDisplay(value, missing='-', txn){
+  const count = (txn && globalThis.DBMTStockLedger?.labelMergeDelta?.(txn)) || parseOptionalBoxCount(value);
   return count === null || Number.isNaN(count) ? missing : count.toLocaleString('ko-KR');
 }
 function totalRecordedBoxes(rows){
@@ -12368,7 +12371,7 @@ function renderTransactions(){
     <td class="txn-col-type"><span class="badge badge-${badgeClass}" style="${t.type==='생산입고'?'opacity:0.8;font-size:9px;':''}">${type}</span></td>
     <td class="txn-col-trader">${trader}</td><td class="txn-col-product">${product}${t.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(t.packunit)}</span>`:''}</td><td class="txn-col-brand">${brand}</td><td class="txn-col-origin">${origin}${storage?` <span style="font-size:10px;color:#2980b9;border:1px solid #d6eaf8;border-radius:4px;padding:1px 5px;">${storage}</span>`:''}${location?` <span style="font-size:10px;color:#6c3483;border:1px solid #eadcf8;border-radius:4px;padding:1px 5px;">${location}</span>`:''}</td>
     <td class="txn-col-lot">${lot}${productionDate?`<small>생산 ${htmlEscape(productionDate)}</small>`:''}</td>
-    <td class="txn-col-boxes">${isBoxBaseline ? `${boxCountDisplay(t.boxCountAfter)} <small>기준</small>` : boxCountDisplay(t.boxCount)}</td>
+    <td class="txn-col-boxes">${isBoxBaseline ? `${boxCountDisplay(t.boxCountAfter)} <small>기준</small>` : boxCountDisplay(t.boxCount,'-',t)}</td>
     <td class="txn-col-weight">${weight.toFixed(2)}</td>
     <td class="txn-col-price">
       ${pendingCost ? '미확정' : t._isUser
@@ -17254,7 +17257,7 @@ function downloadCSV(rows,filename){
 }
 function exportTransactionsCSV(){
   const header=['날짜','구분','거래처','품목명','원산지','보관','이력번호','중량(KG)','박스수','단가','금액','비고'];
-  const rows=transactionDisplayRows([...transactions].sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')))).map(t=>[t.date,t.type,t.trader||'',t.product,t.origin||'',t.storage||'',t.lot||'',t.weight,t.type==='박스기준'?boxCountDisplay(t.boxCountAfter,''):boxCountDisplay(t.boxCount,''),t.price||'',t.amount||'',DBMTPdaTransactionSummary.note(t)]);
+  const rows=transactionDisplayRows([...transactions].sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')))).map(t=>[t.date,t.type,t.trader||'',t.product,t.origin||'',t.storage||'',t.lot||'',t.weight,t.type==='박스기준'?boxCountDisplay(t.boxCountAfter,''):boxCountDisplay(t.boxCount,'',t),t.price||'',t.amount||'',DBMTPdaTransactionSummary.note(t)]);
   downloadCSV([header,...rows],'원료수불부_거래내역.csv');
 }
 
@@ -17332,7 +17335,7 @@ function printFilteredTransactions(){
       <td>${htmlEscape(originInfo || '-')}</td>
       <td class="mono">${htmlEscape(t.lot || '-')}</td>
       <td class="numeric">${parseAppNumber(t.weight).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
-      <td class="numeric">${t.type==='박스기준' ? `${boxCountDisplay(t.boxCountAfter)} (기준)` : boxCountDisplay(t.boxCount)}</td>
+      <td class="numeric">${t.type==='박스기준' ? `${boxCountDisplay(t.boxCountAfter)} (기준)` : boxCountDisplay(t.boxCount,'-',t)}</td>
       <td class="numeric">${parseAppNumber(t.price) ? parseAppNumber(t.price).toLocaleString('ko-KR',{maximumFractionDigits:2}) : '-'}</td>
       <td class="numeric">${parseAppNumber(t.amount) ? Math.round(parseAppNumber(t.amount)).toLocaleString('ko-KR') : '-'}</td>
       <td>${htmlEscape(DBMTPdaTransactionSummary.note(t) || '-')}</td>
@@ -24429,7 +24432,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261222cancel1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261223merge1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 
@@ -25365,8 +25368,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>
 <script src="manual-label.js?v=20261221spec1"></script>
-<link rel="stylesheet" href="styles/label-weight-split.css?v=20261113split1">
-<script src="label-weight-split.js?v=20261201locations"></script>
+<link rel="stylesheet" href="styles/label-weight-split.css?v=20261223merge1">
+<script src="label-weight-merge.js?v=20261223merge1"></script>
+<script src="label-weight-split.js?v=20261223merge1"></script>
 <script src="document-request-detail.js?v=20261026delivery1"></script>
 <script src="outbound-price-save.js?v=20261028save1"></script>
 <script src="bulk-transfer-save.js?v=20261221negative1"></script>

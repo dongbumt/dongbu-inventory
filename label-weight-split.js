@@ -93,17 +93,20 @@
       weight:kg(log.labelWeight),mfgdate:String(row.mfgdate||'').replaceAll('-','.'),expdate:String(row.expdate||'').replaceAll('-','.'),
       lotText:row.lot||log.lot||'',ingredients:row.ingredients||`${inferLabelMeatType(row.product,'')} 100%`});
   }
+  async function printLogs(logs){
+    if(logs.some(log=>!['7x10','10x10'].includes(log.sizeKey||log.workOrderSnapshot?.labelSize||'7x10')))throw Error('라벨 출력 크기를 확인해주세요.');
+    for(const sizeKey of ['7x10','10x10']){
+      const group=logs.filter(log=>(log.sizeKey||log.workOrderSnapshot?.labelSize||'7x10')===sizeKey);
+      if(group.length)await DBMTLabelPrint.printHidden({labelsHtml:group.map(log=>`<section class="print-label">${body(log)}</section>`).join(''),sizeKey});
+    }
+  }
   async function print(id){
     if(s.printing||s.saving||!writable())return;
     const epoch=s.epoch,key=authKey();s.printing=true;sync();
     try{
       const data=await request('dbmt_label_weight_history',{...auth(),p_request_id:id});if(!current(epoch,key))return;
       const logs=data.rows?.[0]?.labels||[];if(!logs.length)throw Error('현재 재고로 남아 있는 분할 라벨이 없습니다. 다시 조회해주세요.');
-      if(logs.some(log=>!['7x10','10x10'].includes(log.sizeKey||log.workOrderSnapshot?.labelSize||'7x10')))throw Error('라벨 출력 크기를 확인해주세요.');
-      for(const sizeKey of ['7x10','10x10']){
-        const group=logs.filter(log=>(log.sizeKey||log.workOrderSnapshot?.labelSize||'7x10')===sizeKey);
-        if(group.length)await DBMTLabelPrint.printHidden({labelsHtml:group.map(log=>`<section class="print-label">${body(log)}</section>`).join(''),sizeKey});
-      }
+      await printLogs(logs);
       message(`${logs.length}장 인쇄 요청 · 실제 출력 여부를 확인해주세요.`);
     }catch(error){if(current(epoch,key))message(error.message||String(error),true);}
     finally{if(current(epoch,key)){s.printing=false;sync();}}
@@ -119,6 +122,7 @@
     finally{if(current(epoch,key)){s.busy=false;sync();}}
   }
   function applyPermissions(){
+    merge?.applyPermissions();
     const launcher=document.getElementById('label-weight-open');if(launcher)launcher.disabled=!readable();
     if(el('dialog').open&&s.identity!==authKey()){
       s.epoch++;s.busy=false;s.saving=false;s.printing=false;s.selected=null;s.last=null;s.rows=[];
@@ -166,6 +170,7 @@
   el('close').addEventListener('click',()=>{if(!s.saving&&!s.printing)el('dialog').close();});
   el('dialog').addEventListener('cancel',event=>{if(s.saving||s.printing)event.preventDefault();});
   el('dialog').addEventListener('close',()=>{s.epoch++;s.busy=false;s.opener?.isConnected&&s.opener.focus();});
+  const merge=global.DBMTLabelWeightMerge?.init({auth,authKey,readable,writable,request,applyPosting,printLogs,kg,esc,cents});
   global.DBMTLabelWeightSplit={open,applyPermissions,configure(value){options=value;applyPermissions();}};
   document.getElementById('label-weight-open')?.addEventListener('click',open);applyPermissions();
 })(window);

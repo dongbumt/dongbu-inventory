@@ -86,7 +86,11 @@ function movements(ctx){
       rows.push({...base,id:t.id+':from',kind:'이동출',direction:-1,location:locationName(t.fromLocation)||base.location,name:t.toLocation?`${locationName(t.toLocation)}로 이동`:'재고 이동'});
       rows.push({...base,id:t.id+':to',kind:'이동입',direction:1,location:locationName(t.toLocation)||'가공장',name:`${locationName(t.fromLocation)||base.location}에서 이동`});
     }else if(t.type==='박스기준')rows.push({...base,kind:'박스기준',direction:0,weight:0,boxes:null,amount:0,note:[base.note,`실사 ${t.boxCountAfter??'—'} BOX`].filter(Boolean).join(' / ')});
-    else if(t.type==='재고조정')rows.push({...base,kind:number(t.weight)<0?'조정출':'조정입',direction:number(t.weight)<0?-1:1});
+    else if(t.type==='재고조정'){
+      const merge=root.DBMTStockLedger?.labelMergeDelta?.(t)||0;
+      const outgoing=merge<0 || number(t.weight)<0;
+      rows.push({...base,boxes:merge?-merge:base.boxes,kind:outgoing?'조정출':'조정입',direction:outgoing?-1:1});
+    }
     else if(t.type==='사용'||t._isProdUse)rows.push({...base,kind:'생출',direction:-1});
     else if(t.type==='생산입고'||t._isProdOut)rows.push({...base,kind:'생입',direction:1});
     else if(['입고','출고'].includes(t.type))rows.push({...base,kind:t.type,direction:t.type==='입고'?1:-1,weight:number(t.weight),amount:amount(t)});

@@ -3,10 +3,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),origin='https://workspace-tabs.test';
 
-async function loadErp(page){
+async function loadErp(page,serveStatic){
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url());
     if(req.method()!=='GET'||url.origin!==origin)return route.abort();
+    if(serveStatic)return serveStatic(route,url);
     const file=path.resolve(root,url.pathname.slice(1)||'index.html');
     return file.startsWith(root+path.sep)&&fs.existsSync(file)?route.fulfill({path:file}):route.abort();
   });

@@ -245,7 +245,7 @@ function allocateArrivals(groups, before, bucket, txn, day, selected){
       }
     }
   }else{
-    const count=parseOptionalBoxCount(txn.boxCount);
+    const count=labelMergeDelta(txn)||parseOptionalBoxCount(txn.boxCount);
     // Split only this aggregate's share of a posting. If the old allocation
     // crosses different receipt identities its per-source boxes can be unknown.
     const knownDelta=before.stockBoxes!==null && bucket.stockBoxes!==null;
@@ -289,6 +289,14 @@ function parseOptionalBoxCount(value){
   if(value === null || value === undefined || String(value).trim() === '') return null;
   const count = Number(value);
   return Number.isSafeInteger(count) && count >= 0 ? count : NaN;
+}
+
+// Only protected label mergers carry signed box counts. Other transactions
+// still require a non-negative count and derive direction from the movement.
+function labelMergeDelta(t){
+  return t?.type==='재고조정' && Number(t.weight)===0 && t._labelWeightSplitId &&
+    t._labelWeightSplitId===t._labelWeightMergeId && /^-[1-9][0-9]?$/.test(String(t.boxCount))
+    ? Number(t.boxCount) : 0;
 }
 
 // 박스수가 없거나 0인 출고·재고조정은 중량만 바꾼다. 미기록 박스수는 그대로 둔다.
@@ -477,6 +485,7 @@ function calculate(transactions, options={}){
         return a.postingOrder-b.postingOrder||a.idx-b.idx;
       }
       if(Boolean(a.t._labelWeightSplitId)!==Boolean(b.t._labelWeightSplitId))return a.t._labelWeightSplitId?-1:1;
+      if(a.t._labelWeightSplitId && Boolean(labelMergeDelta(a.t))!==Boolean(labelMergeDelta(b.t)))return labelMergeDelta(a.t)?1:-1;
       return a.idx-b.idx;
     });
 
@@ -587,7 +596,10 @@ function calculate(transactions, options={}){
       applyBucketProductMeta(bucket, t);
       bucket.total_adjust += weight;
       bucket.stock += weight;
-      if(!isWeightOnlyMovement(t)){
+      const mergeDelta=labelMergeDelta(t);
+      if(mergeDelta){
+        applyStockBoxes(bucket,-mergeDelta,-1);
+      }else if(!isWeightOnlyMovement(t)){
         applyStockBoxes(bucket, t.boxCount, weight >= 0 ? 1 : -1);
       }
       if(!bucket.source) bucket.source = '재고조정';
@@ -752,6 +764,11 @@ function calculate(transactions, options={}){
       if(arrivingAt || isReceipt(t))packagesAt.set(id,{stockRowId,location:arrivingAt || stockLocation,date:arrivingAt ? day : ''});
       else if(t.type==='출고' || t.type==='사용')packagesAt.delete(id);
     }
+    if(t.type==='재고조정' && t._labelWeightSplitId && stockRowId && selection!==undefined){
+      const children=labelMergeDelta(t) ? [t._labelWeightMergedLabelId] :
+        (Array.isArray(t._labelWeightChildIds) ? t._labelWeightChildIds : []);
+      for(const id of children)if(id)packagesAt.set('label:'+id,{stockRowId,location:stockLocation,date:selection});
+    }
   });
   const productionOrigins = new Map();
   const editedReceipts = new Map();
@@ -856,5 +873,5 @@ function summarize(items){
     totalAmount:items.reduce((sum,row)=>sum+Math.round((Number(row.stock)||0)*(Number(row.price)||0)),0)
   };
 }
-root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey, selectedArrival, inputStockKey});
+root.DBMTStockLedger = Object.freeze({calculate, rows, filterRows, summarize, receiptKey, arrivalKey, selectedArrival, inputStockKey, labelMergeDelta});
 })(globalThis);
