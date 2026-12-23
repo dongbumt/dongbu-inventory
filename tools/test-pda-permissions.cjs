@@ -29,7 +29,7 @@ const server=http.createServer((req,res)=>{
     await context.addInitScript(()=>{
       sessionStorage.setItem('dbmt_erp_user_session_token','qa-token');
       const catalog=[['transactions','거래내역'],['stock','재고현황'],['pda','PDA 입출고'],['distribution_products','동부축산유통 품목관리'],
-        ['welstory_management','삼성웰스토리'],['access_control','사용자·권한'],['cold_storage_request','냉동창고 요청'],
+        ['welstory_management','삼성웰스토리'],['welstory_weight','삼성웰스토리 실중량조정'],['access_control','사용자·권한'],['cold_storage_request','냉동창고 요청'],
         ['document_check','서류체크'],['trace_integration','이력연계'],['driver_attendance','배송기사근태'],
         ['mobile_admin','모바일 관리자'],['import','엑셀 가져오기']].map(([menuCode,menuName])=>({menuCode,menuName}));
       const fields=['canView','canCreate','canUpdate','canDelete','canClose','canApiSend','canAdmin'];
@@ -60,7 +60,7 @@ const server=http.createServer((req,res)=>{
     const grid=page.locator('.m02-permission-table');
     assert.deepEqual(await grid.locator('th').allTextContents(),['메뉴','조회','등록','수정','삭제','API전송','관리']);
     assert.equal(await grid.locator('[data-action="close"],[data-all-action="close"]').count(),0);
-    const special={apiSend:['cold_storage_request','document_check','trace_integration'],
+    const special={apiSend:['welstory_weight','cold_storage_request','document_check','trace_integration'],
       admin:['access_control','driver_attendance','mobile_admin','import']};
     for(const [action,menus] of Object.entries(special)){
       const enabled=grid.locator(`[data-action="${action}"]:enabled`);
@@ -74,6 +74,9 @@ const server=http.createServer((req,res)=>{
     const welstory=page.locator('tr[data-menu-code="welstory_management"]');
     for(const action of ['view','update'])assert(await welstory.locator(`[data-action="${action}"]`).isEnabled());
     for(const action of ['create','delete','apiSend','admin'])assert(await welstory.locator(`[data-action="${action}"]`).isDisabled());
+    const adjustment=page.locator('tr[data-menu-code="welstory_weight"]');
+    for(const action of ['view','create','update','delete','apiSend'])assert(await adjustment.locator(`[data-action="${action}"]`).isEnabled());
+    assert(await adjustment.locator('[data-action="admin"]').isDisabled());
     const pda=page.locator('tr[data-menu-code="pda"]');
     assert.match(await pda.textContent(),/PDA 입출고/);
     for(const action of ['view','create'])assert(await pda.locator(`[data-action="${action}"]`).isEnabled());
@@ -131,6 +134,8 @@ const server=http.createServer((req,res)=>{
     assert(await welstoryGroup.isHidden());
     assert.equal(await page.evaluate(()=>DBMTAuth.canOpenPage('p-welstory-deliveries')),false);
     await switchPermissions([{menuCode:'welstory_management',canView:true}]);
+    assert(await page.locator('#nav-welstory-weight').isHidden());
+    assert.equal(await page.evaluate(()=>DBMTAuth.canOpenPage('p-welstory-weight')),false);
     assert(await page.locator('#nav-welstory-management').isVisible());
     assert.equal(await page.locator('.tab-panel.active').getAttribute('id'),'p-welstory-management');
     assert.match(await welstoryGroup.locator('#nav-welstory-management').innerText(), /거래처,품목 재고/);

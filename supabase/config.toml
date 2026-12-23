@@ -15,3 +15,7 @@ verify_jwt = false
 [functions.driver-place-lookup]
 # The function checks the ERP personal session and attendance-view permission.
 verify_jwt = false
+
+[functions.welstory-weight]
+# Personal ERP sessions and per-action permissions are checked in handler.ts.
+verify_jwt = false

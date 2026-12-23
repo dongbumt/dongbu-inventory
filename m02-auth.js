@@ -11,6 +11,7 @@
     apiSend:{
       cold_storage_request:'냉동창고 요청 팩스 발송',
       document_check:'서류 요청 이메일·팩스 발송',
+      welstory_weight:'실중량조정 메일 발송 (조회·등록·수정 권한 필요)',
       trace_integration:'국내산 묶음번호 등록·이력제 신고 전송'
     },
     admin:{
@@ -58,6 +59,7 @@
     'nav-welstory-deliveries':'welstory_management',
     'nav-welstory-catalog':'welstory_management',
     'nav-welstory-dispatch':'welstory_management',
+    'nav-welstory-weight':'welstory_weight',
     'nav-invoice':'invoice',
     'nav-incheck':'inbound_inspection',
     'nav-shiplog':'shipment_log',
@@ -349,6 +351,7 @@
     window.DBMTWelstoryDeliveries?.applyPermissions();
     window.DBMTWelstoryCatalog?.applyPermissions();
     window.DBMTWelstoryDispatch?.applyPermissions();
+    window.DBMTWelstoryWeight?.applyPermissions();
     window.DBMTWelstoryNotes?.permissionChanged();
     if(window.DBMTProductCatalog) window.DBMTProductCatalog.applyPermissions();
     if(window.DBMTExpenseStores) window.DBMTExpenseStores.applyPermissions();
@@ -781,7 +784,8 @@
         pda:['view','create'],
         distribution_products:['view','create','update','delete'],
         management_profit:['view','update'],
-        welstory_management:['view','update']
+        welstory_management:['view','update'],
+        welstory_weight:['view','create','update','delete','apiSend']
       }[row.menuCode];
       const special=SPECIAL_PERMISSIONS[action];
       const unsupported=special ? !Object.hasOwn(special,row.menuCode) : supported && !supported.includes(action);

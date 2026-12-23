@@ -1,0 +1,85 @@
+:host {
+  --text: #243748;
+  --muted: #5a6877;
+  --border: #dce2e9;
+  --primary: #287fb6;
+  display: block;
+  min-width: 0;
+  font: 13px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  color: var(--text);
+}
+*, *::before, *::after {box-sizing: border-box}
+[hidden] {display: none !important}
+button, input, select {font: inherit; color: inherit}
+button {cursor: pointer}
+h2, h3, h4, p {margin: 0}
+.weight-menu {scroll-margin-top: 100px}
+.weight-view-tabs {align-items: center; flex-wrap: wrap}
+.weight-view-tabs h2 {font-size: 17px; margin-right: auto; letter-spacing: -.04em}
+.weight-menu .weight-view-tabs button[aria-pressed=true], .btn.primary {
+  color: white;
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.btn, .row-actions button {
+  padding: 7px 13px;
+  border: 1px solid #ced6df;
+  background: white;
+  color: #324961;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.btn.small, .row-actions button {font-size: 12px; padding: 5px 10px}
+button:hover:enabled {filter: brightness(.965)}
+.row-actions button.danger {color:#a13226}
+:focus-visible {outline: 2px solid #2474a8; outline-offset: 2px}
+.card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 18px 20px;
+  box-shadow: 0 2px 6px #0000000a;
+  background: #fff;
+}
+.section-header {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px}
+.section-header, .card > .card-title {margin-bottom: 14px}
+.card-title {display: flex; gap: 8px; align-items: flex-start}
+.title-bar {width: 4px; height: 17px; background: #627382; margin-top: 3px; border-radius: 2px}
+.card-title h3 {font-size: 15px}
+.card-title p {color: var(--muted); font-size: 12px; margin-top: 4px}
+.form-grid {display: grid; gap: 12px}
+.form-grid label {display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600}
+.form-grid input, .form-grid select {
+  min-width: 0;
+  height: 36px;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 7px 9px;
+  border: 1px solid #d2dce6;
+  border-radius: 6px;
+  background: white;
+}
+.button-row, .row-actions {display: flex; flex-wrap: wrap; align-items: center; gap: 7px}
+.weight-menu .table-wrap + .button-row {margin-top: 12px}
+.row-actions {gap:5px}
+.table-wrap {border: 1px solid var(--border); border-radius: 6px; overflow: auto}
+.table-wrap table {border-collapse: collapse; width: 100%; font-size: 13px}
+.table-wrap th {background: #f3f5f7; text-align: left; position: sticky; top: 0; font-size: 12px; white-space: nowrap}
+.table-wrap th, .table-wrap td {padding: 9px 10px; border-bottom: 1px solid var(--border)}
+.table-wrap td {font-variant-numeric: tabular-nums}
+.table-wrap tbody tr:last-child td {border-bottom: none}
+.table-wrap tbody tr:hover {background: #f8fafb}
+.table-wrap .num {text-align: right}
+.product-cell {display: flex; flex-direction: column; overflow-wrap: anywhere; gap: 3px}
+.product-cell small {color: var(--muted); font-size: 12px}
+.empty-state {display: flex; flex-direction: column; align-items: center; gap: 5px; border: 1px dashed var(--border); background:#fafafa; padding: 28px; color: var(--muted)}
+.alert {display: flex; gap: 10px; align-items: baseline; padding: 12px 14px; border-radius: 6px}
+.alert strong {flex-shrink: 0}
+.alert.error {border:1px solid #dfc8c5; background:#fffafa; color:#933529}
+@media (max-width: 630px) {
+  .weight-view-tabs h2 {width: 100%}
+  .weight-menu .weight-view-tabs button {flex: 1; font-size: 12px; white-space: nowrap; padding: 9px 4px}
+  .card {padding: 12px}
+  .weight-menu .weight-toolbar label {flex-wrap: wrap}
+  .form-grid input, .form-grid select {font-size: 14px}
+}

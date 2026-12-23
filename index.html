@@ -456,6 +456,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-welstory-deliveries',this)" id="nav-welstory-deliveries">🚚 삼성 납품내역</div>
       <div class="nav-tab" onclick="showPage('p-welstory-catalog',this)" id="nav-welstory-catalog">📋 납품품목정보</div>
       <div class="nav-tab" onclick="showPage('p-welstory-dispatch',this)" id="nav-welstory-dispatch">📋 출고요청서</div>
+      <div class="nav-tab" onclick="showPage('p-welstory-weight',this)" id="nav-welstory-weight">⚖️ 실중량조정</div>
     </div>
   </div>
 
@@ -628,6 +629,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <div class="tab-panel" id="p-welstory-deliveries"></div>
 <div class="tab-panel" id="p-welstory-catalog"></div>
 <div class="tab-panel" id="p-welstory-dispatch"></div>
+<div class="tab-panel" id="p-welstory-weight"></div>
 
 <div class="tab-panel" id="p-product-specs">
   <div class="card">
@@ -5992,6 +5994,7 @@ function renderPageById(id, reason='menu'){
   let asyncTask = null;
   try{
     if(id==='p-daily-production') asyncTask=DBMTDailyProduction.open(reason);
+    else if(id==='p-welstory-weight') asyncTask=DBMTWelstoryWeight.open();
     else if(id==='p-operating-profit'||id==='p-cost-allocation') asyncTask=DBMTManagementAllocation.open(id,reason);
     else if(id?.startsWith('p-profit-')) asyncTask=DBMTManagementProfit.open(id,reason);
     else if(reason==='resume') asyncTask=resumeWorkspacePage(id);
@@ -25353,6 +25356,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-catalog.js?v=20261222proddate1"></script>
 <script src="welstory-dispatch-stock.js?v=20261221stock1"></script>
 <script src="welstory-dispatch.js?v=20261223morningfirst1"></script>
+<script src="welstory-weight.js?v=20261223weight1"></script>
 <script src="welstory-delivery-model.js?v=20261204weekend"></script>
 <script src="welstory-deliveries.js?v=20261204weekend"></script>
 <script src="expense-stores.js?v=20261216store1"></script>
@@ -25387,7 +25391,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="daily-production.js?v=20261219day1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
-<script src="m02-auth.js?v=20261219day1"></script>
+<script src="m02-auth.js?v=20261223weight1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-production.css?v=20261222sheet1">
