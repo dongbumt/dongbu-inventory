@@ -198,7 +198,6 @@
       tags[e.kind]=e.slot;byName.set(k,tags);
     }
     for(const round of [...rounds].reverse()){
-      if(round.slot===first.slot)continue;
       const rows=bySlot.get(round.slot)||[];
       if(!rows.length)continue;
       shown++;
