@@ -77,7 +77,11 @@ def main():
             name=next(iter(options)); inputs[sig+(name,)]-=1
             key=hashlib.sha256(json.dumps([r[3],gate,sid,str(r[7]),r[8],u],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
             box=labels[name][u]
-            x=grouped.setdefault(key,dict(key=key,name=name,itemCode=item_code,center=center,store=store,unit=u,qty=0,boxKg=box));x['qty']+=qty
+            # The private weight editor needs SRM codes and the verified arrival
+            # day. Keep the existing grouping key and public summary unchanged.
+            x=grouped.setdefault(key,dict(key=key,name=name,itemCode=item_code,center=center,store=store,
+                centerCode=str(r[3] or '').strip(),siteCode=sid,due=due,unit=u,qty=0,boxKg=box))
+            x['qty']+=qty
     assert seen==expected and not any(inputs.values()), (seen,expected)
     summary=[dict(name=r[0],allocations=r[1],pack=r[2],qty=r[3],unit=r[4],boxKg=r[5],kg=r[6]) for r in d['out']]
     converted=[x['kg'] for x in summary]; total=None if any(x is None for x in converted) else sum(converted)

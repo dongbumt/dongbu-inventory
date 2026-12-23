@@ -3,6 +3,7 @@ import {
   weightAdjustmentLabel,
   weightCcSummary,
   weightCenters,
+  weightKg,
   weightUnit,
   type WeightInput,
   type WeightItem,
@@ -33,6 +34,7 @@ export function WeightBatchEditor({
     groups.find((g) => g.id === groupId) ??
     groups.find((g) => currentMaster && sameWeightRecipients(g.master, currentMaster));
   const date = commonWeightDate(input.items);
+  const imported = input.items.find((i) => i.dispatchShipDate);
   const included = new Set(input.items.map((i) => i.masterId));
   const available = group?.masters.filter((m) => !included.has(m.id)) ?? [];
   const capacity = 100 - input.items.filter((i) => !isEmptyWeightItem(i)).length;
@@ -50,7 +52,8 @@ export function WeightBatchEditor({
     }
   }
   return (
-    <div className="weight-batch-editor">
+    <div className={imported ? "weight-batch-editor weight-imported" : "weight-batch-editor"}>
+      {!imported && <>
       <div className="weight-batch-controls">
         <label>
           공통 입고일 (모든 품목에 적용)
@@ -159,9 +162,15 @@ export function WeightBatchEditor({
           {error}
         </p>
       )}
+      </>}
       <div className="weight-batch-summary">
-        <strong>한 메일에 담긴 품목 · {input.items.filter((i) => i.masterId).length}건</strong>
-        <span>품목별 중량을 입력한 뒤 아래 메일 미리보기를 확인하세요.</span>
+        {imported ? <>
+          <strong>출고일 {imported.dispatchShipDate} · 입고일 {date}</strong>
+          <span>실중량 입력 {input.items.filter((i) => i.actual !== null).length} / {input.items.length}건 · Enter로 다음 품목 이동</span>
+        </> : <>
+          <strong>한 메일에 담긴 품목 · {input.items.filter((i) => i.masterId).length}건</strong>
+          <span>품목별 중량을 입력한 뒤 아래 메일 미리보기를 확인하세요.</span>
+        </>}
       </div>
       <div className="table-wrap weight-batch-table">
         <table>
@@ -201,13 +210,19 @@ export function WeightBatchEditor({
                   </div>
                 </td>
                 <td>
-                  <WeightKgInput
+                  {imported ? <strong>{weightKg(i.ordered)}</strong> : <WeightKgInput
                     label={`${n + 1}번 품목 발주량`}
                     value={i.ordered}
                     onChange={(ordered) => changeItem(n, { ordered })}
-                  />
+                  />}
                 </td>
-                <td>
+                <td onKeyDown={(e) => {
+                  if (imported && e.key === "Enter") {
+                    e.preventDefault();
+                    const next = e.currentTarget.closest("tr")?.nextElementSibling;
+                    next?.querySelector<HTMLInputElement>("input[type=number]")?.focus();
+                  }
+                }}>
                   <WeightKgInput
                     label={`${n + 1}번 품목 실중량`}
                     value={i.actual}
@@ -215,19 +230,19 @@ export function WeightBatchEditor({
                   />
                 </td>
                 <td>
-                  <input
+                  {imported ? weightUnit(i) : <input
                     aria-label={`${n + 1}번 품목 단위`}
                     maxLength={12}
                     value={weightUnit(i)}
                     onChange={(e) => changeItem(n, { unit: e.target.value.toUpperCase() })}
-                  />
+                  />}
                 </td>
                 <td>{weightAdjustmentLabel(i)}</td>
                 <td>
                   <div className="row-actions">
-                    <button type="button" disabled={disabled} onClick={() => onInspect(n)}>
+                    {!imported && <button type="button" disabled={disabled} onClick={() => onInspect(n)}>
                       상세 입력
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       aria-label={`${n + 1}번 품목 빼기`}

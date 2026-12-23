@@ -12,6 +12,7 @@
     const canEdit=auth.can('welstory_weight','create') && auth.can('welstory_weight','update');
     return {
       token,user:auth.auditIdentity().userId,canEdit,
+      canImport:canEdit && auth.can('welstory_management','view'),
       canSend:canEdit && auth.can('welstory_weight','apiSend'),
       canDelete:canEdit && auth.can('welstory_weight','delete')
     };
@@ -49,7 +50,7 @@
     if(root.DBMTWelstoryWeightUI?.mount)return Promise.resolve();
     if(!bundle)bundle=new Promise((resolve,reject)=>{
       const script=document.createElement('script');
-      script.src='welstory-weight-ui.js?v=20261223weight1';
+      script.src='welstory-weight-ui.js?v=20261224weight2';
       script.onload=()=>root.DBMTWelstoryWeightUI?.mount ? resolve() : reject();
       script.onerror=()=>reject();
       document.head.append(script);
@@ -61,6 +62,7 @@
     if(!current(s))throw new Error('사용자 권한이 변경되었습니다.');
     const action=body.action;
     const allowed=action==='list' || (s.canEdit && (
+      (action==='dispatch' && s.canImport) ||
       ['save','saveMaster','saveMasterSites','importMasterRows','updateMasterGroupContacts','setMasterActive'].includes(action) ||
       (s.canSend && ['send','verify','refresh'].includes(action)) ||
       (s.canDelete && ['delete','deleteMaster'].includes(action))
@@ -106,7 +108,7 @@
       panel().replaceChildren(host);
       s.unmount=root.DBMTWelstoryWeightUI.mount(host,{
         request:body=>request(s,body),canEdit:s.canEdit,canSend:s.canSend,
-        canManage:s.canEdit,canDelete:s.canDelete
+        canManage:s.canEdit,canDelete:s.canDelete,canImport:s.canImport
       });
     }catch(_){
       if(!current(s))return;

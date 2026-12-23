@@ -31,6 +31,7 @@ export type WeightItem = {
   unit?: string;
   masterId?: string;
   masterVersion?: number;
+  dispatchShipDate?: string;
 };
 export type WeightCcRecipient = { name: string; address: string };
 export type WeightCcFields = { ccName?: string; cc?: string; ccRecipients?: WeightCcRecipient[] };
@@ -107,6 +108,10 @@ export type WeightAttempt = WeightInput & {
 };
 export const isWeightId = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+export function isDispatchDate(value: unknown): value is string {
+  return typeof value === "string" && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
 export function suggestedWeightSubject(items: WeightItem[]) {
   const sites = [...new Set(items.map((i) => i.siteName.trim()).filter(Boolean))];
   const siteName = sites.length > 1 ? `${sites[0]} 외 ${sites.length - 1}곳` : sites[0] || "사업장 미선택";
@@ -151,6 +156,9 @@ export function normalizeWeightInput(raw: unknown, forSend = false): WeightInput
       r.masterId !== undefined &&
       (!isWeightId(r.masterId) || !Number.isInteger(r.masterVersion) || Number(r.masterVersion) < 1)
     ) throw new WeightError(`${index + 1}번째 기준정보를 다시 선택해주세요.`);
+    if (r.dispatchShipDate !== undefined && !isDispatchDate(r.dispatchShipDate)) {
+      throw new WeightError("출고요청서의 출고일을 확인해주세요.");
+    }
     const row: WeightItem = {
       key: text(r.key ?? String(index), 80),
       centerCode,
@@ -164,6 +172,7 @@ export function normalizeWeightInput(raw: unknown, forSend = false): WeightInput
       request: text(r.request ?? "실중량조정", 100),
       unit,
       ...(r.masterId ? { masterId: r.masterId as string, masterVersion: Number(r.masterVersion) } : {}),
+      ...(r.dispatchShipDate ? { dispatchShipDate: r.dispatchShipDate } : {}),
     };
     if (
       forSend &&

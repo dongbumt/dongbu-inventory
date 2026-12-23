@@ -32,11 +32,14 @@ const seoulArrivalDate = new Intl.DateTimeFormat("en-CA", {
   month: "2-digit",
   day: "2-digit",
 });
-export function defaultWeightArrivalDate(now = new Date()): string {
+export function weightSeoulDate(now = new Date(), daysAhead = 0): string {
   const parts = seoulArrivalDate.formatToParts(now);
   const part = (type: "year" | "month" | "day") => Number(parts.find((value) => value.type === type)?.value);
   // Advance the Seoul calendar date independently of the user's device time zone.
-  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + 1)).toISOString().slice(0, 10);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + daysAhead)).toISOString().slice(0, 10);
+}
+export function defaultWeightArrivalDate(now = new Date()): string {
+  return weightSeoulDate(now, 1);
 }
 export function weightCcSummary(value: WeightCcFields) {
   return (

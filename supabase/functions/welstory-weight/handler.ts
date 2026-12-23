@@ -1,5 +1,6 @@
 import type postgres from "npm:postgres@3.4.7";
-import { act, WeightError, type WeightResult } from "./data.ts";
+import { act, masters, WeightError, type WeightResult } from "./data.ts";
+import { readDispatch } from "./dispatch.ts";
 import {
   normalizeWeightInput,
   type WeightAttempt,
@@ -23,6 +24,7 @@ export type BridgeResult = {
 type Bridge = (token: string, body: Body) => Promise<BridgeResult>;
 const actions = new Set([
   "list",
+  "dispatch",
   "saveMasterSites",
   "importMasterRows",
   "saveMaster",
@@ -50,14 +52,16 @@ async function authorize(
     public.dbmt_erp_has_permission(${token},'welstory_weight','create')
       and public.dbmt_erp_has_permission(${token},'welstory_weight','update') as editable,
     public.dbmt_erp_has_permission(${token},'welstory_weight','delete') as removable,
+    public.dbmt_erp_has_permission(${token},'welstory_management','view') as dispatch_view,
     public.dbmt_erp_has_permission(${token},'welstory_weight','api_send') as sendable`;
   if (!p?.actor) throw new WeightError("로그인 후 다시 시도해주세요.", 401);
   if (
     !p.readable || (action !== "list" && !p.editable) ||
+    (action === "dispatch" && !p.dispatch_view) ||
     (transport.has(action) && !p.sendable) ||
     (removal.has(action) && !p.removable)
   ) throw new WeightError("실중량조정 작업 권한이 없습니다.", 403);
-  return p.actor as string;
+  return { actor: p.actor as string, canImport: !!p.dispatch_view };
 }
 async function audit(
   sql: postgres.TransactionSql,
@@ -119,11 +123,24 @@ async function processAction(db: postgres.Sql, bridge: Bridge, body: Body) {
   if (typeof p_token !== "string" || !p_token || p_token.length > 512) {
     throw new WeightError("ERP 로그인이 필요합니다.", 401);
   }
+  if (action === "dispatch") {
+    return await db.begin(
+      "isolation level repeatable read read only",
+      async (sql) => {
+        await authorize(sql, p_token, action);
+        const catalog = await masters(sql);
+        return {
+          ...await readDispatch(sql, body.shipDate, catalog),
+          masters: catalog,
+        };
+      },
+    );
+  }
   const write = action !== "list" && action !== "verify";
   // Commit the versioned draft and its attempt together BEFORE any SMTP call.
   // Never hold a DB connection/lock while waiting for an external mail server.
   const { actor, key, introduction, result } = await db.begin(async (sql) => {
-    const actor = await authorize(sql, p_token, action);
+    const { actor, canImport } = await authorize(sql, p_token, action);
     if (write) await sql`select pg_advisory_xact_lock(61223921)`;
     const [settings] =
       await sql`select introduction,accepting from welstory_private.weight_settings where singleton`;
@@ -149,6 +166,7 @@ async function processAction(db: postgres.Sql, bridge: Bridge, body: Body) {
         : action === "refresh"
         ? { action: "attempt", id: body.id }
         : body,
+      canImport,
     );
     if (write && action !== "refresh") {
       await audit(sql, actor, action, result, body.id);

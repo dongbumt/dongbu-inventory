@@ -19,6 +19,7 @@ import { applyWeightMasters, sameWeightRecipients, type WeightMaster } from "../
 import { weightOpenLabel } from "../lib/weight-open-tracking";
 import { WeightMasterSettings } from "./weight-master-settings";
 import { WeightBatchEditor } from "./weight-batch-editor";
+import { WeightDispatchDialog, type DispatchRow } from "./weight-dispatch-dialog";
 import { WeightKgInput } from "./weight-kg-input";
 import { WeightMasterPicker } from "./weight-master-picker";
 import { commonWeightDate } from "../lib/weight-batch";
@@ -73,13 +74,15 @@ type State = {
 export type WeightOptions = {
   request: <T>(body: unknown) => Promise<T>;
   canEdit: boolean;
+  canImport?: boolean;
   canSend: boolean;
   canManage: boolean;
   canDelete: boolean;
 };
 
-export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManage, canDelete }: WeightOptions) {
+export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSend, canManage, canDelete }: WeightOptions) {
   const start = useRef<HTMLDivElement>(null);
+  const [importing, setImporting] = useState(false);
   const [managing, setManaging] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -223,7 +226,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
       cc: attempt.cc || "",
       ccRecipients: attempt.ccRecipients?.map((r) => ({ ...r })),
       subject: suggestedWeightSubject(attempt.items),
-      items: attempt.items.map((i) => ({ ...i, key: crypto.randomUUID() })),
+      items: attempt.items.map(({ dispatchShipDate, ...i }) => ({ ...i, key: crypto.randomUUID() })),
     });
     setSelected(0);
     setDirty(true);
@@ -259,6 +262,31 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
   function canReplace() {
     return !dirty || window.confirm("저장하지 않은 작성 내용을 버리시겠습니까?");
   }
+  function applyDispatch(shipDate: string, rows: DispatchRow[], currentMasters: WeightMaster[]) {
+    if (!canImport || !canEdit || !input) return;
+    const previous = dirty ? input.items : [];
+    const retained = new Set<WeightItem>();
+    const items = rows.map(({ masterId, masterVersion, date, ordered }) => {
+      const old = previous.find((i) => i.dispatchShipDate === shipDate && i.date === date &&
+        i.masterId === masterId && i.masterVersion === masterVersion && i.ordered === ordered);
+      if (old) retained.add(old);
+      return { ...newItem(), masterId, masterVersion, date, ordered, dispatchShipDate: shipDate, actual: old?.actual ?? null };
+    });
+    const next = applyWeightMasters({ ...newInput(), items }, currentMasters);
+    if (previous.some((i) => !retained.has(i)) && !canReplace()) return;
+    setDocument(null);
+    setInput(next);
+    setSelected(0);
+    setMasters(currentMasters);
+    setDirty(true);
+    setMessage("");
+    setError("");
+    setImporting(false);
+    requestAnimationFrame(() => {
+      const fields = start.current?.querySelectorAll<HTMLInputElement>(".weight-batch-table input[type=number]");
+      if (fields?.length) (Array.from(fields).find((field) => !field.value) ?? fields[0]).focus();
+    });
+  }
   if (!input || loading) return <section className="card">실중량 조정 메뉴를 불러오는 중입니다.</section>;
   if (!loaded)
     return (
@@ -275,7 +303,9 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
       </section>
     );
   const item = input.items[selected];
-  const locked = document ? ["sent", "sending", "unknown"].includes(document.status) : false;
+  const imported = input.items.some((row) => !!row.dispatchShipDate);
+  const importReadOnly = imported && !canImport;
+  const locked = importReadOnly || !!(document && ["sent", "sending", "unknown"].includes(document.status));
   const receiving = input.recipientName
     ? `${input.recipientName} <${input.recipient || "이메일 미입력"}>`
     : input.recipient || "담당자 이메일 미입력";
@@ -338,7 +368,9 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
               </select>
             </label>
             <span>
-              {locked
+              {importReadOnly
+                ? "조회 전용 · 출고요청서 조회 권한 필요"
+                : locked
                 ? weightStatusLabels[document!.status]
                 : dirty
                   ? "미저장 변경 있음"
@@ -346,6 +378,11 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
                     ? "초안 저장됨"
                     : "새 요청"}
             </span>
+            {canEdit && canImport && (
+              <button type="button" className="btn primary" disabled={!!busy} onClick={() => setImporting(true)}>
+                출고요청서 불러오기
+              </button>
+            )}
             <button
               className="btn secondary"
               disabled={!!busy}
@@ -356,6 +393,9 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
               새 요청
             </button>
           </div>
+          {importing && canEdit && canImport && (
+            <WeightDispatchDialog request={post} onClose={() => setImporting(false)} onApply={applyDispatch} />
+          )}
           <fieldset disabled={!!busy || locked || !canEdit} className="weight-fieldset">
             <section className="card">
               <div className="section-header">
@@ -411,15 +451,15 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
                     <h3>
                       02 · 조정 품목 <small>{input.items.length}건</small>
                     </h3>
-                    <p>
-                      같은 입고일·같은 CRM의 여러 품목을 선택해 메일 1통으로 보냅니다. 품목별 중량은 소수 둘째 자리까지
-                      표시됩니다.
-                    </p>
+                    <p>{imported
+                      ? "출고요청서에서 불러온 발주량입니다. 실중량만 입력하세요. 직접 작성하려면 ‘새 요청’을 누르세요."
+                      : "같은 입고일·같은 CRM의 여러 품목을 선택해 메일 1통으로 보냅니다. 품목별 중량은 소수 둘째 자리까지 표시됩니다."}</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   className="btn secondary"
+                  hidden={imported}
                   disabled={input.items.length >= 100 || !!busy || locked}
                   onClick={() => {
                     updateItems([...input.items, newItem(item)]);
@@ -444,7 +484,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
                   setDetailsOpen(true);
                 }}
               />
-              <details
+              {!imported && <details
                 className="weight-item-detail"
                 open={detailsOpen}
                 onToggle={(e) => setDetailsOpen(e.currentTarget.open)}
@@ -568,7 +608,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
                     선택 품목 삭제
                   </button>
                 </div>
-              </details>
+              </details>}
             </section>
           </fieldset>
           <section className="card weight-preview">
@@ -674,7 +714,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canSend, canManag
               </div>
             </div>
           </section>
-          {canEdit && canDelete && document?.status === "draft" && !document.last_attempt_id && (
+          {canEdit && canDelete && !importReadOnly && document?.status === "draft" && !document.last_attempt_id && (
             <div className="weight-draft-delete">
               <button
                 className="btn secondary small"

@@ -21,6 +21,7 @@ import {
   type WeightMasterInput,
 } from "./weight-master.ts";
 import { groupWeightMasters } from "./weight-master-groups.ts";
+import { validateDispatch } from "./dispatch.ts";
 
 export { WeightError };
 type Tx = postgres.TransactionSql;
@@ -119,7 +120,7 @@ function masterValues(m: WeightMasterInput) {
     ...contactValues(m),
   };
 }
-async function masters(sql: Tx) {
+export async function masters(sql: Tx) {
   const rows = await sql<MasterRow[]>`select * from welstory_private.weight_masters
     order by active desc, center_code, site_name, item_code, id`;
   return rows.map(readMaster);
@@ -281,10 +282,12 @@ async function list(sql: Tx, page: unknown = 0) {
   };
 }
 
-async function saveDraft(sql: Tx, body: Body) {
+async function saveDraft(sql: Tx, body: Body, canImport: boolean) {
   // The browser supplies measurements and selected master IDs. The current
   // server-side master determines contacts, locations, items and subject.
-  const input = applyWeightMasters(normalizeWeightInput(body.input), await masters(sql));
+  const catalog = await masters(sql);
+  const input = applyWeightMasters(normalizeWeightInput(body.input), catalog);
+  await validateDispatch(sql, input, catalog, canImport);
   const values = { ...contactValues(input), subject: input.subject, items: JSON.stringify(input.items) };
   if (body.id == null) {
     const [row] = await sql<DraftRow[]>`insert into welstory_private.weight_adjustments
@@ -299,13 +302,15 @@ async function saveDraft(sql: Tx, body: Body) {
   return draft(row);
 }
 
-async function begin(sql: Tx, body: Body) {
+async function begin(sql: Tx, body: Body, canImport: boolean) {
   const { id, version } = versioned(body);
   const [before] = await sql<DraftRow[]>`select * from welstory_private.weight_adjustments
     where id=${id} and version=${version} and status in ('draft','failed') for update`;
   if (!before) stale("이미 발송 중이거나 변경된 요청입니다. 전송이력을 확인해주세요.");
   const snapshot = normalizeWeightInput(draft(before), true);
-  const current = applyWeightMasters(snapshot, await masters(sql));
+  const catalog = await masters(sql);
+  const current = applyWeightMasters(snapshot, catalog);
+  await validateDispatch(sql, current, catalog, canImport);
   const keys = ["centerCode", "siteCode", "siteName", "itemCode", "itemName", "request"] as const;
   if (
     !sameWeightRecipients(current, snapshot) || current.subject !== snapshot.subject ||
@@ -365,7 +370,7 @@ export type WeightResult = {
   attempt?: WeightAttempt;
   ok?: boolean;
 };
-export async function act(sql: Tx, body: Body): Promise<WeightResult> {
+export async function act(sql: Tx, body: Body, canImport = false): Promise<WeightResult> {
   try {
     switch (body.action) {
       case "list":
@@ -387,7 +392,7 @@ export async function act(sql: Tx, body: Body): Promise<WeightResult> {
         return { ok: true };
       }
       case "save":
-        return { document: await saveDraft(sql, body) };
+        return { document: await saveDraft(sql, body, canImport) };
       case "delete": {
         const { id, version } = versioned(body);
         const deleted = await sql`delete from welstory_private.weight_adjustments
@@ -396,7 +401,7 @@ export async function act(sql: Tx, body: Body): Promise<WeightResult> {
         return { ok: true };
       }
       case "begin":
-        return await begin(sql, body);
+        return await begin(sql, body, canImport);
       case "finish":
         return await finish(sql, body);
       case "attempt":
