@@ -17,7 +17,7 @@
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
 <script src="work-order-blend.js?v=20261214pork1"></script>
-<script src="stock-receipt-view.js?v=20261218lotexpiry1"></script>
+<script src="stock-receipt-view.js?v=20261224stockdates1"></script>
 <script src="stock-note-editor.js?v=20261214notes1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
 <script src="label-product-selection.js?v=20261209multispec1"></script>
@@ -1539,7 +1539,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <label for="stock-as-of-date" style="font-size:12px;white-space:nowrap;">기준일</label>
         <input type="date" id="stock-as-of-date" style="width:150px;" onchange="markStockSearchPending()" oninput="markStockSearchPending()" aria-describedby="stock-query-note">
         <button class="btn btn-secondary btn-sm" onclick="resetStockAsOfDate()">현재</button>
-        <input placeholder="품목·이력번호·입고(생산)일" id="stock-search" style="width:180px;" autocomplete="off" oninput="markStockSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runStockSearch();}">
+        <input placeholder="품목·이력번호·입고일·생산일" id="stock-search" style="width:180px;" autocomplete="off" oninput="markStockSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runStockSearch();}">
         <button id="stock-search-btn" class="btn btn-primary btn-sm" onclick="runStockSearch()">조회</button>
         <select id="stock-location-filter" style="font-size:12px;padding:7px 10px;width:auto;" onchange="markStockSearchPending()">
           <option value="">전체 지점</option>
@@ -1568,7 +1568,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <th onclick="stockSort('origin')" style="cursor:pointer;user-select:none;">원산지 <span id="ss-origin"></span></th>
           <th onclick="stockSort('grade')" style="cursor:pointer;user-select:none;">등급 <span id="ss-grade"></span></th>
           <th onclick="stockSort('lot')" style="cursor:pointer;user-select:none;">이력번호 <span id="ss-lot"></span></th>
-          <th onclick="stockSort('displayDate')" style="cursor:pointer;user-select:none;">입고(생산)일 <span id="ss-displayDate"></span></th>
+          <th onclick="stockSort('displayDate')" title="현재 지점 입고일순으로 정렬합니다. 생산일이 다르면 괄호 안에 표시합니다." style="cursor:pointer;user-select:none;">입고일(생산일) <span id="ss-displayDate"></span></th>
           <th onclick="stockSort('total_in')" style="text-align:right;cursor:pointer;user-select:none;">총입고(KG) <span id="ss-total_in"></span></th>
           <th onclick="stockSort('total_use')" style="text-align:right;cursor:pointer;user-select:none;">총사용(KG) <span id="ss-total_use"></span></th>
           <th onclick="stockSort('total_out')" style="text-align:right;cursor:pointer;user-select:none;">총출고(KG) <span id="ss-total_out"></span></th>
@@ -1645,7 +1645,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="form-row">
         <div class="form-group"><label for="stock-adj-origin-view">원산지</label><input id="stock-adj-origin-view" readonly style="background:#f8f9fa;"></div>
         <div class="form-group"><label for="stock-adj-lot-view">이력번호</label><input id="stock-adj-lot-view" readonly style="background:#f8f9fa;"></div>
-        <div class="form-group"><label for="stock-adj-proddate-view">입고(생산)일</label><input id="stock-adj-proddate-view" readonly style="background:#f8f9fa;"></div>
+        <div class="form-group"><label for="stock-adj-proddate-view">입고일(생산일)</label><input id="stock-adj-proddate-view" readonly style="background:#f8f9fa;"></div>
         <div class="form-group"><label for="stock-adj-price-view">단가</label><input id="stock-adj-price-view" readonly style="background:#f8f9fa;text-align:right;"></div>
       </div>
       <section id="stock-weight-panel" aria-label="중량 조정">
@@ -14446,7 +14446,7 @@ function renderStock(){
   rows.sort((a,b)=>{
     const k = stockSortKey;
     if(k==='displayDate')
-      return _dir * DBMTStockReceiptView.displayDate(a).localeCompare(DBMTStockReceiptView.displayDate(b));
+      return _dir * DBMTStockReceiptView.arrivalDate(a).localeCompare(DBMTStockReceiptView.arrivalDate(b));
     if(k==='stockLocation')
       return _dir * DBMTStockLocations.label(a[k]).localeCompare(DBMTStockLocations.label(b[k]),'ko');
     if(k==='product'||k==='brand'||k==='grade'||k==='lot'||k==='origin')
@@ -17531,7 +17531,7 @@ function printStockCountSheet(){
 function exportStockCSV(){
   const snapshot = getStockExportSnapshot();
   if(!snapshot) return;
-  const header=['기준일','지점','품목명','포장규격','브랜드','등급','이력번호','입고(생산)일','원산지','총입고(KG)','총사용(KG)','총출고(KG)','조정(KG)','재고(KG)','재고(박스)','단가','재고금액','비고'];
+  const header=['기준일','지점','품목명','포장규격','브랜드','등급','이력번호','입고일(생산일)','원산지','총입고(KG)','총사용(KG)','총출고(KG)','조정(KG)','재고(KG)','재고(박스)','단가','재고금액','비고'];
   const rows=snapshot.rows.map(r=>[
     snapshot.filters.asOfDate || '현재',DBMTStockLocations.label(r.stockLocation||STOCK_LOCATION_DEFAULT),r.product,r.packunit||'',r.brand||'',r.grade||'',r.lot||'',DBMTStockReceiptView.displayDate(r),r.origin||'',
     Number(r.total_in||0).toFixed(2),
@@ -25350,7 +25350,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="trace-meatwatch-export.js?v=20261220meatwatchreturns"></script>
 <script src="trace-mtrace-report.js?v=20261218inbounddetail"></script>
 <script src="submaterial-usage-print.js?v=20260907a4usage1"></script>
-<script src="stock-report.js?v=20261218lotexpiry1"></script>
+<script src="stock-report.js?v=20261224stockdates1"></script>
 <script src="temperature-record.js?v=20260908temp1"></script>
 <script src="driver-temperature-office.js?v=20260908temp1"></script>
 <script src="driver-place-label.js?v=20261105place1"></script>
@@ -25360,7 +25360,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="welstory-model.js?v=20261222proddate1"></script>
 <script src="welstory-print.js?v=20261222compact1"></script>
 <script src="welstory-stock-documents.js?v=20261223txndocs1"></script>
-<script src="welstory-management.js?v=20261221wsdetails1"></script>
+<script src="welstory-management.js?v=20261224stockdates1"></script>
 <script src="welstory-catalog-model.js?v=20261215catalog1"></script>
 <script src="welstory-catalog-match.js?v=20261215match1"></script>
 <script src="welstory-catalog-review.js?v=20261215match1"></script>

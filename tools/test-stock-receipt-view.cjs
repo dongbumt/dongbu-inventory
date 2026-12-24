@@ -56,7 +56,18 @@ const movementRows=stock([made,transfer(made),legacyMade,transfer(legacyMade,{pr
 const producedRows=movementRows.filter(row=>row.product===made.product);
 assert.equal(producedRows.length,4,'Both ID-based and legacy production transfer to another warehouse');
 assert(producedRows.every(row=>row.factoryProductionDate===made.date),'Produced dates follow stock, including zero-cost production');
-assert(producedRows.every(row=>view.displayDate(row)===(row.stockLocation==='물류창고'?'2026-10-22':made.date)));
+assert(producedRows.every(row=>view.displayDate(row)===(row.stockLocation==='물류창고'?'2026-10-22 (2026-10-21)':made.date)));
+const delayed={...made,id:'qa-next',stockRowId:'qa-next',date:'2026-11-30',proddate:'2026-11-29'};
+const repeatedLot=stock([made,delayed,transfer(delayed,{date:'2026-12-16'}),
+  transfer(delayed,{id:'qa-return',date:'2026-12-24',fromLocation:'물류창고',toLocation:'가공장',
+    stockArrivalDate:'2026-12-16',weight:2})]);
+const returned=repeatedLot.find(row=>row.stockArrivalDate==='2026-12-24');
+assert.equal(view.arrivalDate(returned),'2026-12-24');
+assert.equal(view.displayDate(returned),'2026-12-24 (2026-11-29)');
+assert.equal(view.filterRows(repeatedLot,{query:'2026-12-24'}).length,1);
+assert.deepEqual(Array.from(view.filterRows(repeatedLot,{query:'2026-11-29'}),view.displayDate).sort(),
+  ['2026-11-30 (2026-11-29)','2026-12-16 (2026-11-29)','2026-12-24 (2026-11-29)'],
+  'Dates follow each production receipt through transfers and returns, even with a shared lot');
 const rawMoved=movementRows.find(row=>row.stockRowId===receipts[0].stockRowId&&row.stockLocation==='물류창고');
 assert(rawMoved);
 assert.equal(rawMoved.proddate,receipts[0].proddate);
@@ -109,9 +120,9 @@ for(const kind of ['stock','count']){
   assert.match(datedReport,/소비기한 2028-03-04/);assert.doesNotMatch(datedReport,/2028-03-05/);
   const report=pure.window.DBMTStockReport.buildDocument({rows:[remaining,...producedRows],kind});
   assert.match(report,/2218.48|2,218.48/);
-  assert.match(report,/이력번호 \/ 입고\(생산\)일/);
+  assert.match(report,/이력번호 \/ 입고일\(생산일\)/);
   assert.match(report,/QA-RAW-LOT<span class="detail">2026-10-20<\/span>/);
-  assert.match(report,/2026-10-21/);assert.doesNotMatch(report,/2026-07-23/);assert.match(report,/PDA 입고묶음/);
+  assert.match(report,/2026-10-22 \(2026-10-21\)/);assert.doesNotMatch(report,/2026-07-23/);assert.match(report,/PDA 입고묶음/);
 }
 assert.match(pure.window.DBMTStockReport.buildDocument({rows:[shortage]}),/일부 부족/);
 assert.match(pure.window.DBMTStockReport.buildDocument({rows:group(tiny)}),/재고금액 <strong>0원/);
@@ -175,14 +186,14 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     const quantities=row=>row.evaluate(tr=>[tr.cells[12].textContent,tr.cells[11].textContent]);
     const headers=page.locator('#stock-table > thead th');
     const headings=(await headers.allTextContents()).map(value=>value.trim());
-    assert.deepEqual(headings.slice(2,7),['브랜드','원산지','등급','이력번호','입고(생산)일']);
+    assert.deepEqual(headings.slice(2,7),['브랜드','원산지','등급','이력번호','입고일(생산일)']);
     assert.deepEqual(headings.slice(11,14),['박스수','재고(KG)','단가']);
     assert.equal(await summaries.count(),1);
     assert.equal(await summaries.locator('td').count(),await headers.count());
     assert.deepEqual(await quantities(summaries),['2313.93','101']);
     assert.equal(await page.locator('.stock-receipt-details > td').getAttribute('colspan'),String(await headers.count()));
-    const dateHeading=page.getByRole('columnheader',{name:/입고\(생산\)일/});
-    assert.equal((await dateHeading.innerText()).trim(),'입고(생산)일');
+    const dateHeading=page.getByRole('columnheader',{name:/입고일\(생산일\)/});
+    assert.equal((await dateHeading.innerText()).trim(),'입고일(생산일)');
     assert.deepEqual((await summaries.locator('td').allTextContents()).slice(2,7),['SWIFT','미국산','-',receipts[0].lot,receiptDate]);
     assert.match(await page.locator('#stock-stats').innerText(),/2,313|2313/);
     assert.equal(await page.locator('.stock-receipt-details:visible').count(),0);
@@ -222,7 +233,7 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     assert.equal(await page.evaluate(()=>stockQuerySnapshot.rows[0].stock),2275.60,'Box-only saves preserve stock weight');
     await page.evaluate(()=>exportStockCSV());
     const csv=await page.evaluate(()=>csvResult);assert.equal(csv.rows.length,2);assert.equal(csv.rows[1][13],'2275.60');assert.equal(csv.rows[1][14],'99');
-    assert.equal(csv.rows[0][7],'입고(생산)일');assert.equal(csv.rows[1][7],receiptDate);
+    assert.equal(csv.rows[0][7],'입고일(생산일)');assert.equal(csv.rows[1][7],receiptDate);
     await page.evaluate(()=>{document.getElementById('stock-search').value='2026-07-23';renderStock()});assert.equal(await summaries.count(),1);
     await page.evaluate(()=>{document.getElementById('stock-search').value='';document.getElementById('stock-as-of-date').value='2026-10-20';renderStock()});
     assert.equal(await page.locator('#stock-body .stock-adjust-btn').count(),0,'Historical details are read only');
@@ -238,14 +249,15 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     assert.equal(await page.getByRole('button',{name:'입고묶음 상세',exact:true}).count(),1);
     await page.evaluate(added=>{
       userTransactions.push(...added);invalidateStockMap();canEdit=true;renderStock();
-    },[made,{...laterRaw,weight:80,boxCount:null}]);
+    },[{...made,proddate:'2026-10-19'},{...laterRaw,weight:80,boxCount:null}]);
+    const madeDates='2026-10-21 (2026-10-19)';
     const dateCells=summaries.locator('td:nth-child(7)');
     await dateHeading.click();
-    assert.deepEqual(await dateCells.allTextContents(),[receiptDate,made.date,laterRaw.date]);
+    assert.deepEqual(await dateCells.allTextContents(),[receiptDate,madeDates,laterRaw.date]);
     await dateHeading.click();
-    assert.deepEqual(await dateCells.allTextContents(),[laterRaw.date,made.date,receiptDate]);
+    assert.deepEqual(await dateCells.allTextContents(),[laterRaw.date,madeDates,receiptDate]);
     await page.evaluate(()=>exportStockCSV());
-    assert.deepEqual((await page.evaluate(()=>csvResult)).rows.slice(1).map(row=>row[7]),[laterRaw.date,made.date,receiptDate]);
+    assert.deepEqual((await page.evaluate(()=>csvResult)).rows.slice(1).map(row=>row[7]),[laterRaw.date,madeDates,receiptDate]);
     const boxCells=summaries.locator('td:nth-child(12)');
     await headers.nth(11).click();
     assert.deepEqual(await boxCells.allTextContents(),['2','99','미기록']);
@@ -270,7 +282,7 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-stock-receipt-'));
     await page.setViewportSize({width:1280,height:900});
     await page.evaluate(()=>{canSetBoxes=false;renderStock()});
     await ordinaryActions.last().click();
-    assert.equal(await page.locator('#stock-adj-proddate-view').inputValue(),made.date);
+    assert.equal(await page.locator('#stock-adj-proddate-view').inputValue(),madeDates);
     assert(await page.locator('#stock-weight-panel').isVisible());
     assert(await page.locator('#stock-box-panel').isHidden(),'Changing boxes requires transaction creation permission');
     await page.evaluate(()=>{document.getElementById('stock-box-actual').value='8';return saveStockAdjust()});

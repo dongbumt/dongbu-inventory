@@ -2,7 +2,13 @@
 (function(root){
   'use strict';
   const members=row=>row._inventoryStockRows||[row];
-  const displayDate=row=>row.stockArrivalDate||row.factoryProductionDate||row.inboundDate||'';
+  const arrivalDate=row=>row.stockArrivalDate||row.inboundDate||row.originalInboundDate||row.factoryProductionDate||'';
+  function displayDate(row){
+    const arrival=arrivalDate(row);
+    // Only factory receipts supply a production date. A lot can span several production runs.
+    const produced=row.factoryProductionDate;
+    return produced && produced!==arrival ? arrival+' ('+produced+')' : arrival;
+  }
   const amount=row=>Number.isFinite(row._inventoryAmount)?row._inventoryAmount:
     Math.round((Number(row.stock)||0)*(Number(row.price)||0));
   const hasNegative=row=>members(row).some(source=>source.stock<-.005 || source.stockBoxes<0);
@@ -51,5 +57,5 @@
     return {count:rows.length,totalWeight:rows.reduce((sum,row)=>sum+Math.round((Number(row.stock)||0)*100),0)/100,
       totalAmount:rows.reduce((sum,row)=>sum+amount(row),0)};
   }
-  root.DBMTStockReceiptView={groupRows,members,displayDate,filterRows,summarize,amount,hasNegative,boxText};
+  root.DBMTStockReceiptView={groupRows,members,arrivalDate,displayDate,filterRows,summarize,amount,hasNegative,boxText};
 })(window);

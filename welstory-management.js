@@ -252,10 +252,10 @@
     const rows=stock?line.stockRows:usage.rows.slice().sort((a,b)=>b.date.localeCompare(a.date));
     const multi=line.spec.sales_products.length>1;
     const products=new Map(state.data.products.map(p=>[String(p.id),p]));
-    const fields=stock?['보관 지점','입고(생산)일','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
+    const fields=stock?['보관 지점','입고일(생산일)','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']:['출고일','출고 거래처','이력번호','재고 비고','박스수','출고중량'];
     if(multi)fields.splice(fields.length-3,0,'납품 품목');
     function cells(r){
-      const values=stock?[location(r),r.stockArrivalDate||r.factoryProductionDate||r.inboundDate||r.proddate||'—',lotText(r),'조회 중…','—',r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
+      const values=stock?[location(r),root.DBMTStockReceiptView.displayDate(r)||'—',lotText(r),'조회 중…','—',r.stockNote||'—',number(r.stockBoxes),number(r.stock)+' kg']:
         [r.date,r.trader,lotText(r),r.stockNote||'—',number(r.boxCount),number(r.weight)+' kg'];
       if(multi){
         const p=products.get(text(r.labelProductId||r.productId));

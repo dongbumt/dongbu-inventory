@@ -351,7 +351,7 @@ async function testBrowser(){
     await countPopup.waitForFunction(()=>document.documentElement.dataset.printReady === 'true');
     assert.equal(await countPopup.locator('h1').innerText(), '재고 실사조사표');
     assert.deepEqual(await countPopup.locator('thead th').allTextContents(),
-      ['No.','지점','품목 / 포장 / 비고','브랜드 / 등급','이력번호 / 입고(생산)일','원산지','조정','현재고','실재고','차이']);
+      ['No.','지점','품목 / 포장 / 비고','브랜드 / 등급','이력번호 / 입고일(생산일)','원산지','조정','현재고','실재고','차이']);
     assert.ok(!(await countPopup.locator('.summary').innerText()).includes('재고금액'));
     assert.equal(await countPopup.locator('tbody tr:first-child td').count(), 10);
     const firstStock=await page.evaluate(()=>stockQuerySnapshot.rows[0].stock.toFixed(2));
@@ -376,7 +376,7 @@ async function testBrowser(){
     const model = {filters:{asOfDate:'2026-09-05',status:'재고'},rows,queriedAt:'2026. 9. 7. 오전 10:00:00'};
     const attack = '<script>window.INJECTED=true</script><img src=x onerror=alert(1)>';
     const cases = [
-      ['normal', {...model,rows:[{...rows[0],stock:0,stockBoxes:12},...rows.slice(1)]}],
+      ['normal', {...model,rows:[{...rows[0],stock:0,stockBoxes:12,stockArrivalDate:'2026-09-04',factoryProductionDate:'2026-09-01'},...rows.slice(1)]}],
       ['medium', {...model,rows:Array.from({length:15},(_,i)=>({...rows[i%rows.length],lot:`0000000000${i}`}))}],
       ['long', {...model,rows:Array.from({length:60},(_,i)=>({...rows[i%rows.length],lot:`TEST-LOT-${String(i).padStart(4,'0')}`,product:'긴 품목명과 포장규격 줄바꿈 확인용 테스트 원료육'}))}],
       ['count', {...model,kind:'count',rows:Array.from({length:30},(_,i)=>({...rows[i%rows.length],lot:`COUNT-LOT-${String(i).padStart(4,'0')}`}))}],
@@ -404,7 +404,7 @@ async function testBrowser(){
       if(name==='count'){
         assert.ok(pages.length>1, 'Count sheet should paginate');
         assert.deepEqual(await page.locator('thead').first().locator('th').allTextContents(),
-          ['No.','지점','품목 / 포장 / 비고','브랜드 / 등급','이력번호 / 입고(생산)일','원산지','조정','현재고','실재고','차이']);
+          ['No.','지점','품목 / 포장 / 비고','브랜드 / 등급','이력번호 / 입고일(생산일)','원산지','조정','현재고','실재고','차이']);
         assert.equal(await page.locator('tbody tr').first().locator('td').count(),10);
         assert.equal(await page.locator('tbody tr').first().locator('td').nth(8).innerText(),'');
         assert.equal(await page.locator('tbody tr').first().locator('td').nth(9).innerText(),'');
@@ -430,6 +430,7 @@ async function testBrowser(){
         text+=(await pdfPage.getTextContent()).items.map(item=>item.str).join('').replace(/\s/g,'');
       }
       assert.ok(text.includes('2026-09-05마감'),`${name}: cutoff missing`);
+      if(name==='normal')assert.ok(text.includes('2026-09-04(2026-09-01)'),'Both dates must be legible in the printed PDF');
       assert.ok(text.includes(name==='count' ? '실재고와차이는현장실사후기입하세요.' : '기준일이후거래는날짜별조회에서제외됩니다.'),`${name}: footer missing`);
       for(const row of data.rows) assert.ok(text.includes(row.lot.replace(/\s/g,'')),`${name}: missing LOT ${row.lot}`);
       await doc.destroy();

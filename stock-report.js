@@ -65,6 +65,7 @@
   .center { text-align:center; }
   .detail,.expiry { font-size:.85em; color:#444; }
   .detail { display:inline; margin-left:1mm; }
+  td:nth-child(5) .detail { display:block; margin-left:0; text-wrap:balance; }
   .count-sheet .write-cell { height:10mm; }
   .warning { margin:2mm 0; font-weight:700; overflow-wrap:anywhere; }
   footer { margin-top:3mm; padding-top:2mm; border-top:1px solid #999; color:#444; overflow-wrap:anywhere; }
@@ -85,8 +86,8 @@
   <div class="conditions">지점: ${escapeHtml(root.DBMTStockLocations.label(filters.location) || '전체 지점')} / 상태: ${escapeHtml(filters.status || '전체(소진포함)')} / 검색: ${escapeHtml(filters.query || '전체')} · 중량: KG${countSheet ? ' · 실재고·차이: 현장 기입' : ' / 금액: 원'}</div>
   <table aria-label="${countSheet ? '재고 실사조사표' : '기준일 재고현황'}">
     ${countSheet ? `<colgroup><col style="width:3%"><col style="width:7%"><col style="width:24%"><col style="width:9%"><col style="width:17%"><col style="width:6%"><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:9%"></colgroup>
-    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고(생산)일</th><th>원산지</th><th>조정</th><th>현재고</th><th>실재고</th><th>차이</th></tr></thead>` : `<colgroup><col style="width:3%"><col style="width:7%"><col style="width:18%"><col style="width:7%"><col style="width:11%"><col style="width:5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:6%"><col style="width:4.5%"><col style="width:5%"><col style="width:7.5%"><col style="width:4%"></colgroup>
-    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고(생산)일</th><th>원산지</th><th>총입고</th><th>총사용</th><th>총출고</th><th>조정</th><th>재고<br>(KG)</th><th>박스수</th><th>단가</th><th>재고금액</th><th>상태</th></tr></thead>`}
+    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고일(생산일)</th><th>원산지</th><th>조정</th><th>현재고</th><th>실재고</th><th>차이</th></tr></thead>` : `<colgroup><col style="width:3%"><col style="width:7%"><col style="width:18%"><col style="width:7%"><col style="width:11%"><col style="width:5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:6%"><col style="width:4.5%"><col style="width:5%"><col style="width:7.5%"><col style="width:4%"></colgroup>
+    <thead><tr><th>No.</th><th>지점</th><th>품목 / 포장 / 비고</th><th>브랜드 / 등급</th><th>이력번호 / 입고일(생산일)</th><th>원산지</th><th>총입고</th><th>총사용</th><th>총출고</th><th>조정</th><th>재고<br>(KG)</th><th>박스수</th><th>단가</th><th>재고금액</th><th>상태</th></tr></thead>`}
     <tbody>${stockRows || `<tr><td colspan="${countSheet ? 10 : 15}" class="center">선택한 기준일과 조회조건에 해당하는 재고가 없습니다.</td></tr>`}</tbody>
   </table>
   ${warning ? `<div class="warning">${escapeHtml(warning)}</div>` : ''}

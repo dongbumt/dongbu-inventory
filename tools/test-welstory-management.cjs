@@ -312,7 +312,8 @@ async function checkDeliverySelection(page,button,el){
 
 async function checkStockDocuments(page,button,el){
   const data={...snapshot,ledger:[
-    tx('import','생산입고','import',10,'가상급식(제육)',{lot:'IMPORT'}),
+    tx('import','생산입고','import',10,'가상급식(제육)',{lot:'IMPORT',date:'2026-11-28'}),
+    tx('move-import','재고이동','import',10,'',{lot:'IMPORT',fromLocation:'가공장',toLocation:'물류창고'}),
     tx('domestic','생산입고','domestic',5,'가상급식(갈비)',{lot:'DOMESTIC',origin:'국내산'}),
     tx('undated','생산입고','undated',2,'가상급식(갈비)',{lot:'UNDATED',origin:'국내산'}),
     tx('empty','입고','empty',3,'가상급식(갈비)',{lot:'EMPTY'}),
@@ -339,7 +340,9 @@ async function checkStockDocuments(page,button,el){
   assert.equal(await detail.locator('#ws-detail-title').textContent(),'가상급식 · 목전지(제육) · 현재 비축재고');
   assert.equal(await detail.locator('.ws-detail-total').textContent(),'합계 10 kg');
   assert.deepEqual(await detail.locator('th').allTextContents(),
-    ['보관 지점','입고(생산)일','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']);
+    ['보관 지점','입고일(생산일)','이력번호','발급번호(B/L)','등록일자','재고 비고','박스수','현재 중량']);
+  assert.deepEqual((await detail.locator('tbody td').allTextContents()).slice(0,3),
+    ['물류창고','2026-12-01 (2026-11-28)','IMPORT'],'Show the transfer arrival followed by the original production date');
   assert.equal(await detail.getByRole('link',{name:'미트워치'}).getAttribute('href'),'https://www.meatwatch.go.kr/');
   assert.equal(await detail.getByRole('link',{name:'축산물품질평가원'}).getAttribute('href'),'https://www.data.go.kr/data/15057101/openapi.do');
   assert.match(await detail.innerText(),/조회 중/);
@@ -348,6 +351,7 @@ async function checkStockDocuments(page,button,el){
   assert(await button('stock','spicy').evaluate(b=>b===document.activeElement));
   await button('stock','rib').click();
   const domestic=detail.locator('tbody tr').filter({has:page.getByText('DOMESTIC',{exact:true})});
+  assert.equal(await domestic.locator('td:nth-child(2)').textContent(),'2026-12-01','Do not repeat identical arrival and production dates');
   assert.deepEqual((await domestic.locator('td').allTextContents()).slice(3,5),
     ['<확인서01>','2026-11-27'],'Display the first domestic certificate and its own issue date');
   const undated=detail.locator('tbody tr').filter({has:page.getByText('UNDATED',{exact:true})});
@@ -503,7 +507,7 @@ async function browserCheck(){
         return {ok:true};
       };
     },snapshot);
-    for(const file of ['ledger-model.js','stock-ledger.js','welstory-model.js','welstory-print.js','welstory-management.js'])await page.addScriptTag({path:path.join(repo,file)});
+    for(const file of ['ledger-model.js','stock-ledger.js','stock-receipt-view.js','welstory-model.js','welstory-print.js','welstory-management.js'])await page.addScriptTag({path:path.join(repo,file)});
     await page.addStyleTag({path:path.join(repo,'styles/welstory-management.css')});
     await page.evaluate(()=>DBMTWelstoryManagement.load());
     const button=(action,id)=>page.locator('[data-ws="'+action+'"]'+(id?'[data-id="'+id+'"]':''));
