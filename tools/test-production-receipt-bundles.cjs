@@ -146,7 +146,7 @@ async function checkIndividualReceiptEdit(page){
     assert.equal(await page.locator('#prod-in-product-1').evaluate(el=>el.readOnly),true);
     assert.equal(await page.locator('#prod-body').getByText('QA 돈등심',{exact:true}).count(),1);
     assert.equal(await page.locator('#t-body tr').count(),1);assert.equal(await page.locator('#t-body .txn-list-price-input').count(),0);
-    assert.equal(await page.locator('#t-body button').textContent(),'생산일보');
+    assert.deepEqual(await page.locator('#t-body button').allTextContents(),['조회','생산일보']);
     await page.evaluate(()=>{printFilteredProduction();exportProductionCSV();});
     assert.equal((await page.evaluate(()=>__print)).split('QA 돈등심</td>').length-1,1);
     assert.equal((await page.evaluate(()=>__csv)).filter(row=>row[4]==='QA 돈등심').length,1);

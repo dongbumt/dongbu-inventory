@@ -174,7 +174,7 @@
     position:sticky;top:0;z-index:10;}
   td{padding:9px 12px;border-bottom:1px solid #f0f0f0;
     color:var(--text);vertical-align:middle;}
-  #t-table{table-layout:fixed;font-size:11.5px;}
+  #t-table{table-layout:fixed;min-width:1080px;font-size:11.5px;}
   #t-table th,#t-table td{padding:7px 4px;overflow-wrap:anywhere;}
   #t-table .txn-col-date{width:74px;white-space:nowrap;font-size:11px;}
   #t-table.txn-date-selectable .txn-col-date{width:96px;}
@@ -197,7 +197,7 @@
   #t-table .txn-col-trader{width:9%;}
   #t-table .txn-col-product{width:11%;}
   #t-table .txn-col-brand{width:8%;}
-  #t-table .txn-col-origin{width:8%;}
+  #t-table .txn-col-origin{width:max(94px,8%);}
   #t-table .txn-col-product>span,#t-table .txn-col-origin>span{display:inline-block;white-space:nowrap;}
   #t-table .txn-col-origin>span:last-child{max-width:100%;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;}
   #t-table .txn-col-lot{width:104px;font-family:var(--font-mono);font-size:10.5px;}
@@ -206,11 +206,12 @@
   #t-table .txn-col-weight{width:64px;text-align:right;}
   #t-table .txn-col-price{width:66px;text-align:right;}
   #t-table .txn-col-amount{width:78px;text-align:right;}
-  #t-table .txn-col-manage{width:84px;white-space:nowrap;}
-  #t-table.txn-list-has-details .txn-col-manage{width:126px;}
+  #t-table .txn-col-manage{width:120px;white-space:nowrap;}
+  #t-table.txn-list-has-details .txn-col-manage{width:162px;}
   #t-table.txn-list-has-details .txn-col-trader{width:8%;}
   #t-table.txn-list-has-details .txn-col-product{width:9%;}
-  #t-table.txn-list-has-details .txn-col-brand,#t-table.txn-list-has-details .txn-col-origin{width:6.5%;}
+  #t-table.txn-list-has-details .txn-col-brand{width:6.5%;}
+  #t-table.txn-list-has-details .txn-col-origin{width:max(94px,6.5%);}
   #t-table.txn-list-has-moves .txn-col-origin{width:clamp(102px,11%,148px);}
   #t-table .badge{padding:2px 5px;white-space:normal;}
   #t-table .txn-list-price-input{width:100%;min-width:0;max-width:66px;text-align:right;font-size:11px;padding:2px 3px;border:1px solid #ddd;border-radius:4px;background:#fffff8;}

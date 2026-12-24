@@ -4,7 +4,7 @@ interface LookupRequest {
   sessionToken?: string;
   traceNo?: string;
   permissionAction?: "create" | "update";
-  purpose?: "welstory-stock-documents" | "inventory-stock-documents";
+  purpose?: "welstory-stock-documents" | "inventory-stock-documents" | "transaction-stock-documents";
 }
 
 interface ErpSession {
@@ -145,6 +145,7 @@ Deno.serve(async (req) => {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
   }
   const stockMenu = payload.purpose === "inventory-stock-documents" ? "stock"
+    : payload.purpose === "transaction-stock-documents" ? "transactions"
     : payload.purpose === "welstory-stock-documents" ? "welstory_management" : null;
   if (payload.purpose !== undefined && !stockMenu) {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
@@ -179,7 +180,8 @@ Deno.serve(async (req) => {
     return json(req, 401, { error: "개인 사용자 로그인이 만료되었습니다. 다시 로그인해주세요." });
   }
   if (stockMenu && !session.permissions?.some((row) => row.menuCode === stockMenu && row.canView === true)) {
-    const error = stockMenu === "stock" ? "재고현황 조회 권한이 없습니다." : "삼성 거래처·품목 재고를 조회할 권한이 없습니다.";
+    const error = stockMenu === "stock" ? "재고현황 조회 권한이 없습니다."
+      : stockMenu === "transactions" ? "거래내역 조회 권한이 없습니다." : "삼성 거래처·품목 재고를 조회할 권한이 없습니다.";
     return json(req, 403, { error });
   }
   if (!stockMenu && !permissionGranted(session, permissionAction)) {

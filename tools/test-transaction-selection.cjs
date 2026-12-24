@@ -42,7 +42,8 @@ async function initialize(page){
     window.sbRpc=async(name,args)=>{
       if(name==='dbmt_erp_check_inventory'){
         const revision=String(qa.revision),unchanged=args.p_revision===revision;
-        return {ok:true,revision,unchanged,transactions:unchanged?null:structuredClone(qa.rows),prod:unchanged?null:[]};
+        return {ok:true,revision,unchanged,transactions:unchanged?null:structuredClone(qa.rows),
+          prod:unchanged||!DBMTAuth.can('production','view')?null:[]};
       }
       if(name==='dbmt_erp_save_transactions_checked'){
         qa.requests.push(structuredClone(args));
@@ -270,11 +271,55 @@ async function seedPdaReceipts(page){
 
 const pdaRow=(page,lot)=>page.locator('#t-body tr').filter({has:page.getByText(lot,{exact:true})});
 
+async function testTransactionDocuments(page){
+  await page.evaluate(()=>{
+    DBMTAuth.can=(menu,action='view')=>menu==='transactions' && action==='view';
+    Object.assign(qa.rows.find(row=>row.id==='a'),{origin:'국내산',lot:'L02610011234001'});
+    qa.rows.find(row=>row.id==='receipt').lot='';
+    qa.docs=[];
+    window.sbFunctionRequest=async(endpoint,params)=>{
+      qa.docs.push({endpoint,...params});
+      if(params.traceNo==='990000000002')await new Promise(resolve=>{qa.releaseDocs=resolve;});
+      return {ok:true,documents:endpoint==='livestock-trace-lookup'
+        ? [{number:'CERT-1',date:'2026-12-10',slaughterHouse:'가상 도축장'},{number:'CERT-2'}]
+        : [{number:'BL-'+params.traceNo,date:'2026-12-01'}]};
+    };
+  });
+  const [group,,single]=await seedPdaReceipts(page);
+  const lookup=lot=>pdaRow(page,lot).locator('.txn-col-manage .txn-documents-btn');
+  const dialog=page.locator('#stock-documents-modal'),cells=dialog.locator('#stock-documents-body td');
+  const close=()=>dialog.locator('#stock-documents-close').click();
+  const missing=page.locator('#t-body tr:has(.txn-col-lot:text-is("-"))');
+  assert.equal(await missing.count(),1);
+  assert.equal(await missing.locator('.txn-documents-btn').count(),0);
+  await lookup(group.lot).click();
+  await dialog.getByText('BL-'+group.lot,{exact:true}).waitFor();
+  assert.deepEqual(await cells.allTextContents(),['BL-'+group.lot,'2026-12-01']);
+  await close();
+  await lookup(single.lot).click();
+  await page.waitForFunction(()=>!!qa.releaseDocs);
+  await close();
+  await lookup('L02610011234001').click();
+  await dialog.getByText('CERT-1',{exact:true}).waitFor();
+  await page.evaluate(()=>qa.releaseDocs());
+  assert.match(await dialog.locator('#stock-documents-context').innerText(),/국내산.*L02610011234001/);
+  assert.deepEqual(await cells.allTextContents(),['CERT-1','2026-12-10','가상 도축장']);
+  await close();
+  assert.deepEqual(await page.evaluate(()=>qa.docs),[group.lot,single.lot,'L02610011234001'].map((traceNo,i)=>({
+    endpoint:i===2?'livestock-trace-lookup':'meatwatch-lookup',traceNo,purpose:'transaction-stock-documents',sessionToken:'qa'
+  })));
+  assert.equal(await page.evaluate(()=>qa.requests.length),0);
+}
+
 async function testPdaCorrections(page){
   const [first,second,single]=await seedPdaReceipts(page);
   for(const receipt of [single,first]){
-    const actions=pdaRow(page,receipt.lot).locator('.txn-col-manage button');
-    assert.deepEqual(await actions.allInnerTexts(),['수정','삭제','박스별'],'PDA receipt actions for LOT '+receipt.lot);
+    const row=pdaRow(page,receipt.lot),actions=row.locator('.txn-col-manage button');
+    assert.equal(receipt.storage,'냉동');
+    assert.equal((await row.locator('.txn-col-origin').innerText()).replace(/\s/g,''),'미국산가공장');
+    assert.deepEqual(await actions.allInnerTexts(),['조회','수정','삭제','박스별'],'PDA receipt actions for LOT '+receipt.lot);
+    assert(await actions.evaluateAll(buttons=>buttons.every(b=>b.offsetTop===buttons[0].offsetTop &&
+      b.getBoundingClientRect().right<=b.closest('td').getBoundingClientRect().right+1)),'Keep all four controls on one line within the action cell');
   }
   const date=page.locator('#t-date'),lot=page.locator('#t-lot'),save=page.locator('#t-add-btn');
   const edit=row=>pdaRow(page,row.lot).getByRole('button',{name:'수정',exact:true}).click();
@@ -378,7 +423,7 @@ async function testPdaBulkDate(page){
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
-    for(const test of [testDelete,testEdit,testCommonTrader,testPdaCorrections,testPdaBulkDate]){
+    for(const test of [testDelete,testEdit,testCommonTrader,testPdaCorrections,testPdaBulkDate,testTransactionDocuments]){
       const page=await browser.newPage({viewport:{width:1400,height:960},timezoneId:'Asia/Seoul',serviceWorkers:'block'});
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));

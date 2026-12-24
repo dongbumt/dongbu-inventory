@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
 type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse" | "label-pork-slaughterhouse"
-  | "welstory-stock-documents" | "inventory-stock-documents";
+  | "welstory-stock-documents" | "inventory-stock-documents" | "transaction-stock-documents";
 
 interface LookupRequest {
   sessionToken?: string;
@@ -159,6 +159,7 @@ async function fetchOptions(serviceKey: string, traceNo: string, optionNos: numb
 
 function stockDocumentMenu(purpose?: LookupPurpose) {
   return purpose === "inventory-stock-documents" ? "stock"
+    : purpose === "transaction-stock-documents" ? "transactions"
     : purpose === "welstory-stock-documents" ? "welstory_management" : null;
 }
 
@@ -398,6 +399,7 @@ Deno.serve(async (req) => {
       const error = purpose === "work-order-slaughterhouse" ? "작업지시를 등록하거나 수정할 권한이 없습니다."
         : purpose === "manual-label-slaughterhouse" ? "라벨을 출력할 권한이 없습니다."
         : stockMenu === "stock" ? "재고현황 조회 권한이 없습니다."
+        : stockMenu === "transactions" ? "거래내역 조회 권한이 없습니다."
         : stockMenu === "welstory_management" ? "삼성 거래처·품목 재고 조회 권한이 없습니다."
         : "거래내역을 입력하거나 수정할 권한이 없습니다.";
       return json(req, 403, { error });
@@ -411,7 +413,7 @@ Deno.serve(async (req) => {
     }
     const signal = AbortSignal.timeout(20000);
     try {
-      const documents = await gradeDocuments(traceNo, gradeKey, traceServiceKey, signal, stockMenu === "stock");
+      const documents = await gradeDocuments(traceNo, gradeKey, traceServiceKey, signal, stockMenu === "stock" || stockMenu === "transactions");
       return json(req, 200, { ok: true, traceNo, documents });
     } catch (error) {
       const message = signal.aborted ? "축산물품질평가원 확인서 조회 시간이 초과되었습니다."

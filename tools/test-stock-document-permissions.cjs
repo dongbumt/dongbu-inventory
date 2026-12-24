@@ -6,6 +6,7 @@ const {stripTypeScriptTypes} = require('node:module');
 
 const traceNo = '001234567890';
 const inventory = 'inventory-stock-documents';
+const transactions = 'transaction-stock-documents';
 const welstory = 'welstory-stock-documents';
 
 async function checkHandler(name, providerResponse) {
@@ -34,7 +35,7 @@ async function checkHandler(name, providerResponse) {
     assert.equal(response.status, expectedStatus, name + ' ' + purpose + ' ' + JSON.stringify(body));
     if (expectedStatus === 200) {
       const doc = {number: 'DOC1', date: '2026-12-01'};
-      if (name === 'livestock-trace-lookup' && purpose === inventory) doc.slaughterHouse = '가상 축산물공판장';
+      if (name === 'livestock-trace-lookup' && [inventory,transactions].includes(purpose)) doc.slaughterHouse = '가상 축산물공판장';
       assert.deepEqual(body, {ok: true, traceNo, documents: [doc]});
       assert.equal(providerCalls, callsBefore + 1);
     } else {
@@ -47,9 +48,20 @@ async function checkHandler(name, providerResponse) {
   await check(inventory, 401, '');
   await check(inventory, 401, 'expired');
   await check(welstory, 403);
+  await check(transactions, 403);
   await check(undefined, 403); // The transaction lookup still needs write permission.
+  permissions = [{menuCode: 'transactions', canView: true}];
+  await check(transactions, 200);
+  await check(transactions, 401, '');
+  await check(transactions, 401, 'expired');
+  await check(undefined, 403);
+  await check(inventory, 403);
+  await check(welstory, 403);
+  permissions = [{menuCode: 'transactions', canView: false, canUpdate: true}];
+  await check(transactions, 403);
   permissions = [{menuCode: 'welstory_management', canView: true}];
   await check(welstory, 200);
+  await check(transactions, 403);
   await check(inventory, 403);
   permissions = [{menuCode: 'stock', canView: false, canUpdate: true}];
   await check(inventory, 403);
@@ -65,5 +77,5 @@ Promise.all([
     '<abattNm> 가상 축산물공판장 </abattNm><abattDate>20261130</abattDate>' +
     '</item></items></body></response>'
   ))
-]).then(() => console.log('PASS: both document endpoints enforce separate inventory and Welstory view permissions.'))
+]).then(() => console.log('PASS: both document endpoints enforce separate transaction, inventory and Welstory view permissions.'))
   .catch(error => { console.error(error); process.exitCode = 1; });

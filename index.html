@@ -41,7 +41,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261221pdaprices1">
+<link rel="stylesheet" href="styles/main.css?v=20261223txndocs1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -8010,7 +8010,7 @@ async function showPage(id, btn){
   if(page.classList.contains('active') && tabs?.isOpen(id)) return true;
   const resume=tabs?.enter(id);
   btn=document.getElementById('nav-'+id.slice(2)) || btn;
-  if(id !== 'p-stock') document.getElementById('stock-documents-modal')?.close();
+  document.getElementById('stock-documents-modal')?.close();
   if(id !== 'p-stock') document.getElementById('stock-note-modal')?.close();
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
@@ -12334,6 +12334,7 @@ function renderTransactions(){
   const filtered = getFilteredTransactions('desc').rows;
   const rows = transactionDisplayRows(filtered);
   const dateSelection = window.DBMTTransactionDateSelection;
+  const canViewDocuments = typeof DBMTAuth === 'object' && DBMTAuth.can('transactions','view');
   dateSelection?.render(rows);
   const pdaBoxes = DBMTPdaTransactionSummary.countBoxes(filtered);
   document.getElementById('t-count').textContent=`(${rows.length}건${pdaBoxes ? ` · PDA ${pdaBoxes}박스` : ''})`;
@@ -12361,9 +12362,9 @@ function renderTransactions(){
     const product = htmlEscape(t.product || '-');
     const brand = htmlEscape(String(t.brand||'').trim()||productBrands.get(String(t.labelProductId||t.productId||''))||'-');
     const origin = htmlEscape(t.origin || '-');
-    const storage = htmlEscape(t.storage || '');
     const location = htmlEscape(DBMTStockLocations.transactionLabel(t));
     const lot = htmlEscape(t.lot || '-');
+    const hasLot = !/^(?:[-—]|미기록|미등록)?$/.test(String(t.lot ?? '').trim());
     const note = htmlEscape(DBMTPdaTransactionSummary.note(t) || '-') + (t._productionCostStatus==='pending' ? ' <small style="color:#666;white-space:nowrap;">원가 미확정</small>' : '');
     const weight = Number(t.weight || 0);
     const price = Number(t.price || 0);
@@ -12372,7 +12373,7 @@ function renderTransactions(){
     return `<tr>
     <td class="txn-col-date"><span class="txn-date-cell">${dateSelection?.checkbox(t) || ''}<time>${date}</time></span></td>
     <td class="txn-col-type"><span class="badge badge-${badgeClass}" style="${t.type==='생산입고'?'opacity:0.8;font-size:9px;':''}">${type}</span></td>
-    <td class="txn-col-trader">${trader}</td><td class="txn-col-product">${product}${t.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(t.packunit)}</span>`:''}</td><td class="txn-col-brand">${brand}</td><td class="txn-col-origin">${origin}${storage?` <span style="font-size:10px;color:#2980b9;border:1px solid #d6eaf8;border-radius:4px;padding:1px 5px;">${storage}</span>`:''}${location?` <span style="font-size:10px;color:#6c3483;border:1px solid #eadcf8;border-radius:4px;padding:1px 5px;">${location}</span>`:''}</td>
+    <td class="txn-col-trader">${trader}</td><td class="txn-col-product">${product}${t.packunit?` <span style="font-size:10px;color:#1a7ab5;border:1px solid #cfe6ff;background:#eef7ff;border-radius:999px;padding:1px 5px;">${htmlEscape(t.packunit)}</span>`:''}</td><td class="txn-col-brand">${brand}</td><td class="txn-col-origin">${origin}${location?` <span style="font-size:10px;color:#6c3483;border:1px solid #eadcf8;border-radius:4px;padding:1px 5px;">${location}</span>`:''}</td>
     <td class="txn-col-lot">${lot}${productionDate?`<small>생산 ${htmlEscape(productionDate)}</small>`:''}</td>
     <td class="txn-col-boxes">${isBoxBaseline ? `${boxCountDisplay(t.boxCountAfter)} <small>기준</small>` : boxCountDisplay(t.boxCount,'-',t)}</td>
     <td class="txn-col-weight">${weight.toFixed(2)}</td>
@@ -12386,6 +12387,7 @@ function renderTransactions(){
     <td class="txn-col-amount" id="txn-amt-${domId}">${pendingCost?'미확정':(amount || (t.type==='출고' && t.price!=='' && t.price!=null))?Math.round(amount).toLocaleString():'-'}</td>
     <td class="txn-col-note">${note}</td>
     <td class="txn-col-manage"><span class="txn-list-actions">
+      ${canViewDocuments && hasLot ? `<button type="button" class="btn btn-secondary btn-sm txn-documents-btn" title="이력번호 증빙 조회" aria-haspopup="dialog" aria-controls="stock-documents-modal" data-product="${product}" data-origin="${origin}" data-lot="${lot}" onclick="openTransactionDocuments(this.dataset)">조회</button>` : ''}
       ${t._receiptUseRows
         ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openEditProdEntry(${jsArg(t._prodId)})">생산일보</button>`
         : isPdaMove
@@ -14576,19 +14578,28 @@ function applyStockPermissionState(){
   }
 }
 
-async function openStockDocuments(index){
+function openStockDocuments(index){
   if(!stockPersonalCan('view')){ toast('재고현황 조회 권한이 없습니다.'); return; }
   const row = stockQuerySnapshot?.rows[index];
   if(!row){ toast('재고현황을 다시 조회해주세요.'); return; }
+  return showLotDocuments(row, 'stock');
+}
 
+function openTransactionDocuments({product, origin, lot}){
+  return showLotDocuments({product, origin, lot}, 'transactions');
+}
+
+async function showLotDocuments(row, menu){
+  const canView = () => activePageId() === 'p-' + menu && DBMTAuth.isPersonal() && DBMTAuth.can(menu,'view');
+  if(!canView()){ toast('이력번호 조회 권한을 확인해주세요.'); return; }
+  const documents = menu === 'transactions' ? DBMTTransactionDocuments : DBMTStockDocuments;
   const dialog = document.getElementById('stock-documents-modal');
   const status = document.getElementById('stock-documents-status');
   const table = document.getElementById('stock-documents-table');
   const body = document.getElementById('stock-documents-body');
   const source = document.getElementById('stock-documents-source');
   const token = DBMTAuth.getSessionToken();
-  const isCurrent = () => dialog.open && dialog.lookupIsCurrent === isCurrent && activePageId() === 'p-stock' &&
-    stockPersonalCan('view') && DBMTAuth.getSessionToken() === token;
+  const isCurrent = () => dialog.open && dialog.lookupIsCurrent === isCurrent && canView() && DBMTAuth.getSessionToken() === token;
   dialog.lookupIsCurrent = isCurrent;
   const context = document.getElementById('stock-documents-context');
   dialog.onclose = () => {
@@ -14606,7 +14617,7 @@ async function openStockDocuments(index){
 
   let result;
   try{
-    result = await DBMTStockDocuments.lookup(row, token, isCurrent);
+    result = await documents.lookup(row, token, isCurrent);
   }catch{
     result = {status:'unavailable'};
   }
@@ -25348,7 +25359,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="product-specs.js?v=20261216material1"></script>
 <script src="welstory-model.js?v=20261222proddate1"></script>
 <script src="welstory-print.js?v=20261222compact1"></script>
-<script src="welstory-stock-documents.js?v=20261204inventorydocs"></script>
+<script src="welstory-stock-documents.js?v=20261223txndocs1"></script>
 <script src="welstory-management.js?v=20261221wsdetails1"></script>
 <script src="welstory-catalog-model.js?v=20261215catalog1"></script>
 <script src="welstory-catalog-match.js?v=20261215match1"></script>
@@ -25391,7 +25402,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="daily-production.js?v=20261219day1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
-<script src="m02-auth.js?v=20261223weight1"></script>
+<script src="m02-auth.js?v=20261223txndocs1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-production.css?v=20261222sheet1">

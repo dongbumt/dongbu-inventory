@@ -4,6 +4,11 @@
   const pending = new Map();
   const queue = [];
   let session = '', active = 0;
+  const sources = {
+    stock: {purpose:'inventory-stock-documents', label:'재고현황'},
+    transactions: {purpose:'transaction-stock-documents', label:'거래내역'},
+    welstory_management: {purpose:'welstory-stock-documents', label:'삼성 비축재고'}
+  };
 
   function canRead(token, menu){
     const auth = root.DBMTAuth;
@@ -20,15 +25,18 @@
   }
 
   async function lookup(menu, row, token, isCurrent = ()=>true){
-    const inventory = menu === 'stock';
-    if(!canRead(token,menu)) return {status:'unavailable',records:[],message:inventory
-      ? '재고현황 조회 권한을 확인해주세요.' : '삼성 비축재고 조회 권한을 확인해주세요.'};
+    const {purpose,label} = sources[menu];
+    if(!canRead(token,menu)) return {status:'unavailable',records:[],message:label+' 조회 권한을 확인해주세요.'};
     if(session !== token){
       session = token;
       cache.clear();
       pending.clear();
     }
     const origin = root.normalizeOriginName(row.origin);
+    // A grouped transaction may list more than one origin. Never send a mixed domestic LOT to Meatwatch.
+    if(menu === 'transactions' && origin.includes('/') && origin.split('/').some(part=>root.normalizeOriginName(part)==='국내산')){
+      return {status:'unsupported',records:[]};
+    }
     const traceNo = String(row.lot || '').trim().replace(/[\s-]+/g,'').toUpperCase();
     const domestic = origin === '국내산';
     if(!origin || /^(?:[-—]|미상|미입력|미지정|불명|미확인)$/.test(origin) ||
@@ -52,12 +60,11 @@
       let result = {status:'unavailable',records:[]};
       try{
         if(canRead(token,menu) && job.views.some(view=>view())){
-          const purpose = inventory ? 'inventory-stock-documents' : 'welstory-stock-documents';
           const data = await root.sbFunctionRequest(endpoint,{sessionToken:token,traceNo,purpose});
           if(data?.ok !== true || !Array.isArray(data.documents)) throw new Error('이력조회 응답을 확인해주세요.');
           if(canRead(token,menu) && session === token){
             const records = data.documents.filter(record=>record && (record.number || record.date));
-            result = {status:records.length ? 'found' : 'empty',records:inventory && domestic ? records.slice(0,1) : records};
+            result = {status:records.length ? 'found' : 'empty',records:menu !== 'welstory_management' && domestic ? records.slice(0,1) : records};
             if(cache.size >= 300) cache.delete(cache.keys().next().value);
             cache.set(key,{result,expires:Date.now()+(records.length ? 15 : 1)*60000});
           }
@@ -74,4 +81,5 @@
   }
   root.DBMTWelstoryStockDocuments = Object.freeze({lookup:lookup.bind(null,'welstory_management')});
   root.DBMTStockDocuments = Object.freeze({lookup:lookup.bind(null,'stock')});
+  root.DBMTTransactionDocuments = Object.freeze({lookup:lookup.bind(null,'transactions')});
 })(globalThis);

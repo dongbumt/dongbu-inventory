@@ -17,7 +17,7 @@ const functions = ['stock-locations.js','stock-ledger.js','work-order-stock-grou
   'stockLedgerDateKey','parseOptionalBoxCount','boxCountDisplay','getStockMap','invalidateStockMap','htmlEscape','jsArg',
   'stockCanAdjustCurrent','stockTableColspan','setStockExportEnabled','getStockQueryFilters','stockQueryDescription',
   'showStockQueryState','markStockSearchPending','runStockSearch','resetStockAsOfDate','renderStock',
-  'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','openStockDocuments',
+  'stockManagementButtons','renderStockReceiptDetails','toggleStockReceiptDetails','openStockDocuments','showLotDocuments',
   'stockPersonalCan','applyStockPermissionState','closeStockAdjust','openStockAdjust','updateStockAdjustPermissions','saveStockAdjust',
   'getStockExportSnapshot','printStockReport','printStockCountSheet','exportStockCSV','stockSort'
 ].map(name => {

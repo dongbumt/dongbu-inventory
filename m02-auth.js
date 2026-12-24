@@ -107,6 +107,7 @@
     loadTxnToForm:['transactions','update'],
     updateTxnPrice:['transactions','update'],
     openPdaTransactionDetails:['transactions','view','uiOnly'],
+    openTransactionDocuments:['transactions','view','uiOnly'],
     refreshTransactionList:['transactions','view'],
     refreshInventoryStock:['stock','view'],
     deleteTransaction:['transactions','delete'],

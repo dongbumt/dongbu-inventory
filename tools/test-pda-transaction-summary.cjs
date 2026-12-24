@@ -295,7 +295,7 @@ const server=http.createServer((req,res)=>{
     assert.equal(await row.locator('.txn-col-weight').innerText(),'720.00');
     assert.equal(await row.locator('.txn-col-amount').innerText(),'3,201,840');
     assert.match(await row.locator('.txn-col-lot').innerText(),/생산 2026-10-13/);
-    assert.equal(await row.locator('input,button').count(),1,'Only the read-only drill-down is available');
+    assert.deepEqual(await row.locator('input,button').allTextContents(),['조회','박스별'],'Only read-only lookups are available');
     const route=await row.locator('.txn-col-origin span').last().boundingBox(),lot=await row.locator('.txn-col-lot').boundingBox();
     assert(route.x+route.width<=lot.x,'The warehouse route must not cover the lot');
     await page.locator('#t-table').screenshot({path:path.join(artifacts,'move-summary.png')});
