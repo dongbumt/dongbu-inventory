@@ -41,6 +41,109 @@ async function serveFixture(route){
   return route.fulfill({path:filename});
 }
 
+async function checkManualPdaBoxes({page,load,picker,single,bulk}){
+  const regular=Array.from({length:17},(_,i)=>({kind:'regular',barcode:'QA-REG-'+String(i+1).padStart(2,'0'),revision:i+2,weight:10}));
+  const split=[1,2].map(i=>({kind:'split',barcode:'QA-SPLIT-'+i,revision:i,weight:5}));
+  const mixed=[...regular,...split];
+  const labels=boxes=>boxes.map(({barcode,revision})=>({barcode,revision})).sort((a,b)=>a.barcode.localeCompare(b.barcode));
+  const popup=page.locator('#manual-split-outbound-dialog');
+  const submit=popup.locator('[data-split-outbound-submit]');
+  const toggle=popup.locator('[data-split-outbound-toggle]');
+  const status=popup.locator('[data-split-outbound-status]');
+  const regularChecks=popup.locator('[data-package-kind="regular"] input[type=checkbox]');
+  const splitChecks=popup.locator('[data-package-kind="split"] input[type=checkbox]');
+  const stock={...produced,weight:280,amount:280*produced.price,boxCount:29};
+  async function open(form,packages,weight,count){
+    await load(form,[stock]);
+    await picker(form,stock.lot);
+    await form.trader.fill('가상 거래처');
+    await form.weight.fill(String(weight));
+    await form.boxes.fill(String(count));
+    await form.price.fill('6700');
+    await page.evaluate(packages=>{window.reviewStock={packages,quantity:280,
+      heldWeight:packages.reduce((sum,p)=>sum+p.weight,0)};},packages);
+    await page.locator(form===single?'#t-add-btn':'#bulk-out-save-btn').click();
+    await popup.waitFor();
+  }
+  async function save(expected,weight,boxCount){
+    assert.ok(await submit.isEnabled(),await status.innerText());
+    await submit.click();
+    await page.waitForFunction(()=>calls.length===1);
+    const [[row]]=await page.evaluate(()=>calls);
+    assert.deepEqual([row.weight,row.boxCount,row.amount],[weight,boxCount,weight*6700]);
+    if(expected.length) assert.deepEqual(row._manualSplitLabels.sort((a,b)=>a.barcode.localeCompare(b.barcode)),labels(expected));
+    else assert.equal(row._manualSplitLabels,undefined);
+  }
+
+  // The registered cartons total 180 kg. Another 100 kg has no barcode.
+  for(const form of [single,bulk]){
+    await open(form,mixed,180,19);
+    assert.equal(await regularChecks.count(),17);
+    assert.equal(await splitChecks.count(),2);
+    assert.equal(await popup.locator('input:checked').count(),0);
+    await splitChecks.first().check();
+    await splitChecks.last().check();
+    assert.ok(await submit.isDisabled(),'Two 5 kg split labels cannot cover 180 kg with only 100 kg unregistered');
+    assert.match(await status.innerText(),/100\.00kg.*70\.00kg/);
+    if(form===single){
+      await page.setViewportSize({width:390,height:680});
+      assert.ok(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth),'The popup must fit a narrow screen');
+      const bounds=await submit.boundingBox();
+      assert.ok(bounds.y>=0 && bounds.y+bounds.height<=680,'The save button must stay on screen');
+      await page.setViewportSize({width:1440,height:960});
+    }
+    await toggle.click();
+    assert.equal(await popup.locator('input:checked').count(),19);
+    assert.match(await popup.locator('[data-split-outbound-summary]').innerText(),/19박스.*180\.00kg/);
+    await toggle.click();
+    assert.equal(await popup.locator('input:checked').count(),0);
+    await toggle.click();
+    await save(mixed,180,19);
+  }
+
+  await open(single,regular,10,1);
+  await regularChecks.nth(4).check();
+  await regularChecks.nth(7).check();
+  assert.ok(await submit.isDisabled(),'Do not ship boxes exceeding the requested weight or count');
+  await popup.locator('[data-split-outbound-cancel]').click();
+  assert.deepEqual(await page.evaluate(()=>calls),[]);
+  assert.equal(await single.weight.inputValue(),'10');
+  await page.locator('#t-add-btn').click();
+  await popup.waitFor();
+  assert.equal(await popup.locator('input:checked').count(),0,'Discard cancelled selections');
+  await regularChecks.nth(4).check();
+  await save([regular[4]],10,1);
+
+  await open(single,mixed,100,10);
+  assert.equal(await popup.locator('input:checked').count(),0);
+  await save([],100,10);
+
+  // Older servers only supply split labels and omit the kind field.
+  await open(bulk,split.map(({kind,...pkg})=>pkg),15,2);
+  await splitChecks.first().check();
+  await save([split[0]],15,2);
+
+  // If two outbound lines share a source, neither individual selection nor Select All may reuse a barcode.
+  await page.evaluate(packages=>{
+    const rows=['가상 거래처 A','가상 거래처 B'].map(trader=>({type:'출고',product:'가상 제품',stockRowId:'shared',
+      stockLocation:'가공장',weight:10,boxCount:1,trader}));
+    window.reviewResult=DBMTManualSplitOutbound.prepare(rows,async sources=>sources.map(source=>({
+      ...source,quantity:20,heldWeight:20,packages
+    }))).then(ok=>({ok,rows}));
+  },regular.slice(0,2));
+  await popup.waitFor();
+  const lines=popup.locator('fieldset');
+  await lines.first().locator('input[type=checkbox]').first().check();
+  assert.ok(await lines.last().locator('input[type=checkbox]').first().isDisabled());
+  await toggle.last().click();
+  assert.equal(await popup.locator('input:checked').count(),2);
+  await submit.click();
+  const result=await page.evaluate(()=>reviewResult);
+  assert.ok(result.ok);
+  assert.deepEqual(result.rows.map(r=>r._manualSplitLabels),regular.slice(0,2).map(r=>labels([r])));
+  console.log('PASS: single/bulk 19 PDA boxes (180 kg), regular and legacy split labels, cancellation and duplicate protection');
+}
+
 async function main(){
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
@@ -83,7 +186,8 @@ async function main(){
             calls.push(structuredClone(body.p_rows));
             return {ok:true,transactions:body.p_rows.length,rows:structuredClone(body.p_rows)};
           }
-          if(name==='dbmt_erp_get_manual_split_stock') return {ok:true,rows:[]};
+          if(name==='dbmt_erp_get_manual_split_stock') return {ok:true,
+            rows:window.reviewStock?body.p_sources.map(s=>({...s,...window.reviewStock})):[]};
           if(name==='dbmt_erp_get_bulk_outbound_raw_stock'){
             // The undated RPC sees the two later withdrawals, leaving only 5 kg per source.
             return {ok:true,rows:body.p_sources.map(s=>({...s,isPdaRaw:s.stockRowId.startsWith('raw-'),bookWeight:5,bookBoxes:1}))};
@@ -127,6 +231,7 @@ async function main(){
       await form.save();
       return page.evaluate(()=>calls);
     }
+    await checkManualPdaBoxes({page,load,picker,single,bulk});
     const history = [['manual',40,4],['PDA-LOT',50,5],['product',90,9]];
     const current = [['PDA-LOT',10,2],['product',60,6],['recent',20,2]];
     for(const form of [single,bulk]){

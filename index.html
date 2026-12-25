@@ -13,7 +13,7 @@
 <script src="pda-transaction-summary.js?v=20261221pdamove1"></script>
 <script src="transaction-bulk-date.js?v=20261215receipt1"></script>
 <script src="transaction-outbound-edit.js?v=20261221negative1"></script>
-<script src="manual-split-outbound.js?v=20261221negative1"></script>
+<script src="manual-split-outbound.js?v=20261225pdabox1"></script>
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
 <script src="work-order-blend.js?v=20261214pork1"></script>
@@ -41,7 +41,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261223txndocs1">
+<link rel="stylesheet" href="styles/main.css?v=20261225pdabox1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -838,11 +838,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
      거래내역
 ══════════════════════════════════════════ -->
 <div class="tab-panel" id="p-transactions">
-  <dialog id="manual-split-outbound-dialog" class="edit-modal" aria-labelledby="manual-split-outbound-title" style="max-width:620px;margin:auto;border:0;">
-    <h3 id="manual-split-outbound-title">분할 박스 선택</h3>
-    <p style="margin-bottom:12px;font-size:13px;color:#555;">실제로 출고하는 분할 박스의 라벨 번호를 확인하고 선택하세요.</p>
+  <dialog id="manual-split-outbound-dialog" class="edit-modal" aria-labelledby="manual-split-outbound-title" aria-describedby="outbound-box-guide">
+    <h3 id="manual-split-outbound-title">출고 박스 선택</h3>
+    <p id="outbound-box-guide">실제 출고할 박스의 바코드를 확인하고 선택하세요. 남은 중량은 바코드 미연결 재고에서 차감됩니다.</p>
     <div data-split-outbound-list></div>
-    <p data-split-outbound-status role="status" style="margin:8px 0 0;color:#8b2424;font-size:12px;"></p>
+    <p data-split-outbound-status role="status"></p>
     <div class="em-btns">
       <button type="button" class="btn btn-secondary" data-split-outbound-cancel>취소</button>
       <button type="button" class="btn btn-primary" data-split-outbound-submit>출고 저장</button>
@@ -6884,7 +6884,7 @@ async function prepareManualSplitOutbound(rows){
   return DBMTManualSplitOutbound.prepare(rows, async sources => {
     const token = personalServerWriteToken('transactions', 'create');
     const result = await sbRpc('dbmt_erp_get_manual_split_stock', {p_token:token,p_sources:sources});
-    return assertPersonalServerResult(result, '분할 박스 재고를 확인하지 못했습니다.').rows;
+    return assertPersonalServerResult(result, 'PDA 박스 재고를 확인하지 못했습니다.').rows;
   });
 }
 
