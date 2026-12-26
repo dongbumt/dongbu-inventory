@@ -42,15 +42,44 @@
       return summary;
     });
   }
+  function stockSearch(query){
+    const text=String(query||'').trim().toLowerCase().replace(/[“”]/g,'"');
+    // Keep spaces and ampersands inside a quoted product name.
+    const tokens=text.match(/"[^"]*"|[^\s&]+/g)||[];
+    if(!tokens.length)return ()=>true;
+    const names=[],words=[];
+    for(const token of tokens){
+      if(token.startsWith('"')&&token.endsWith('"'))names.push(token.slice(1,-1).trim());
+      else words.push(token);
+    }
+    return row=>{
+      if(names.length && !names.every(name=>name && name===String(row.product||'').trim().toLowerCase()))return false;
+      if(!words.length)return true;
+      const date=displayDate(row),expiry=row.receiptExpiry||'';
+      // Preserve existing one-piece searches such as 가공장후지(작업).
+      if(tokens.length===1){
+        return date.includes(words[0])||expiry.includes(words[0])||
+          globalThis.DBMTStockLedger.filterRows(members(row),{query:words[0],status:''}).length>0;
+      }
+      // Keep fields separate so e.g. the end of a LOT and start of a date cannot
+      // form a match. Conditions must hold for the same receipt within a PDA group.
+      return members(row).some(source=>{
+        const fields=[globalThis.DBMTStockLocations?.label(source.stockLocation)??source.stockLocation,
+          source.product,source.brand,source.grade,source.packunit,source.lot,source.proddate,
+          source.origin,source.price||'',source.stockNote,date,expiry].join('\n').toLowerCase();
+        return words.every(word=>fields.includes(word));
+      });
+    };
+  }
   function filterRows(rows,filters={}){
     const ledger=globalThis.DBMTStockLedger;
-    const query=String(filters.query||'').trim();
+    const matches=stockSearch(filters.query);
     const candidates=ledger.filterRows(rows,{...filters,status:'',query:''});
     return candidates.filter(row=>{
       const available=row.stock>.01||hasNegative(row);
       if(filters.status==='재고'&&!available)return false;
       if(filters.status==='소진'&&available)return false;
-      return !query||displayDate(row).includes(query)||row.receiptExpiry?.includes(query)||ledger.filterRows(members(row),{query,status:''}).length>0;
+      return matches(row);
     });
   }
   function summarize(rows){

@@ -61,6 +61,9 @@ const fixture=[
     assert.equal(madeRows.filter(row=>row.includes('생산 2026-10-15')).length,2);
     assert.equal(madeRows.filter(row=>row.includes('입고일(생산일) 2026-10-16 (2026-10-15)')).length,1);
     await page.screenshot({path:path.join(artifacts,'stock.png'),fullPage:true});
+    await page.locator('#stock-search').fill('“가상 생산품” & qa-lot 3mm 2026-10-16');
+    assert.equal(await page.locator('#stock-count').innerText(),'1항목');
+    assert.match(await page.locator('#stock-summary').innerText(),/10kg/);
     await page.locator('#stock-search').fill('3mm');assert.equal(await page.locator('#stock-count').innerText(),'2항목');assert.match(await page.locator('#stock-summary').innerText(),/80kg/);
     await page.locator('#stock-search').fill('');await page.locator('#stock-location').selectOption('가공장');assert.match(await page.locator('#stock-summary').innerText(),/135kg/);
     await page.locator('#stock-location').selectOption('');await page.locator('#stock-positive').selectOption('소진');assert.equal(await page.locator('#stock-count').innerText(),'1항목');assert.match(await page.locator('#stock-list').innerText(),/가상 소진품/);

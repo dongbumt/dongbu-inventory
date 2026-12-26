@@ -148,6 +148,17 @@ async function testLogic(){
   assert.equal(ctx.printed.kind, 'count');
   assert.equal(ctx.printed.rows[0].stock, 20);
   assert.equal(ctx.printed.filters.location, '물류창고');
+  el['stock-location-filter'].value = '';
+  el['stock-search'].value = '"테스트 생산품" & 0987'; ctx.renderStock();
+  assert.equal(ctx.stockQuerySnapshot.rows.length, 1);
+  ctx.exportStockCSV();
+  assert.equal(ctx.csvResult.rows.length, 2);
+  assert.equal(ctx.csvResult.rows[1][6], made.lot);
+  for(const print of [ctx.printStockReport,ctx.printStockCountSheet]){
+    print();
+    assert.deepEqual(Array.from(ctx.printed.rows,r=>r.lot),[made.lot]);
+    assert.equal(ctx.printed.filters.query, el['stock-search'].value);
+  }
   el['stock-search'].value = '검색결과 없음'; ctx.renderStock();
   assert.equal(ctx.stockQuerySnapshot.rows.length, 0);
   assert.match(el['stock-body'].innerHTML, /항목 없음/);
@@ -359,6 +370,11 @@ async function testBrowser(){
     assert.equal(await countPopup.locator('tbody tr:first-child td').nth(8).innerText(), '');
     assert.equal(await countPopup.locator('tbody tr:first-child td').nth(9).innerText(), '');
     await countPopup.close();
+    await page.locator('#stock-search').fill('"테스트 생산품" & 0987');
+    await page.locator('#stock-search').press('Enter');
+    await page.waitForFunction(()=>!stockSearchDirty);
+    assert.deepEqual(await page.locator('#stock-body tr td:nth-child(6)').allTextContents(),[made.lot]);
+    assert.ok(await page.locator('#stock-search-help').isVisible());
     await page.locator('#stock-search').fill('생산품');
     assert.equal(await page.locator('#stock-print-btn').isDisabled(), true);
     await page.locator('#stock-search-btn').click();

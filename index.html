@@ -17,7 +17,7 @@
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
 <script src="work-order-blend.js?v=20261214pork1"></script>
-<script src="stock-receipt-view.js?v=20261224stockdates1"></script>
+<script src="stock-receipt-view.js?v=20261225search1"></script>
 <script src="stock-note-editor.js?v=20261214notes1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
 <script src="label-product-selection.js?v=20261209multispec1"></script>
@@ -1539,7 +1539,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <label for="stock-as-of-date" style="font-size:12px;white-space:nowrap;">기준일</label>
         <input type="date" id="stock-as-of-date" style="width:150px;" onchange="markStockSearchPending()" oninput="markStockSearchPending()" aria-describedby="stock-query-note">
         <button class="btn btn-secondary btn-sm" onclick="resetStockAsOfDate()">현재</button>
-        <input placeholder="품목·이력번호·입고일·생산일" id="stock-search" style="width:180px;" autocomplete="off" oninput="markStockSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runStockSearch();}">
+        <input placeholder="품목·이력번호·입고일·생산일" id="stock-search" aria-label="재고 통합검색" aria-describedby="stock-search-help" style="width:220px;" autocomplete="off" oninput="markStockSearchPending()" onkeydown="if(event.key==='Enter'){event.preventDefault();runStockSearch();}">
         <button id="stock-search-btn" class="btn btn-primary btn-sm" onclick="runStockSearch()">조회</button>
         <select id="stock-location-filter" style="font-size:12px;padding:7px 10px;width:auto;" onchange="markStockSearchPending()">
           <option value="">전체 지점</option>
@@ -1557,7 +1557,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <button id="stock-csv-btn" class="btn btn-secondary btn-sm" onclick="exportStockCSV()" disabled>CSV</button>
       </div>
     </div>
-    <div id="stock-query-note" style="font-size:12px;color:#555;line-height:1.6;margin:0 0 12px;">기준일 미선택: 현재 재고 · 날짜 선택 시 해당일 마감 기준으로 조회합니다.</div>
+    <div style="display:flex;flex-wrap:wrap;gap:2px 20px;font-size:12px;color:#555;line-height:1.6;margin:0 0 12px;">
+      <span id="stock-query-note">기준일 미선택: 현재 재고 · 날짜 선택 시 해당일 마감 기준으로 조회합니다.</span>
+      <span id="stock-search-help">공백 또는 &amp;로 구분하면 모든 조건을 검색합니다. 품목명은 큰따옴표로 정확히 검색하세요. 예) <strong>"후지(작업)" 6436</strong></span>
+    </div>
     <div class="stat-grid" id="stock-stats"></div>
     <div class="tbl-wrap">
       <table id="stock-table">

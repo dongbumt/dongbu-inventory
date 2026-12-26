@@ -33,6 +33,26 @@ assert.equal(group(receipts.map(({_pdaRawRequestId,...row})=>row)).length,10,'Or
 assert.equal(group(receipts.map(row=>({...row,type:'생산입고'}))).length,10,'Produced stock stays independent');
 assert.equal(view.filterRows(grouped,{query:receiptDate,status:'재고'}).length,1,'Search finds the displayed receipt date');
 assert.equal(view.filterRows(grouped,{query:'2026-07-23',status:'재고'}).length,1,'Search finds dates within whole bundle');
+assert.equal(view.filterRows(grouped,{query:'"QA 돈등심" & swift 2026-07-23 '+receiptDate}).length,1);
+assert.equal(view.filterRows(grouped,{query:'2026-07-23 2026-07-30'}).length,0,'Do not combine unrelated manufacturing dates in a bundle');
+const example={product:'후지(작업)',brand:'QA',grade:'A',packunit:'5KG',lot:'120008906436',stockLocation:'가공장',
+  origin:'국내산',stockNote:'푸드박스(제육)',stock:24};
+const samples=[example,{...example,product:'미후지(작업)',stockNote:'큐브'},
+  {...example,stockLocation:'물류창고',lot:'120000602086',stockNote:'푸드박스(잡채)'},
+  {...example,product:'후지 & 갈비',stock:0}];
+const find=(query,options={})=>view.filterRows(samples,{query,status:'재고',...options}).map(row=>row.lot);
+assert.deepEqual(find('후지(작'),samples.slice(0,3).map(row=>row.lot));
+assert.deepEqual(find('가공장후지(작업)'),[example.lot]);
+for(const query of ['후지 6436','후지&6436',' 6436  &&  후지 '])assert.deepEqual(find(query),[example.lot,example.lot]);
+assert.deepEqual(find('"후지(작업)"'),[example.lot,samples[2].lot]);
+for(const query of ['"후지(작업)" 6436','6436 & “후지(작업)”','후지 푸드박스 제육','qa & 5kg 제육 국내산']){
+  assert.deepEqual(find(query),[example.lot]);
+}
+assert.deepEqual(find('"후지(작업)" 6436',{location:'물류창고'}),[]);
+assert.deepEqual(find('"후지 & 갈비" 6436',{status:'소진'}),[example.lot]);
+assert.deepEqual(find('"후지" 6436'),[]);
+assert.deepEqual(find('후지 6436 잡채'),[]);
+assert.deepEqual(find('후지 5KG1200'),[],'Search terms cannot span separate columns');
 assert.equal(view.filterRows(grouped,{location:'물류창고'}).length,0);
 const shortage=group([...receipts.slice(0,2),{...receipts[0],type:'사용',weight:receipts[0].weight+10,boxCount:receipts[0].boxCount+1}])[0];
 assert(view.hasNegative(shortage));assert(shortage.stock>0);assert.equal(shortage.stockBoxes,null);
@@ -103,6 +123,7 @@ assert.equal(datedBundle.length,1,'Dates alone must not split a PDA stock bundle
 assert.equal(datedBundle[0].receiptExpiry,'2028-03-04');
 assert.equal(datedBundle[0].stockNote,'고객사 A');
 assert.equal(view.filterRows(datedBundle,{query:'2028-03-04'}).length,1);
+assert.equal(view.filterRows(datedBundle,{query:'고객사 2028-03-04 & '+lot}).length,1);
 assert.equal(group([dated[0],{...dated[1],note:'입고 확인'}]).length,1,'A missing date does not change other note text');
 assert.equal(group([dated[0],{...dated[1],note:'다른 용도 / 소비기한: 2028-03-04'}]).length,2);
 assert.equal(group(dated.map(row=>({...row,lot:''}))).length,2,'Missing lot numbers do not share expiry');
