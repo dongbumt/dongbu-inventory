@@ -41,7 +41,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261225pdabox1">
+<link rel="stylesheet" href="styles/main.css?v=20261227workbox1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -23427,7 +23427,8 @@ window.workOrderEditVersion=null;
 let workOrderPendingSave=null,workOrderSaving=false;
 
 function workOrderDraftSignature(){
-  return JSON.stringify([...document.querySelectorAll('#wo-editor input,#wo-editor select')].map(el=>[el.id||el.className,el.value]));
+  const fields=[...document.querySelectorAll('#wo-editor input,#wo-editor select')].map(el=>[el.id||el.className,el.type==='checkbox'?el.checked:el.value]);
+  return JSON.stringify([fields,globalThis.DBMTWorkOrderBoxes?.signature()]);
 }
 
 function setWorkOrderSaving(busy){
@@ -23630,6 +23631,7 @@ function configureWorkOrderBlend(product,restore=null){
 
 function updateWorkOrderInputTotal(){
   const rows=workOrderSourceRows();
+  if(globalThis.DBMTWorkOrderBoxes)rows.forEach(DBMTWorkOrderBoxes.sync);
   const total=rows.reduce((sum,row)=>sum+parseAppNumber(row.querySelector('.wo-input-weight')?.value),0);
   const count=rows.filter(row=>row.querySelector('.wo-stock-key')?.value).length;
   const boxes=totalRecordedBoxes(rows.filter(row=>row.querySelector('.wo-stock-key')?.value).map(row=>({boxCount:row.querySelector('.wo-input-box-count')?.value})));
@@ -24120,7 +24122,9 @@ function collectWorkOrderForm(){
       alert(`${stock.product}: 현재 재고 ${boxCountDisplay(availableBoxes)}박스보다 투입 박스수가 큽니다.`);return null;
     }
     let inputs;
-    if(stock._workOrderStockRows){
+    try{inputs=globalThis.DBMTWorkOrderBoxes?.inputs(row,stock);}
+    catch(error){alert(error.message);return null;}
+    if(!inputs && stock._workOrderStockRows){
       const saved=row._sourceInputs;
       if(saved&&Math.round(saved.reduce((sum,item)=>sum+parseAppNumber(item.inputWeight),0)*100)===qtyHundredths&&totalRecordedBoxes(saved)===boxCount){
         // 합계가 충분해도 다른 입고분으로 기존 투입량을 대신 채우지 않는다.
@@ -24138,7 +24142,7 @@ function collectWorkOrderForm(){
           sourceStock:workOrderStockSnapshot(item.stock),inputWeight:item.inputWeight,boxCount:item.boxCount}));}
         catch(error){alert(error.message);return null;}
       }
-    }else inputs=[{sourceStockKey:key,sourceStock:workOrderStockSnapshot(stock),inputWeight:qty,boxCount}];
+    }else if(!inputs)inputs=[{sourceStockKey:key,sourceStock:workOrderStockSnapshot(stock),inputWeight:qty,boxCount}];
     for(const input of inputs){
       const identity=workOrderInputKey(input);
       if(usedKeys.has(identity)){alert('같은 재고는 한 번만 선택하고 투입량을 합쳐 입력해주세요.');return null;}
@@ -24214,16 +24218,31 @@ async function saveWorkOrder(){
   if(await globalThis.DBMTInventorySync?.beforeSave('workorders')===false || workOrderSaving)return;
   let row = collectWorkOrderForm();
   if(!row) return;
-  const draft=workOrderDraftSignature();
-  if(workOrderPendingSave){
-    row=workOrderPendingSave.draft===draft?workOrderPendingSave.row:{...row,id:workOrderPendingSave.row.id};
-  }
+  let draft=workOrderDraftSignature();
+  const pending=workOrderPendingSave;
   const expected=workOrderPendingSave?.version??window.workOrderEditVersion;
-  workOrderPendingSave={row,draft,version:expected};
   setWorkOrderSaving(true);
   try{
     if(!window.DBMTWorkOrders)throw new Error('작업지시 저장 기능을 불러오지 못했습니다. 새로고침해주세요.');
-    await DBMTWorkOrders.write(row,expected);
+    let selection;
+    if(pending?.draft===draft){
+      row=pending.row;
+      selection=pending.selection;
+    }else{
+      if(globalThis.DBMTWorkOrderBoxes){
+        const review=await DBMTWorkOrderBoxes.prepare(row);
+        if(!review)return;
+        if(review.boxes){
+          selection=review;
+          row=collectWorkOrderForm();
+          if(!row)return;
+          draft=workOrderDraftSignature();
+        }
+      }
+      if(pending)row={...row,id:pending.row.id};
+    }
+    workOrderPendingSave={row,draft,version:expected,selection};
+    await DBMTWorkOrders.write(row,expected,false,selection);
     workOrderPendingSave=null;
     if(workOrderDraftSignature()===draft) resetWorkOrderForm(true);
     else{
@@ -24231,7 +24250,7 @@ async function saveWorkOrder(){
       window.workOrderEditVersion=DBMTWorkOrders.versionFor(row.id);
     }
     try{if(typeof recordDataChange==='function')recordDataChange({menu:'작업지시',action:expected?'수정':'저장',target:row.product,summary:row.title||row.product,refId:row.id});}catch(error){console.warn('작업지시 변경이력 표시 실패:',error);}
-    toast('작업지시가 저장됐습니다.');
+    toast(selection?'작업지시가 저장됐습니다. PDA '+selection.boxes.length+'박스 투입 예약 완료':'작업지시가 저장됐습니다.');
   }catch(error){
     alert('작업지시 저장을 완료하지 못했습니다. 입력 내용은 유지됩니다.\n'+(error?.message||error));
   }finally{setWorkOrderSaving(false);}
@@ -25378,7 +25397,9 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="production-output-note.js?v=20261220prodnote2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>
-<script src="work-orders-sync.js?v=20261222completed1"></script>
+<script src="work-orders-sync.js?v=20261227workbox1"></script>
+<script src="work-order-box-dialog.js?v=20261227workbox1"></script>
+<script src="work-order-boxes.js?v=20261227workbox1"></script>
 <script src="product-catalog-sync.js?v=20261217opt1"></script>
 <script src="vendor/qrcode-generator/qrcode.js"></script>
 <script src="work-order-picks.js?v=20261217"></script>

@@ -344,6 +344,131 @@ async function checkCarryOrderEdits(page){
   await assertLock(0,true);await assertLock(1,true);
   console.log('PASS: legacy carry migration, exact unchanged 112.33 + 0.86 kg prefix, same-lot and PDA group exclusion, adding/editing/deleting only new material through the work-order form');
 }
+async function checkManualWorkOrderBoxes(page){
+  // Load the real picker only here. Earlier tests also exercise the legacy form without it.
+  await page.setViewportSize({width:1440,height:1000});
+  await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/work-order-output-lots.css'),'utf8')});
+  await page.evaluate(()=>{
+    window.getSupabasePassword=()=> 'qa-token';
+    window.DBMTAuth={isPersonal:()=>true,can:()=>true};
+    window.DBMTInventorySync={state:()=> 'ready',beforeSave:async()=>true};
+    window.boxWrites=[];
+    window.boxRows=[];
+    window.sbRpc=async(name,{p_token,p_sources})=>{
+      if(name!=='dbmt_erp_work_material_boxes'||p_token!=='qa-token'||!Array.isArray(p_sources))throw new Error('Unexpected work order lookup');
+      return {ok:true,rows:structuredClone(boxRows.filter(b=>p_sources.some(s=>s.stockRowId===b.stockRowId)))};
+    };
+    DBMTWorkOrders.write=async(row,version,remove,selection)=>{
+      boxWrites.push(structuredClone({row,version,remove,selection}));
+      workOrders=[structuredClone(row)];
+    };
+  });
+  for(const file of ['work-order-box-dialog.js','work-order-boxes.js']){
+    await page.addScriptTag({content:fs.readFileSync(path.join(root,file),'utf8')});
+  }
+  const dialog=page.locator('dialog.wo-box-dialog');
+  const options=dialog.locator('.wo-box-option input');
+  const submit=dialog.locator('.wo-box-submit');
+  const save=page.locator('#wo-save-btn');
+  const closeWait=async()=>{
+    await dialog.waitFor({state:'detached'});
+    await page.waitForFunction(()=>!workOrderSaving);
+  };
+  await page.evaluate(()=>{
+    resetFixture();
+    alerts.length=0;
+    const raw={type:'입고',date:'2026-10-20',product:'QA 원료육',lot:'QA-LOT',stockLocation:'가공장',weight:4,boxCount:1,
+      origin:'국내산',price:5000,_pdaAction:'receive',_pdaRawRequestId:'qa-scanned'};
+    transactions=userTransactions=['first','second'].map((id,i)=>({...raw,id,stockRowId:id,proddate:'2026-10-1'+i}));
+    stockMap=DBMTStockLedger.calculate(transactions);
+    boxRows=transactions.map(t=>({stockRowId:t.stockRowId,stockArrivalDate:'',quantity:4,heldWeight:4,
+      packages:[{kind:'raw',barcode:'QA-'+t.id,weight:4,revision:2}]}));
+    selectWorkOrderStock(workOrderStockOptions()[0].key,workOrderSourceRows()[0].querySelector('.wo-stock-search'));
+  });
+  await page.locator('#wo-product').fill('QA 생산품');
+  const row=page.locator('#wo-source-rows .wo-source-row').first();
+  await row.locator('.wo-box-pick').click();
+  await dialog.waitFor();
+  assert.equal(await options.count(),2);
+  // Identical weights deliberately make FIFO pick the wrong member if selection is lost.
+  await dialog.locator('.wo-box-option').filter({hasText:'QA-first'}).locator('input').uncheck();
+  await dialog.locator('.wo-box-option').filter({hasText:'QA-second'}).locator('input').check();
+  await submit.click();
+  await closeWait();
+  assert.equal(Number(await row.locator('.wo-input-weight').inputValue()),4);
+  assert.equal(await row.locator('.wo-input-box-count').inputValue(),'1');
+  assert.equal(await page.evaluate(()=>boxWrites.length),0,'Choosing a box does not write or reserve it');
+  await save.click();
+  await page.waitForFunction(()=>!workOrderSaving);
+  const direct=await page.evaluate(()=>boxWrites[0]);
+  assert.ok(direct,await page.evaluate(()=>alerts.at(-1)));
+  assert.deepEqual(direct.row.sourceInputs.map(s=>[s.sourceStock.stockRowId,s.inputWeight,s.boxCount]),[['second',4,1]]);
+  assert.equal(direct.remove,false);
+  assert.ok(direct.selection.requestId);
+  assert.deepEqual(direct.selection.boxes,[{barcode:'QA-second',stockRowId:'second',stockArrivalDate:'',revision:2}]);
+
+  // Reopen an already saved manual order. Only the 10.88 kg line needs product label reservations.
+  await page.evaluate(()=>{
+    resetFixture();
+    const base={product:'삼겹살(작업)',lot:'QA-REUSE',date:'2026-12-22',type:'생산입고',price:6400,origin:'스페인',stockLocation:'가공장'};
+    transactions=userTransactions=[
+      {...base,id:'raw',stockRowId:'raw',product:'삼겹살',type:'입고',weight:92.93,boxCount:6},
+      {...base,id:'split',stockRowId:'split',weight:10.88,boxCount:2,stockNote:'에이치더블'},
+      {...base,id:'loose',stockRowId:'loose',weight:9,boxCount:3,stockNote:'에이치더블(3k/B)'}];
+    stockMap=DBMTStockLedger.calculate(transactions);
+    const inputs=transactions.map((t,i)=>{
+      const s=bulkOutboundStockOptions().find(stock=>stock.stockRowId===t.stockRowId);
+      return {sourceStock:workOrderStockSnapshot(s),sourceStockKey:s.key,inputWeight:[35.54,10.88,3][i],boxCount:[3,2,1][i]};
+    });
+    workOrders=[{id:'qa-reuse',date:'2026-12-27',product:base.product,title:'QA 재투입',lot:base.lot,
+      sourceInputs:inputs,sourceStock:inputs[0].sourceStock,sourceStockKey:inputs[0].sourceStockKey,inputWeight:49.42,inputBoxCount:6}];
+    boxRows=[{stockRowId:'split',stockArrivalDate:'',quantity:10.88,heldWeight:10.88,packages:[
+      {kind:'split',barcode:'QA-A',revision:5,weight:10},{kind:'split',barcode:'QA-B',revision:6,weight:0.88}]}];
+    editWorkOrder('qa-reuse');
+  });
+  await page.locator('#wo-editor').screenshot({path:path.join(artifacts,'work-box-editor.png')});
+  await page.evaluate(()=>{
+    window.availableRow=boxRows[0];
+    boxRows=[{...availableRow,quantity:0,reserved:10.88,heldWeight:0,packages:[]}];
+  });
+  await save.click();
+  await page.waitForFunction(()=>!workOrderSaving);
+  assert.match(await page.evaluate(()=>alerts.pop()),/예약/);
+  assert.equal(await page.evaluate(()=>boxWrites.length),1,'Cannot reuse boxes reserved by another worker');
+  await page.evaluate(()=>{boxRows=[availableRow];});
+  await save.click();
+  await dialog.waitFor();
+  await dialog.screenshot({path:path.join(artifacts,'work-box-review.png')});
+  assert.equal(await dialog.locator('.wo-box-group').count(),1);
+  assert.equal(await dialog.locator('input:checked').count(),2,'Preselect both boxes only for exact full consumption');
+  await options.first().uncheck();
+  assert.equal(await submit.isDisabled(),true);
+  await dialog.locator('.wo-box-cancel').click();
+  await closeWait();
+  assert.equal(await page.evaluate(()=>boxWrites.length),1,'Cancellation must not save the draft');
+  assert.equal(await page.locator('#wo-edit-id').inputValue(),'qa-reuse');
+  await save.click();
+  await dialog.waitFor();
+  await options.first().check();
+  await options.last().check();
+  await submit.click();
+  await closeWait();
+  const writes=await page.evaluate(()=>boxWrites);
+  assert.equal(writes.length,2,await page.evaluate(()=>alerts.at(-1)));
+  const edited=writes[1];
+  assert.equal(edited.version,'qa-version');
+  assert.equal(edited.remove,false);
+  assert.equal(edited.row.id,'qa-reuse');
+  assert.equal(edited.row.inputWeight,49.42);
+  assert.equal(edited.row.inputBoxCount,6);
+  assert.deepEqual(edited.row.sourceInputs.map(s=>[s.sourceStock.stockRowId,s.inputWeight,s.boxCount]),
+    [['raw',35.54,3],['split',10.88,2],['loose',3,1]]);
+  assert.ok(edited.selection.requestId);
+  assert.notEqual(edited.selection.requestId,direct.selection.requestId);
+  assert.deepEqual(edited.selection.boxes.map(b=>[b.stockRowId,b.stockArrivalDate,b.barcode,b.revision]).sort(),
+    [['split','','QA-A',5],['split','','QA-B',6]]);
+  console.log('PASS: explicit PDA box selection within a receipt group and 10.88kg split-label review, cancellation, exact weights and versioned save');
+}
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -449,6 +574,7 @@ async function checkCarryOrderEdits(page){
     await checkFullWeightInput(page);
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'work-order-carryover.js'),'utf8')});
     await checkCarryOrderEdits(page);
+    await checkManualWorkOrderBoxes(page);
     assert.deepEqual(await page.evaluate(()=>seed),receipts);assert.deepEqual(errors,[]);
     console.log('PASS: real work-order popup -> one choice, keyboard selection, one editor row, original-source-only saves, immutable edit round trip, exact partial quantities/boxes, duplicate exclusion/release, legacy partial selection, stale confirmation and 1440/390px layouts');
     console.log('Artifacts: '+artifacts);

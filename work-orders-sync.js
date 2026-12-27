@@ -141,7 +141,11 @@
       }
     }
   }
-  function write(row,expectedVersion,remove=false){
+  function write(row,expectedVersion,remove=false,selection=null){
+    if(selection&&!remove){
+      return mutate('dbmt_erp_write_work_order_boxes',{p_row:row,p_expected_version:expectedVersion??null,
+        p_request_id:selection.requestId,p_boxes:selection.boxes});
+    }
     return mutate('dbmt_erp_write_work_order',{p_row:row,p_expected_version:expectedVersion??null,p_delete:remove},remove);
   }
   async function getCarryState(id){
