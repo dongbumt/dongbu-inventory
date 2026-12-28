@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse" | "label-pork-slaughterhouse"
+type LookupPurpose = "work-order-slaughterhouse" | "manual-label-slaughterhouse" | "label-pork-slaughterhouse" | "label-cattle-slaughterhouse"
   | "welstory-stock-documents" | "inventory-stock-documents" | "transaction-stock-documents";
 
 interface LookupRequest {
@@ -253,37 +253,39 @@ async function bundleMembers(traceNo: string, key: string, signal: AbortSignal, 
   return [];
 }
 
-function porkHouseNames(rows: TraceRow[]) {
+function labelHouseNames(rows: TraceRow[]) {
   const names = distinct(rows, ["butcheryPlaceNm", "butchPlaceNm"])
     .flatMap(name => name.split(/\s+\/\s+|[\r\n]+/))
     .map(name => name.trim().replace(/\s+/g, " ")).filter(Boolean);
   return [...new Set(names)];
 }
 
-async function porkSlaughterOptions(key: string, traceNo: string): Promise<OptionResult[]> {
+async function labelSlaughterOptions(key: string, traceNo: string, species: "pig" | "cattle"): Promise<OptionResult[]> {
   const signal = AbortSignal.timeout(20000);
-  const slaughter = async (pigNo: string) => {
-    const result = await fetchOption(key, pigNo, 3, signal);
-    const rows = result.rows.filter(row => !row.pigNo || cleanTraceNo(row.pigNo) === pigNo);
+  const field = species === "cattle" ? "cattleNo" : "pigNo";
+  const memberNo = (row: TraceRow) => domesticAnimalNo(cleanTraceNo(row[field]));
+  const slaughter = async (animalNo: string) => {
+    const result = await fetchOption(key, animalNo, 3, signal);
+    const rows = result.rows.filter(row => !row[field] || memberNo(row) === animalNo);
     return { ...result, rows, ok: rows.length > 0 };
   };
-  if (!traceNo.startsWith("L")) return [await slaughter(traceNo)];
+  if (!traceNo.startsWith("L")) return [await slaughter(domesticAnimalNo(traceNo))];
   const detail = await fetchOption(key, traceNo, 9, signal);
   const members = detail.rows.filter(row => (!row.lotNo || cleanTraceNo(row.lotNo) === traceNo)
     && (!row.infoType || row.infoType === "9"));
-  if (members.length && members.every(row => porkHouseNames([row]).length)) {
+  if (members.length && members.every(row => labelHouseNames([row]).length)) {
     return [{ ...detail, rows: members }];
   }
-  // Some bundled shipments list just the pig numbers. Never auto-select a
+  // Some bundled shipments list just the animal numbers. Never auto-select a
   // single house from a partial response while another member is unresolved.
   const numbers = await bundleMembers(traceNo, key, signal, detail);
-  if (!numbers.length || members.some(row => !numbers.includes(cleanTraceNo(row.pigNo)))) {
+  if (!numbers.length || members.some(row => !numbers.includes(memberNo(row)))) {
     throw new Error("묶음번호의 이력번호를 모두 확인하지 못했습니다.");
   }
   const results: OptionResult[] = [];
   for (let i = 0; i < numbers.length; i += 4) {
     const batch = await Promise.all(numbers.slice(i, i + 4).map(slaughter));
-    if (batch.some(result => !result.ok || !porkHouseNames(result.rows).length)) {
+    if (batch.some(result => !result.ok || !labelHouseNames(result.rows).length)) {
       throw new Error("묶음번호의 도축장을 모두 확인하지 못했습니다.");
     }
     results.push(...batch);
@@ -346,7 +348,7 @@ Deno.serve(async (req) => {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)
     || (payload.purpose !== undefined && payload.purpose !== "work-order-slaughterhouse"
       && payload.purpose !== "manual-label-slaughterhouse" && payload.purpose !== "label-pork-slaughterhouse"
-      && !stockDocumentMenu(payload.purpose))) {
+      && payload.purpose !== "label-cattle-slaughterhouse" && !stockDocumentMenu(payload.purpose))) {
     return json(req, 400, { error: "요청 형식이 올바르지 않습니다." });
   }
 
@@ -354,11 +356,12 @@ Deno.serve(async (req) => {
   const stockMenu = stockDocumentMenu(purpose);
   const sessionToken = String(payload.sessionToken || "").trim();
   const traceNo = cleanTraceNo(payload.traceNo);
-  const kiosk = purpose === "label-pork-slaughterhouse";
+  const kiosk = purpose === "label-pork-slaughterhouse" || purpose === "label-cattle-slaughterhouse";
   const workOrderId = String(payload.workOrderId || "").trim();
   const pin = String(payload.pin || "").trim();
-  const speciesHint = kiosk ? "pig" : purpose && !stockMenu ? (payload.speciesHint || "cattle") : payload.speciesHint;
-  const porkLabel = !!purpose && !stockMenu && speciesHint === "pig";
+  const speciesHint = purpose === "label-pork-slaughterhouse" ? "pig" : purpose === "label-cattle-slaughterhouse" ? "cattle"
+    : purpose && !stockMenu ? (payload.speciesHint || "cattle") : payload.speciesHint;
+  const labelLookup = !!purpose && !stockMenu;
   const permissionAction = purpose !== "manual-label-slaughterhouse" && payload.permissionAction === "update" ? "update" : "create";
   if (kiosk && (!pin || !workOrderId)) return json(req, 401, { error: "라벨전용 화면에서 작업지시를 선택해주세요." });
   if (!kiosk && !sessionToken) return json(req, 401, { error: "개인 사용자 로그인이 필요합니다." });
@@ -370,6 +373,9 @@ Deno.serve(async (req) => {
   }
   if (!stockMenu && speciesHint !== "cattle" && speciesHint !== "pig") {
     return json(req, 400, { error: "품목의 육종 정보를 확인해주세요." });
+  }
+  if (purpose === "label-cattle-slaughterhouse" && !/^(?:(?:410)?0\d{11}|L0\d{13})$/.test(traceNo)) {
+    return json(req, 400, { error: "국내산 소 이력번호 또는 묶음번호를 확인해주세요." });
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -424,20 +430,20 @@ Deno.serve(async (req) => {
   }
 
   if (!traceServiceKey) return json(req, 503, { error: "축산물이력제 공공데이터 서비스키가 설정되지 않았습니다." });
-  if (porkLabel && !/^(?:\d{12}|L1\d{13})$/.test(traceNo)) {
+  if (labelLookup && speciesHint === "pig" && !/^(?:\d{12}|L1\d{13})$/.test(traceNo)) {
     return json(req, 400, { error: "국내산 돼지 이력번호 또는 묶음번호를 확인해주세요." });
   }
   let optionResults: OptionResult[];
   try {
-    optionResults = porkLabel ? await porkSlaughterOptions(traceServiceKey, traceNo)
+    optionResults = labelLookup ? await labelSlaughterOptions(traceServiceKey, traceNo, speciesHint === "pig" ? "pig" : "cattle")
       : await fetchOptions(traceServiceKey, traceNo, [1, 3, 4]);
-    if (!porkLabel && !optionResults.some((result) => result.ok)) {
+    if (!labelLookup && !optionResults.some((result) => result.ok)) {
       optionResults = optionResults.concat(await fetchOptions(traceServiceKey, traceNo, [8, 9]));
     }
   } catch (error) {
     const message = error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name)
       ? "축산물이력제 조회 시간이 초과되었습니다."
-      : porkLabel && error instanceof Error && error.message.startsWith("묶음번호의") ? error.message
+      : labelLookup && error instanceof Error && error.message.startsWith("묶음번호의") ? error.message
       : "축산물이력제 서버에 연결하지 못했습니다.";
     return json(req, 502, { error: message });
   }
@@ -456,7 +462,7 @@ Deno.serve(async (req) => {
 
   const slaughterDates = distinctDates(rows, ["butcheryYmd", "butchYmd"]);
   const processDates = distinctDates(rows, ["processYmd", "packYmd"]);
-  const slaughterHouses = porkLabel ? porkHouseNames(rows) : distinct(rows, ["butcheryPlaceNm", "butchPlaceNm"]);
+  const slaughterHouses = labelLookup ? labelHouseNames(rows) : distinct(rows, ["butcheryPlaceNm", "butchPlaceNm"]);
   const processCompanies = distinct(rows, ["processPlaceNm", "packPlaceNm"]);
   const grades = distinct(rows, ["gradeNm", "qgrade", "gradeCd"]);
   const inspectionResults = distinct(rows, ["inspectPassYn", "butchPassYn"]);

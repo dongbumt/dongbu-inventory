@@ -15,7 +15,7 @@ const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));
 });
 
-async function testPorkOrder(page){
+async function testSlaughterhouseOrders(page){
   const requests=[];
   const lots=['L12612010000001','L12612010000002','L12612010000003'];
   let release;
@@ -99,6 +99,36 @@ async function testPorkOrder(page){
   assert.equal(await page.evaluate(()=>collectWorkOrderForm()),null);
   assert.match(await page.evaluate(()=>alerts.at(-1)),/돼지 이력번호/);
   console.log('PASS: exact pork products, first name in receipt/API order, saved names, manual override, first/default previews, additional products.');
+
+  requests.length=0;
+  const cattleLots=['002000000001','L02612010000001'];
+  await page.evaluate(lots=>{
+    resetWorkOrderForm();
+    labelProducts.push({id:'qa-beef',name:'차돌박이(작업)',kind:'제품',origin:'국내산',meattype:'소고기',storage:'냉동',grade:'1+'});
+    window.transactions=[{type:'입고',lot:lots[0],stockRowId:'beef-0',livestockSpecies:'cattle',livestockSlaughterHouses:'입고 소 도축장'}];
+    selectWorkOrderLabelProduct('qa-beef');
+    lots.forEach((lot,i)=>{
+      const key='beef-'+i;
+      stocks.push({key,stockRowId:key,product:'차돌박이',lot,origin:'국내산',stock:5,stockBoxes:1,stockLocation:'가공장',source:'입고'});
+      if(i)addWorkOrderSourceRow();
+      selectWorkOrderStock(key,workOrderSourceRows().at(-1).querySelector('.wo-stock-search'));
+    });
+  },cattleLots);
+  assert(await page.locator('#wo-grade-field').isHidden());
+  assert.equal(await fields.first().inputValue(),'입고 소 도축장');
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'입고 소 도축장');
+  await page.locator('#wo-output-lot-add').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.wo-pork-field input')[1]?.value==='조회 도축장');
+  assert.deepEqual(requests,[{sessionToken:'qa-personal-session',traceNo:cattleLots[1],speciesHint:'cattle',
+    purpose:'work-order-slaughterhouse',permissionAction:'create'}]);
+  await page.locator('[data-wo-output-default="1"]').check();
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'조회 도축장');
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderForm()).slaughterhouseName),'조회 도축장');
+  await page.locator('#wo-origin').fill('미국산');
+  assert(await page.locator('#wo-grade-field').isVisible());
+  assert.equal(await fields.count(),0);
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),undefined);
+  console.log('PASS: domestic 차돌박이(작업) uses receipt and cattle bundle lookup per LOT, origin change restores grade.');
 }
 
 async function testBlendOrder(page){
@@ -375,7 +405,7 @@ ${block('function workOrderSourceInputs(order){','// 📦 품목관리 (labelPro
     await page.locator('#tpp-confirm').click();
     await page.locator('#wo-add-source:focus').waitFor();
     await testBlendOrder(page);
-    await testPorkOrder(page);
+    await testSlaughterhouseOrders(page);
     assert.deepEqual(officeErrors,[]);
     await page.close();
 

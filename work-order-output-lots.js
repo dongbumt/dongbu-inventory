@@ -5,14 +5,16 @@
   const key=DBMTLabelLots.key;
   const draft=()=>({sourceInputs:workOrderSourceRows().filter(row=>row._sourceStock).map(row=>({sourceStock:row._sourceStock,inputWeight:Number(row.querySelector('.wo-input-weight')?.value)||0}))});
   const blend=window.DBMTWorkOrderBlend;
-  const porkFields=new Map();
-  const porkTracePattern=/^[0-9A-Z]{12,30}$/;
+  // Keep the legacy porkSlaughterhouses key for the LOT → name map. PDA material
+  // changes already invalidate this field when the selected output lots change.
+  const houseFields=new Map();
+  const tracePattern=/^[0-9A-Z]{12,30}$/;
   let restoring=false,restoredNames=null;
 
-  function porkNames(){
-    return Object.fromEntries([...porkFields].map(([lot,field])=>[lot,field.input.value.trim()]));
+  function houseNames(){
+    return Object.fromEntries([...houseFields].map(([lot,field])=>[lot,field.input.value.trim()]));
   }
-  function createPorkField(traceNo,stocks,savedName){
+  function createHouseField(traceNo,stocks,savedName,species){
     const row=document.createElement('div');
     row.className='wo-pork-field';
     row.innerHTML='<label><span></span><input maxlength="100" placeholder="도축장명 확인 또는 입력"></label>'+
@@ -22,7 +24,7 @@
     list.id='wo-pork-options-'+traceNo;
     input.setAttribute('list',list.id);
     input.value=savedName||'';
-    const field={row,input,request:null};
+    const field={row,input,species,request:null};
     function showNames(names){
       list.replaceChildren();
       if(!names.length){
@@ -43,11 +45,11 @@
       }
       const request={};
       field.request=request;
-      const current=()=>field.request===request&&porkFields.get(traceNo)===field&&DBMTAuth.getSessionToken()===sessionToken;
+      const current=()=>field.request===request&&houseFields.get(traceNo)===field&&DBMTAuth.getSessionToken()===sessionToken;
       button.disabled=true;
       status.textContent='도축장 조회 중…';
       try{
-        const result=await sbFunctionRequest('livestock-trace-lookup',{sessionToken,traceNo,speciesHint:'pig',
+        const result=await sbFunctionRequest('livestock-trace-lookup',{sessionToken,traceNo,speciesHint:species,
           purpose:'work-order-slaughterhouse',permissionAction:el('wo-edit-id')?.value?'update':'create'});
         if(!current())return;
         if(blend.normalizeTraceNo(result.traceNo)!==traceNo)throw new Error('조회된 이력번호가 다릅니다.');
@@ -65,34 +67,37 @@
       refreshWorkOrderPreview();
     });
     button.addEventListener('click',lookup);
-    porkFields.set(traceNo,field);
-    if(!porkTracePattern.test(traceNo)){
+    houseFields.set(traceNo,field);
+    if(!tracePattern.test(traceNo)){
       input.disabled=button.disabled=true;
-      status.textContent='투입 원료의 돼지 이력번호를 확인해주세요. 영문과 숫자로 12~30자리여야 합니다.';
+      status.textContent='투입 원료의 '+(species==='pig'?'돼지':'소')+' 이력번호를 확인해주세요. 영문과 숫자로 12~30자리여야 합니다.';
     }else if(!savedName){
       const receipts=typeof userTransactions!=='undefined'?userTransactions:typeof transactions!=='undefined'?transactions:[];
-      const recorded=stocks.map(stock=>blend.findSavedSlaughterhouses(stock,receipts,'pig'));
+      const recorded=stocks.map(stock=>blend.findSavedSlaughterhouses(stock,receipts,species));
       if(recorded.length&&recorded.every(names=>names.length))showNames(blend.normalizeSlaughterhouses(recorded.flat()));
       else void lookup();
     }
     return field;
   }
-  function syncPorkFields(){
+  function syncHouseFields(){
     const wrap=el('wo-pork-slaughterhouses');
-    if(!wrap||!blend?.isPorkLabel)return;
-    const active=blend.isPorkLabel(el('wo-product').value)||workOrderExtraProductIds().some(id=>
-      blend.isPorkLabel(labelProducts.find(product=>String(product.id)===id)?.name));
-    const lots=active?[...new Set(choices.map(blend.normalizeTraceNo))]:[];
-    for(const [lot,field] of porkFields)if(!lots.includes(lot)){
-      field.row.remove();porkFields.delete(lot);
+    if(!wrap||!blend?.traceLabelSpecies)return;
+    const product=el('wo-product').value,origin=el('wo-origin').value;
+    const primary=blend.traceLabelSpecies(product,origin);
+    el('wo-grade-field').hidden=!!(primary||blend.recipe(product));
+    const species=primary||workOrderExtraProductIds().map(id=>
+      blend.traceLabelSpecies(labelProducts.find(product=>String(product.id)===id)?.name,origin)).find(Boolean);
+    const lots=species?[...new Set(choices.map(blend.normalizeTraceNo))]:[];
+    for(const [lot,field] of houseFields)if(!lots.includes(lot)){
+      field.row.remove();houseFields.delete(lot);
     }
     lots.forEach((lot,index)=>{
       const stocks=workOrderSourceRows().map(row=>row._sourceStock).filter(stock=>stock&&blend.normalizeTraceNo(stock.lot)===lot);
       const ids=JSON.stringify(stocks.flatMap(stock=>stock._workOrderStockRows||[stock]).map(stock=>stock.stockRowId||stock.key).sort());
-      let field=porkFields.get(lot);
-      if(!field||field.ids!==ids){
+      let field=houseFields.get(lot);
+      if(!field||field.ids!==ids||field.species!==species){
         field?.row.remove();
-        field=createPorkField(lot,stocks,restoredNames?.[lot]);
+        field=createHouseField(lot,stocks,restoredNames?.[lot],species);
         field.ids=ids;
       }
       if(wrap.children[index]!==field.row)wrap.insertBefore(field.row,wrap.children[index]||null);
@@ -100,7 +105,7 @@
     restoredNames=null;
   }
   function resetState(row){
-    porkFields.clear();el('wo-pork-slaughterhouses')?.replaceChildren();
+    houseFields.clear();el('wo-pork-slaughterhouses')?.replaceChildren();
     restoredNames=row?.porkSlaughterhouses;
     editing=String(row?.id||'');legacy=row&&row.outputLotSelectionVersion!==1?row:null;changed=false;
     choices=row?DBMTLabelLots.options(row).map(r=>r.lot):[];
@@ -127,7 +132,7 @@
         return `<div class="wo-output-lot-row"><span>${index+1}</span><select data-wo-output-index="${index}" aria-label="출력 이력번호 ${index+1}">${available.map(row=>`<option value="${htmlEscape(row.lot)}" ${key(row.lot)===key(lot)?'selected':choices.some((value,i)=>i!==index&&key(value)===key(row.lot))?'disabled':''}>${htmlEscape(row.lot)}${row.legacy?' (기존 번호 유지)':''}</option>`).join('')}</select><span class="wo-output-lot-kg">${candidate?.inputWeight==null?'-':Number(candidate.inputWeight).toLocaleString('ko-KR')}</span><label><input type="radio" name="wo-default-output-lot" data-wo-output-default="${index}" ${key(lot)===key(defaultLot)?'checked':''} aria-label="${htmlEscape(lot)} 기본 출력 이력"></label><button type="button" class="btn btn-secondary btn-sm" data-wo-output-remove="${index}" ${choices.length<=1?'disabled':''} aria-label="출력 이력번호 삭제">×</button></div>`;
       }).join('');
       el('wo-output-lot-add').disabled=workOrderSaving||choices.length>=3||!candidates.some(row=>!choices.some(lot=>key(lot)===key(row.lot)));
-      syncPorkFields();
+      syncHouseFields();
     }finally{updating=false;}
   }
   function changedSelection(){
@@ -171,17 +176,17 @@
   window.collectWorkOrderForm=function(){
     refresh();const row=originalCollect.apply(this,arguments);if(!row)return null;
     if(row.pdaWaiting){row.lot='';return row;}
-    if(porkFields.size){
-      for(const [lot,{input,request}] of porkFields){
-        if(!porkTracePattern.test(lot)){
-          alert('출력에 사용할 돼지 이력번호를 확인해주세요. 영문과 숫자로 12~30자리여야 합니다.');return null;
+    if(houseFields.size){
+      for(const [lot,{input,request,species}] of houseFields){
+        if(!tracePattern.test(lot)){
+          alert('출력에 사용할 '+(species==='pig'?'돼지':'소')+' 이력번호를 확인해주세요. 영문과 숫자로 12~30자리여야 합니다.');return null;
         }
         if(request){alert(lot+' 도축장 조회가 끝나면 저장해주세요.');return null;}
         if(input.value.trim().length>100||blend.normalizeSlaughterhouses(input.value).length!==1){
           alert(lot+' 이력번호에 해당하는 도축장 한 곳을 확인해 입력해주세요.');input.focus();return null;
         }
       }
-      row.porkSlaughterhouses=porkNames();
+      row.porkSlaughterhouses=houseNames();
     }
     if(legacy&&!changed)return row;
     if(!choices.length){alert('제품 라벨에 사용할 이력번호를 하나 이상 선택해주세요.');return null;}
@@ -193,7 +198,10 @@
   window.collectWorkOrderFormForPreview=function(){
     const row=previewCollect.apply(this,arguments);
     if(row)row.lot=workOrderSourceRows().find(source=>source._sourceStock)?._sourceStock?.lot||'';
-    if(row&&porkFields.size)row.porkSlaughterhouses=porkNames();
+    if(row&&houseFields.size){
+      if(blend.traceLabelSpecies(row.product,row.origin)==='cattle'&&defaultLot)row.lot=defaultLot;
+      row.porkSlaughterhouses=houseNames();
+    }
     return row;
   };
   window.DBMTWorkOrderOutputLots={refresh};

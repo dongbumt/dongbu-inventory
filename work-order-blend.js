@@ -17,6 +17,13 @@
     return name==='냉장지등심(작업)' || name==='냉장돈안심(작업)';
   }
 
+  const domesticOrigin=value=>/^(국내산|국산|한국산?|대한민국|KOREA)$/.test(compact(value).toUpperCase());
+  // Use the origin printed on the label. The domestic and imported cuts share a name.
+  function traceLabelSpecies(productName,origin){
+    if(isPorkLabel(productName))return 'pig';
+    return compact(productName)==='차돌박이(작업)'&&domesticOrigin(origin)?'cattle':'';
+  }
+
   function matchesStock(role,stock,labelProducts=[]){
     if(!stock || stock.factoryProductionDate || stock.source==='생산입고') return false;
     const productId=stock.labelProductId||stock.productId;
@@ -27,7 +34,7 @@
     const name=compact(master?.name||stock.product||stock.name);
     const origin=compact(stock.origin||master?.origin).toUpperCase();
     if(role==='chuck') return /^(미국산?)?(볼라)?전각$/.test(name) && /^(미국산?|USA|UNITEDSTATES)$/.test(origin);
-    if(role==='fat') return name==='한우지방' && /^(국내산|국산|한국산?|대한민국|KOREA)$/.test(origin);
+    if(role==='fat') return name==='한우지방' && domesticOrigin(origin);
     return false;
   }
 
@@ -50,12 +57,13 @@
     const ids=new Set(members.map(member=>String(member?.stockRowId||'')));
     if(!lot||ids.has('')) return [];
     const receipts=transactions.filter(txn=>txn.type==='입고'&&txn._pdaProvisional!==true&&
-      (!species||!txn.livestockSpecies||txn.livestockSpecies===species||(species==='pig'&&txn.livestockSpecies==='돼지'))&&
+      (!species||!txn.livestockSpecies||txn.livestockSpecies===species||(species==='pig'&&txn.livestockSpecies==='돼지')||
+        (species==='cattle'&&txn.livestockSpecies==='소'))&&
       normalizeTraceNo(txn.lot)===lot&&ids.has(String(txn.stockRowId||'')));
     const results=receipts.map(txn=>normalizeSlaughterhouses(txn.livestockSlaughterHouses));
     if(new Set(receipts.map(txn=>String(txn.stockRowId))).size!==ids.size || results.some(names=>!names.length)) return [];
     return normalizeSlaughterhouses(results.flat());
   }
 
-  root.DBMTWorkOrderBlend={recipe,isPorkLabel,matchesStock,targets,normalizeSlaughterhouses,findSavedSlaughterhouses,normalizeTraceNo};
+  root.DBMTWorkOrderBlend={recipe,isPorkLabel,traceLabelSpecies,matchesStock,targets,normalizeSlaughterhouses,findSavedSlaughterhouses,normalizeTraceNo};
 })(globalThis);

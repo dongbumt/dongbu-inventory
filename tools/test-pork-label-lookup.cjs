@@ -8,6 +8,7 @@ const {stripTypeScriptTypes} = require('node:module');
 const file = path.join(__dirname, '../supabase/functions/livestock-trace-lookup/index.ts');
 const source = stripTypeScriptTypes(fs.readFileSync(file,'utf8').replace(/^import [^\n]+\n/,''));
 const pigA = '120000000001', pigB = '120000000002', lot = 'L12612140000001';
+const cowA = '002000000001', cowB = '002000000002', cattleLot = 'L02612140000001';
 const office = {purpose:'work-order-slaughterhouse',speciesHint:'pig',traceNo:pigA,sessionToken:'fixture-session'};
 const manual = {...office,purpose:'manual-label-slaughterhouse'};
 const kiosk = {purpose:'label-pork-slaughterhouse',pin:'4321',workOrderId:'fixture-order',traceNo:pigA};
@@ -53,7 +54,11 @@ async function invoke(payload,{permissions=[],saved=[],names={},cattle=false,mis
         {infoType:9,pigNo:pigA},{infoType:9,pigNo:pigB},{infoType:9,pigNo:pigA},
         {infoType:9,pigNo:'120000000003',lotNo:'L12612140000002'}
       ]);
-      if(option!==3||![pigA,pigB].includes(no)||no===missing)return xml([]);
+      if(no===cattleLot&&option===9)return xml([
+        {infoType:9,cattleNo:'410'+cowA,lotNo:cattleLot},{infoType:9,cattleNo:cowB,lotNo:cattleLot},
+        {infoType:9,cattleNo:'002000000003',lotNo:'L02612140000002'}
+      ]);
+      if(option!==3||![pigA,pigB,cowA,cowB].includes(no)||no===missing)return xml([]);
       const animal=cattle?{traceNoType:'CATTLE/CATTLE_NO',cattleNo:no}:{traceNoType:'PIG/PIG_NO',pigNo:no};
       return xml([{...animal,infoType:3,butcheryPlaceNm:names[no]||'가상 공판장',gradeNm:'1',butcheryYmd:'20261201'}]);
     }
@@ -140,6 +145,23 @@ async function run(){
   assert(!wrongSpecies.rpc.some(call=>call.name===record));
   const oldBlend=await invoke({...office,speciesHint:undefined},{permissions:[menu('workorders')],cattle:true});
   expectNames(oldBlend,pigA,['가상 공판장']);
+  const cattleKiosk={...kiosk,purpose:'label-cattle-slaughterhouse',speciesHint:'cattle',traceNo:cattleLot};
+  const cows={cattle:true,names:{[cowA]:'첫 공판장',[cowB]:'가 공판장'}};
+  const beef=await invoke(cattleKiosk,cows);
+  expectNames(beef,cattleLot,['첫 공판장']);
+  assert.deepEqual(beef.queries,[[cattleLot,9],[cowA,3],[cowB,3]]);
+  assert.deepEqual(beef.rpc.map(call=>call.name),[read,record]);
+  assert.equal(beef.rpc[1].args.p_trace_no,cattleLot);
+  const incomplete=await invoke(cattleKiosk,{...cows,missing:cowB});
+  assert.equal(incomplete.status,502);
+  assert.deepEqual(incomplete.rpc.map(call=>call.name),[read]);
+  assert.equal((await invoke({...cattleKiosk,traceNo:lot},cows)).status,400);
+  assert.equal((await invoke({...cattleKiosk,pin:''},cows)).status,401);
+  for(const [payload,code] of [[office,'workorders'],[manual,'label']]){
+    const options={...cows,permissions:[menu(code)]};
+    expectNames(await invoke({...payload,speciesHint:'cattle',traceNo:cattleLot},options),cattleLot,['첫 공판장','가 공판장']);
+    expectNames(await invoke({...payload,speciesHint:'cattle',traceNo:cowA},options),cowA,['첫 공판장']);
+  }
   console.log('PASS: permissions, receipt reuse, ordered office results, first-house kiosk writes and bundle member identity.');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

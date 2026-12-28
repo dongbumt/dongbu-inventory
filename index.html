@@ -16,7 +16,7 @@
 <script src="manual-split-outbound.js?v=20261225pdabox1"></script>
 <script src="work-order-stock-groups.js?v=20261211arrival1"></script>
 <script src="raw-outbound-form.js?v=20261214outbound1"></script>
-<script src="work-order-blend.js?v=20261214pork1"></script>
+<script src="work-order-blend.js?v=20261228beef1"></script>
 <script src="stock-receipt-view.js?v=20261225search1"></script>
 <script src="stock-note-editor.js?v=20261214notes1"></script>
 <script src="label-weight.js?v=20260910workorder1"></script>
@@ -467,7 +467,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261228cancel1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261228beef1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -23592,7 +23592,7 @@ function configureWorkOrderBlend(product,restore=null){
   const wasBlend=!panel.hidden;
   panel.hidden=!recipe;
   document.getElementById('wo-blend-slaughterhouse-field').hidden=!recipe;
-  document.getElementById('wo-grade-field').hidden=!!recipe||!!window.DBMTWorkOrderBlend?.isPorkLabel?.(product);
+  document.getElementById('wo-grade-field').hidden=!!recipe||!!window.DBMTWorkOrderBlend?.traceLabelSpecies(product,document.getElementById('wo-origin').value);
   const linked=restore||workOrders.find(row=>String(row.id)===document.getElementById('wo-edit-id')?.value);
   document.getElementById('wo-add-source-wrap').hidden=!!recipe&&!linked?._carryoverFrom;
   document.getElementById('wo-source-help').textContent=recipe?
@@ -24382,7 +24382,7 @@ function workOrderLabelData(row){
     origin: row.origin || '',
     grade: row.grade || '',
     ...(workOrderBlendRecipe(row.product)?{slaughterhouseName:row.slaughterhouseName||''}:{}),
-    ...(blend?.isPorkLabel?.(row.product)?{slaughterhouseName:row.porkSlaughterhouses?.[blend.normalizeTraceNo(lotText)]||''}:{}),
+    ...(blend?.traceLabelSpecies(row.product,row.origin)?{slaughterhouseName:row.porkSlaughterhouses?.[blend.normalizeTraceNo(lotText)]||''}:{}),
     mfgdate: fmtLblDate(row.mfgdate || ''),
     expdate: fmtLblDate(row.expdate || ''),
     weight: row.weight ? parseAppNumber(row.weight).toFixed(2) : '',
@@ -24468,7 +24468,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261228cancel1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261228beef1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 
@@ -24525,7 +24525,7 @@ function printSelectedWorkOrderLabel(){
   const weight = DBMTLabelWeight.value('lbl-weight');
   if(!weight){ alert('라벨 1장 중량을 0보다 큰 값으로 선택하거나 소수 둘째 자리까지 입력해주세요.'); return; }
   const data=workOrderLabelData({...row, weight});
-  if(window.DBMTWorkOrderBlend?.isPorkLabel?.(row.product)&&!data.slaughterhouseName.trim()){
+  if(window.DBMTWorkOrderBlend?.traceLabelSpecies(row.product,row.origin)&&!data.slaughterhouseName.trim()){
     alert('작업지시에서 해당 이력번호의 도축장명을 확인해 저장한 뒤 라벨을 출력해주세요.');return;
   }
   printLabelData(data, row.labelSize || '7x10', getLabelPrintCount());
@@ -25403,10 +25403,10 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="product-catalog-sync.js?v=20261217opt1"></script>
 <script src="vendor/qrcode-generator/qrcode.js"></script>
 <script src="work-order-picks.js?v=20261217"></script>
-<script src="work-order-output-lots.js?v=20261217"></script>
+<script src="work-order-output-lots.js?v=20261228beef1"></script>
 <script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>
-<script src="manual-label.js?v=20261221spec1"></script>
+<script src="manual-label.js?v=20261228beef1"></script>
 <link rel="stylesheet" href="styles/label-weight-split.css?v=20261223merge1">
 <script src="label-weight-merge.js?v=20261223merge1"></script>
 <script src="label-weight-split.js?v=20261223merge1"></script>

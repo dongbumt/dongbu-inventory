@@ -522,7 +522,7 @@
   <script src="vendor/jsbarcode/JsBarcode.code128.min.js?v=3.12.1"></script>
   <script src="label-layout.js?v=20261209usespec1"></script>
   <script src="label-print-document.js?v=20261118hidden1"></script>
-  <script src="work-order-blend.js?v=20261214pork1"></script>
+  <script src="work-order-blend.js?v=20261228beef1"></script>
   <script src="company-master.js?v=20260813m01"></script>
   <script>
     const SUPABASE_URL = 'https://hdwjwtmbsxfjrlvicgnn.supabase.co';
@@ -1269,8 +1269,8 @@
         // Capture the measured weight before reading fresh order metadata from the server.
         row = await refreshBlendPrintOrder(row);
         if(!row || newLabelBlocked(row,kind)) return;
-      }else if(DBMTWorkOrderBlend.isPorkLabel(row.product)){
-        row = await resolvePorkPrintOrder(row);
+      }else if(DBMTWorkOrderBlend.traceLabelSpecies(row.product,row.origin)){
+        row = await resolveTracePrintOrder(row);
         if(!row || newLabelBlocked(row,kind)) return;
       }
       if(staleOutputSpec(row,kind))return;
@@ -1336,8 +1336,8 @@
       if(blendLabelFields(row)){
         row = await refreshBlendPrintOrder(row);
         if(!row) return;
-      }else if(DBMTWorkOrderBlend.isPorkLabel(row.product)){
-        row = await resolvePorkPrintOrder(row);
+      }else if(DBMTWorkOrderBlend.traceLabelSpecies(row.product,row.origin)){
+        row = await resolveTracePrintOrder(row);
         if(!row) return;
       }
       if(staleOutputSpec(row,kind))return;
@@ -1493,16 +1493,17 @@
     }
 
     // The selected output LOT can change independently of the product and the first input.
-    function porkLabelFields(row){
+    function traceLabelFields(row){
       const slaughterhouseLot=DBMTWorkOrderBlend.normalizeTraceNo(row.lot||row.sourceStock?.lot);
       const name=row.porkSlaughterhouses?.[slaughterhouseLot];
       return {slaughterhouseLot,slaughterhouseName:typeof name==='string'?name.trim():''};
     }
 
-    async function resolvePorkPrintOrder(row){
-      const {slaughterhouseLot:traceNo,slaughterhouseName}=porkLabelFields(row);
+    async function resolveTracePrintOrder(row){
+      const speciesHint=DBMTWorkOrderBlend.traceLabelSpecies(row.product,row.origin);
+      const {slaughterhouseLot:traceNo,slaughterhouseName}=traceLabelFields(row);
       if(!/^[0-9A-Z]{12,30}$/.test(traceNo)){
-        setStatus('작업지시에서 돼지고기 이력번호를 확인해주세요.','warn');
+        setStatus('작업지시에서 '+(speciesHint==='pig'?'돼지고기':'소고기')+' 이력번호를 확인해주세요.','warn');
         return null;
       }
       if(slaughterhouseName) return row;
@@ -1513,13 +1514,14 @@
       try{
         const res=await fetch(SUPABASE_URL+'/functions/v1/livestock-trace-lookup',{
           method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
-          body:JSON.stringify({purpose:'label-pork-slaughterhouse',pin,workOrderId:row.id,traceNo,speciesHint:'pig'}),
+          body:JSON.stringify({purpose:speciesHint==='pig'?'label-pork-slaughterhouse':'label-cattle-slaughterhouse',
+            pin,workOrderId:row.id,traceNo,speciesHint}),
           signal:AbortSignal.timeout(25000)
         });
         const result=await res.json();
         const latest=window.DBMTLabelTouch?.printOrder() ?? selectedOrder();
         if(state.pin!==pin||selectedOrder()!==order||!latest||latest.product!==row.product||latest.labelProductId!==row.labelProductId||
-           porkLabelFields(latest).slaughterhouseLot!==traceNo||window.DBMTLabelTouch?.productError()){
+           latest.origin!==row.origin||traceLabelFields(latest).slaughterhouseLot!==traceNo||window.DBMTLabelTouch?.productError()){
           throw new Error('출력할 작업지시나 품목, 이력번호가 바뀌었습니다. 다시 선택해주세요.');
         }
         if(!res.ok||!result?.ok||result.traceNo!==traceNo) throw new Error(result?.error||'이력번호를 조회하지 못했습니다.');
@@ -1543,7 +1545,7 @@
       return {
         ...(row.productSelectionVersion===1?{productSelectionVersion:1}:{}),
         ...(row.outputLotSelectionVersion===1?{outputLotSelectionVersion:1,outputLots:row.outputLots,defaultOutputLot:row.defaultOutputLot}:{}),
-        ...(DBMTWorkOrderBlend.isPorkLabel(row.product)?porkLabelFields(row):blendLabelFields(row)),
+        ...(DBMTWorkOrderBlend.traceLabelSpecies(row.product,row.origin)?traceLabelFields(row):blendLabelFields(row)),
         id: row.id || '',
         date: row.date || '',
         title: row.title || '',

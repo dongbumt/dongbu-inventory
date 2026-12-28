@@ -65,6 +65,20 @@ begin
   perform label_print_private.validate_blend_label_snapshot(legacy,jsonb_build_object('product',products#>>'{1,name}',
     'lot',trace_c,'slaughterhouseLot',trace_c,'slaughterhouseName','조회C'));
 
+  -- A domestic brisket label uses the selected cattle LOT. The same imported
+  -- product and other cuts keep their grade and cannot attach a house.
+  declare
+    cattle jsonb:='{"origin":"국내산","lot":"L02612140000001","porkSlaughterhouses":{"L02612140000001":"확인D"}}';
+    label_data jsonb:='{"product":"차돌박이(작업)","origin":"국내산","lot":"L02612140000001","slaughterhouseLot":"L02612140000001","slaughterhouseName":"확인D"}';
+  begin
+    perform label_print_private.validate_blend_label_snapshot(cattle,label_data);
+    perform pg_temp.reject_pork_snapshot(cattle,label_data-'slaughterhouseName','도축장명');
+    perform pg_temp.reject_pork_snapshot(cattle,label_data||'{"slaughterhouseName":"확인A"}'::jsonb,'도축장명');
+    perform pg_temp.reject_pork_snapshot(cattle,label_data||'{"origin":"미국산"}'::jsonb,'원산지');
+    perform pg_temp.reject_pork_snapshot(cattle,label_data||'{"product":"차돌양지(작업)"}'::jsonb,'적용할 수 없습니다');
+    perform label_print_private.validate_blend_label_snapshot('{"origin":"미국산"}','{"product":"차돌박이(작업)","origin":"미국산"}');
+  end;
+
   -- Exercise both real print ledgers for both products and two separate LOTs.
   for i in 0..1 loop
     snap:=public.dbmt_label_selected_product_order(work_row,products->i)-'porkSlaughterhouses'

@@ -345,5 +345,30 @@ const server=http.createServer((req,res)=>{
     assert.equal(traceRequests.length,3);
     assert.deepEqual(errors,[]);
     console.log('PASS: legacy and searched products use kiosk lookup, empty results block printing, first result survives reprints and unrelated pork retains its grade');
+    const beefLot='002123456789',bundle='L02612010000001';
+    const beef={...porkBase,id:'qa-cattle',product:'차돌박이(작업)',ingredients:'소고기 100%',lot:beefLot,
+      sourceStock:{lot:beefLot},porkSlaughterhouses:{[beefLot]:'입고 도축장'}};
+    await loadOrder(beef);
+    await previewPork('inner',beef.product,beefLot,'입고 도축장');
+    await printPork('inner',beef.product,beefLot,beefLot,'입고 도축장');
+    assert.equal(traceRequests.length,3);
+    traceHouses=['묶음 도축장','두번째 도축장'];
+    await loadOrder({...beef,id:'qa-bundle',lot:bundle,sourceStock:{lot:bundle}});
+    await previewPork('outer',beef.product,bundle,'묶음 도축장');
+    const savedBeef=await printPork('outer',beef.product,bundle,bundle,'묶음 도축장');
+    assert.deepEqual(traceRequests.at(-1),{...lookup('qa-bundle',bundle),purpose:'label-cattle-slaughterhouse',speciesHint:'cattle'});
+    await page.evaluate(id=>reprintLog(id),savedBeef.id);
+    assert.deepEqual(saves.at(-1).p_logs[0].workOrderSnapshot,savedBeef.workOrderSnapshot);
+    for(const other of [{origin:'미국산'},{product:'차돌양지(작업)'}]){
+      await loadOrder({...beef,id:'qa-other-'+(other.origin||'cut'),...other});
+      await page.locator('#print-btn').click();await page.waitForFunction(()=>!state.loading);
+      const snapshot=saves.at(-1).p_logs[0].workOrderSnapshot;
+      assert.equal(snapshot.product,other.product||beef.product);
+      assert(!Object.hasOwn(snapshot,'slaughterhouseName'));
+      assert.match(await page.evaluate(()=>__requests.at(-1).text),/성별및등급:1등급/);
+    }
+    assert.equal(traceRequests.length,4);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: domestic 차돌박이(작업) on both ledgers, LOT lookup, reprint, and imported and other cut isolation.');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;server.close();});
