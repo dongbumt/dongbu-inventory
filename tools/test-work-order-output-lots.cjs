@@ -124,11 +124,19 @@ async function testSlaughterhouseOrders(page){
   await page.locator('[data-wo-output-default="1"]').check();
   assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'조회 도축장');
   assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderForm()).slaughterhouseName),'조회 도축장');
+  await page.evaluate(()=>{
+    labelProducts.push({id:'qa-round',name:'냉장우둔(작업)',kind:'제품',origin:'국내산',meattype:'소고기',storage:'냉장'});
+    selectWorkOrderLabelProduct('qa-round');
+  });
+  assert(await page.locator('#wo-grade-field').isHidden());
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),'조회 도축장');
+  assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderForm()).product),'냉장우둔(작업)');
+  assert.equal(requests.length,1,'The same selected LOT keeps its confirmed slaughterhouse');
   await page.locator('#wo-origin').fill('미국산');
   assert(await page.locator('#wo-grade-field').isVisible());
   assert.equal(await fields.count(),0);
   assert.equal(await page.evaluate(()=>workOrderLabelData(collectWorkOrderFormForPreview()).slaughterhouseName),undefined);
-  console.log('PASS: domestic 차돌박이(작업) uses receipt and cattle bundle lookup per LOT, origin change restores grade.');
+  console.log('PASS: domestic 차돌박이(작업) and 냉장우둔(작업) use receipt and cattle bundle lookup per LOT, origin change restores grade.');
 }
 
 async function testBlendOrder(page){

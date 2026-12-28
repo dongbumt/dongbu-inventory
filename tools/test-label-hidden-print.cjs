@@ -346,29 +346,35 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual(errors,[]);
     console.log('PASS: legacy and searched products use kiosk lookup, empty results block printing, first result survives reprints and unrelated pork retains its grade');
     const beefLot='002123456789',bundle='L02612010000001';
-    const beef={...porkBase,id:'qa-cattle',product:'차돌박이(작업)',ingredients:'소고기 100%',lot:beefLot,
+    const beef={...porkBase,ingredients:'소고기 100%',lot:beefLot,
       sourceStock:{lot:beefLot},porkSlaughterhouses:{[beefLot]:'입고 도축장'}};
-    await loadOrder(beef);
-    await previewPork('inner',beef.product,beefLot,'입고 도축장');
-    await printPork('inner',beef.product,beefLot,beefLot,'입고 도축장');
-    assert.equal(traceRequests.length,3);
-    traceHouses=['묶음 도축장','두번째 도축장'];
-    await loadOrder({...beef,id:'qa-bundle',lot:bundle,sourceStock:{lot:bundle}});
-    await previewPork('outer',beef.product,bundle,'묶음 도축장');
-    const savedBeef=await printPork('outer',beef.product,bundle,bundle,'묶음 도축장');
-    assert.deepEqual(traceRequests.at(-1),{...lookup('qa-bundle',bundle),purpose:'label-cattle-slaughterhouse',speciesHint:'cattle'});
-    await page.evaluate(id=>reprintLog(id),savedBeef.id);
-    assert.deepEqual(saves.at(-1).p_logs[0].workOrderSnapshot,savedBeef.workOrderSnapshot);
-    for(const other of [{origin:'미국산'},{product:'차돌양지(작업)'}]){
-      await loadOrder({...beef,id:'qa-other-'+(other.origin||'cut'),...other});
+    const cattleProducts=['차돌박이(작업)','냉장우둔(작업)'];
+    for(const [i,product] of cattleProducts.entries()){
+      const before=traceRequests.length,bundleId='qa-bundle-'+i;
+      await loadOrder({...beef,id:'qa-cattle-'+i,product});
+      await previewPork('inner',product,beefLot,'입고 도축장');
+      await printPork('inner',product,beefLot,beefLot,'입고 도축장');
+      assert.equal(traceRequests.length,before);
+      traceHouses=['묶음 도축장','두번째 도축장'];
+      await loadOrder({...beef,id:bundleId,product,lot:bundle,sourceStock:{lot:bundle}});
+      await previewPork('outer',product,bundle,'묶음 도축장');
+      const savedBeef=await printPork('outer',product,bundle,bundle,'묶음 도축장');
+      await page.evaluate(id=>reprintLog(id),savedBeef.id);
+      assert.deepEqual(saves.at(-1).p_logs[0].workOrderSnapshot,savedBeef.workOrderSnapshot);
+      assert.deepEqual(traceRequests.slice(before),[{...lookup(bundleId,bundle),purpose:'label-cattle-slaughterhouse',speciesHint:'cattle'}]);
+    }
+    const gradeProducts=[...cattleProducts.map(product=>({product,origin:'미국산'})),{product:'차돌양지(작업)'}];
+    for(const [i,other] of gradeProducts.entries()){
+      await loadOrder({...beef,id:'qa-other-'+i,...other});
       await page.locator('#print-btn').click();await page.waitForFunction(()=>!state.loading);
       const snapshot=saves.at(-1).p_logs[0].workOrderSnapshot;
-      assert.equal(snapshot.product,other.product||beef.product);
+      assert.equal(snapshot.product,other.product);
+      assert.equal(snapshot.origin,other.origin||beef.origin);
       assert(!Object.hasOwn(snapshot,'slaughterhouseName'));
       assert.match(await page.evaluate(()=>__requests.at(-1).text),/성별및등급:1등급/);
     }
-    assert.equal(traceRequests.length,4);
+    assert.equal(traceRequests.length,3+cattleProducts.length);
     assert.deepEqual(errors,[]);
-    console.log('PASS: domestic 차돌박이(작업) on both ledgers, LOT lookup, reprint, and imported and other cut isolation.');
+    console.log('PASS: domestic 차돌박이(작업) and 냉장우둔(작업) on both ledgers, LOT lookup, reprint, and imported and other cut isolation.');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;server.close();});

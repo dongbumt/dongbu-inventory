@@ -18,10 +18,11 @@
   }
 
   const domesticOrigin=value=>/^(국내산|국산|한국산?|대한민국|KOREA)$/.test(compact(value).toUpperCase());
+  const domesticCattleLabels=new Set(['차돌박이(작업)','냉장우둔(작업)']);
   // Use the origin printed on the label. The domestic and imported cuts share a name.
   function traceLabelSpecies(productName,origin){
     if(isPorkLabel(productName))return 'pig';
-    return compact(productName)==='차돌박이(작업)'&&domesticOrigin(origin)?'cattle':'';
+    return domesticCattleLabels.has(compact(productName))&&domesticOrigin(origin)?'cattle':'';
   }
 
   function matchesStock(role,stock,labelProducts=[]){

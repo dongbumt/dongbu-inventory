@@ -1,0 +1,47 @@
+-- Called only for new inner and outer labels. Match the actual work order origin,
+-- including when the operator selects a different product at the label station.
+create or replace function label_print_private.validate_blend_label_snapshot(p_order jsonb,p_snapshot jsonb)
+returns void language plpgsql security invoker set search_path='' as $function$
+declare
+  product text:=regexp_replace(normalize(coalesce(p_snapshot->>'product',''),NFKC),U&'[[:space:]\FEFF]+','','g');
+  origin text:=upper(regexp_replace(normalize(coalesce(p_order->>'origin',''),NFKC),U&'[[:space:]\FEFF]+','','g'));
+  cattle_cut boolean:=product in ('차돌박이(작업)','냉장우둔(작업)');
+  trace text;
+  names text[];
+begin
+  if cattle_cut and coalesce(p_order->>'origin','')<>coalesce(p_snapshot->>'origin','') then
+    raise exception '작업지시의 원산지가 변경되었습니다. 새로고침 후 출력하세요.';
+  end if;
+  if product in ('냉장지등심(작업)','냉장돈안심(작업)') or
+     (cattle_cut and origin in ('국내산','국산','한국','한국산','대한민국','KOREA')) then
+    trace:=label_print_private.pork_trace_key(p_snapshot->>'lot');
+    if trace !~ '^[0-9A-Z]{12,30}$' or p_snapshot->'slaughterhouseLot' is distinct from to_jsonb(trace)
+       or label_print_private.pork_trace_key(coalesce(nullif(p_order->>'lot',''),p_order#>>'{sourceStock,lot}'))<>trace then
+      raise exception '출력 이력번호에 해당하는 도축장을 확인해주세요.';
+    end if;
+    names:=label_print_private.pork_trace_names(p_order,trace);
+    if cardinality(names)<>1 or p_snapshot->'slaughterhouseName' is distinct from to_jsonb(names[1]) then
+      raise exception '작업지시에서 해당 이력번호의 도축장명을 확인한 뒤 새로고침해주세요.';
+    end if;
+    return;
+  end if;
+  if product<>'우민찌(지방15%)' then
+    if p_snapshot ? 'slaughterhouseName' or p_snapshot ? 'slaughterhouseLot' then
+      raise exception '이 품목의 라벨에는 도축장 정보를 적용할 수 없습니다.';
+    end if;
+    return;
+  end if;
+  if jsonb_typeof(p_order->'slaughterhouseName') is distinct from 'string'
+    or jsonb_typeof(p_order->'slaughterhouseLot') is distinct from 'string'
+    or regexp_replace(p_order->>'slaughterhouseName',U&'[[:space:]\FEFF]+','','g')=''
+    or regexp_replace(p_order->>'slaughterhouseLot',U&'[[:space:]\FEFF]+','','g')='' then
+    raise exception '우민찌 작업지시의 한우지방 이력번호와 도축장을 확인해주세요.';
+  end if;
+  if p_order->'slaughterhouseName' is distinct from p_snapshot->'slaughterhouseName'
+    or p_order->'slaughterhouseLot' is distinct from p_snapshot->'slaughterhouseLot' then
+    raise exception '우민찌 작업지시의 한우지방 정보가 변경되었습니다. 새로고침 후 출력하세요.';
+  end if;
+end;
+$function$;
+revoke all on function label_print_private.validate_blend_label_snapshot(jsonb,jsonb) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
