@@ -48,7 +48,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
 <link rel="stylesheet" href="styles/document-request-detail.css?v=20261020content1">
 <link rel="stylesheet" href="styles/production-schedule.css?v=20261020workorders1">
-<link rel="stylesheet" href="styles/product-specs.css?v=20261228specactive1">
+<link rel="stylesheet" href="styles/product-specs.css?v=20261228specbulk1">
 <link rel="stylesheet" href="styles/welstory-management.css?v=20261221wsdetails1">
 <link rel="stylesheet" href="styles/welstory-catalog.css?v=20261215match1">
 <link rel="stylesheet" href="styles/welstory-dispatch.css?v=20261223wrap1">
@@ -684,8 +684,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <th scope="col"><button type="button" class="spec-usage-sort" data-usage-sort="qty" data-label="월사용량 합계(KG)">월사용량 합계(KG)<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       </tr></thead><tbody id="spec-usage-rows"></tbody></table></div>
     </details>
+    <div id="spec-bulk-actions" class="spec-bulk-actions" hidden>
+      <strong id="spec-bulk-count" aria-live="polite">0건 선택</strong>
+      <button type="button" id="spec-bulk-inactive" class="btn btn-secondary btn-sm" disabled>일괄 미사용 처리</button>
+      <button type="button" id="spec-bulk-clear" class="btn btn-secondary btn-sm" disabled>선택 해제</button>
+      <span id="spec-bulk-message" role="status"></span>
+    </div>
     <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
-      <th scope="col"><button type="button" class="spec-sort" data-sort="trader" data-label="거래처">거래처<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
+      <th scope="col"><input id="spec-bulk-all" class="spec-row-check" type="checkbox" aria-label="조회된 사용 중 스펙 전체 선택" title="조회된 사용 중 스펙 전체 선택" hidden><button type="button" class="spec-sort" data-sort="trader" data-label="거래처">거래처<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col"><button type="button" class="spec-sort" data-sort="distribution" data-label="유통">유통<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col"><button type="button" class="spec-sort" data-sort="material" data-label="원재료">원재료<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
       <th scope="col"><button type="button" class="spec-sort" data-sort="brand" data-label="브랜드">브랜드<span class="spec-sort-indicator" aria-hidden="true"></span></button></th>
@@ -25430,7 +25436,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="driver-place-label.js?v=20261105place1"></script>
 <script src="sync-activity.js?v=20261217opt1"></script>
 <script src="production-schedule.js?v=20261217opt1"></script>
-<script src="product-specs.js?v=20261228specactive1"></script>
+<script src="product-specs.js?v=20261228specbulk1"></script>
 <script src="welstory-model.js?v=20261228specactive1"></script>
 <script src="welstory-print.js?v=20261222compact1"></script>
 <script src="welstory-stock-documents.js?v=20261223txndocs1"></script>

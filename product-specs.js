@@ -1,6 +1,7 @@
 (function(){
   'use strict';
   const state={rows:[],editing:null,loading:false,saving:false,token:'',request:0,sortKey:'trader',sortDirection:1,traderSelection:null,usageSortKey:'material',usageSortDirection:1};
+  const selectedSpecs=new Map();
   const el=id=>document.getElementById('spec-'+id);
   const can=action=>Boolean(window.DBMTAuth?.isPersonal() && DBMTAuth.can('product_specs',action));
   const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -108,6 +109,7 @@
     el('editor').querySelectorAll('input,select,button').forEach(node=>{node.disabled=state.saving||state.loading||!can(action);});
     syncTraderChoices();
     syncPrintControl();
+    syncBulk();
   }
   function reset(){
     if(state.saving)return;
@@ -116,6 +118,7 @@
   function applyPermissions(){
     const token=window.DBMTAuth?.getSessionToken()||'';
     if(token!==state.token || !can('view')){
+      selectedSpecs.clear();bulkMessage();
       state.token=token;state.request++;state.rows=[];state.loading=false;state.saving=false;
       state.traderSelection=null;el('filter-distribution').value='';el('status-filter').value='active';
       reset();message('');
@@ -251,6 +254,76 @@
       }catch(error){message('인쇄 창을 확인한 후 다시 인쇄해주세요.',true);}
     }));
   }
+  function bulkMessage(value='',error=false){
+    el('bulk-message').textContent=value||'거래처 열 상단을 체크하면 현재 목록에서 사용 중인 스펙이 모두 선택됩니다.';
+    el('bulk-message').classList.toggle('error',error);
+  }
+  function bulkAllowed(){return can('view')&&can('update');}
+  function syncBulk(rows=filteredRows()){
+    const allowed=bulkAllowed(),busy=state.loading||state.saving;
+    const eligible=new Map(allowed?rows.filter(row=>row.is_active!==false).map(row=>[row.id,row.revision]):[]);
+    // Never carry a hidden row or a newer revision into a previous selection.
+    for(const [id,revision] of selectedSpecs){
+      if(!eligible.has(id)||eligible.get(id)!==revision)selectedSpecs.delete(id);
+    }
+    const all=el('bulk-all'),n=selectedSpecs.size;
+    el('bulk-actions').hidden=all.hidden=!allowed;
+    all.disabled=busy||!eligible.size;
+    all.checked=n>0&&n===eligible.size;
+    all.indeterminate=n>0&&n<eligible.size;
+    el('bulk-count').textContent=n.toLocaleString('ko-KR')+'건 선택';
+    el('bulk-inactive').disabled=el('bulk-clear').disabled=busy||!n;
+    for(const input of el('rows').querySelectorAll('input[data-spec-select]')){
+      input.disabled=busy||!eligible.has(input.value);
+      input.checked=selectedSpecs.has(input.value);
+      input.closest('tr').classList.toggle('spec-selected',input.checked);
+    }
+  }
+  function selectSpecs(checked,id=null){
+    if(state.loading||state.saving||!bulkAllowed())return;
+    const rows=filteredRows();
+    for(const row of rows){
+      if(row.is_active===false||(id!==null&&id!==row.id))continue;
+      if(checked)selectedSpecs.set(row.id,row.revision);
+      else selectedSpecs.delete(row.id);
+    }
+    bulkMessage();syncBulk(rows);
+  }
+  async function deactivateSelected(){
+    if(state.loading||state.saving||!bulkAllowed())return;
+    const rows=filteredRows();
+    syncBulk(rows);
+    const chosen=rows.filter(row=>selectedSpecs.has(row.id));
+    if(!chosen.length)return;
+    const traders=[...new Set(chosen.map(row=>row.trader))];
+    const names=traders.slice(0,5).join(', ')+(traders.length>5?' 외 '+(traders.length-5)+'곳':'');
+    if(!confirm(names+'\n선택한 제품스펙 '+chosen.length+'건을 미사용으로 변경할까요?\n삼성웰스토리 재고 목록에서 숨겨지며 기존 거래내역과 재고 연결은 유지됩니다.'))return;
+    const token=state.token;
+    const items=chosen.map(({id,revision})=>({id,revision}));
+    state.saving=true;syncControls();bulkMessage('미사용 처리 중입니다…');
+    try{
+      const result=await sbRpc('dbmt_erp_deactivate_product_specs',{p_token:token,p_items:items});
+      if(token!==DBMTAuth.getSessionToken()||!bulkAllowed())return;
+      if(!result?.ok)throw new Error(result?.message||'미사용 처리에 실패했습니다.');
+      const updated=new Map(result.specs.map(row=>[row.id,row]));
+      if(items.some(({id})=>updated.get(id)?.is_active!==false))
+        throw new Error('처리 결과를 확인할 수 없습니다. 새로고침 후 사용 상태를 확인해주세요.');
+      state.rows=state.rows.map(row=>updated.get(row.id)||row);
+      // Preserve any unsaved editor fields without giving a stale draft a newer revision.
+      if(state.editing&&items.some(i=>i.id===state.editing.id&&i.revision===state.editing.revision)){
+        state.editing={...updated.get(state.editing.id)};
+        el('inactive').checked=true;
+      }
+      selectedSpecs.clear();
+      window.DBMTWelstoryManagement?.invalidateSpecs?.();
+      render();
+      bulkMessage(chosen.length+'건을 미사용으로 변경했습니다. 사용 상태를 ‘미사용’으로 바꾸면 확인할 수 있습니다.');
+    }catch(error){
+      if(token===DBMTAuth.getSessionToken())bulkMessage(error.message||String(error),true);
+    }finally{
+      if(token===state.token){state.saving=false;syncControls();}
+    }
+  }
   function render(){
     syncFilterChoices();
     syncTraderChoices();
@@ -265,19 +338,20 @@
     });
     el('count').textContent=`${rows.length.toLocaleString('ko-KR')}건 / 전체 ${state.rows.length.toLocaleString('ko-KR')}건`;
     el('rows').innerHTML=rows.length?rows.map(row=>`<tr data-id="${esc(row.id)}">
-      <td>${traderCell(row)}</td><td>${esc(row.distribution)}</td><td>${esc(row.material)}</td><td>${esc(row.brand)}</td><td>${esc(row.origin)}</td>
+      <td>${bulkAllowed()?`<input type="checkbox" class="spec-row-check" data-spec-select value="${esc(row.id)}" aria-label="${esc([row.trader,row.material,row.cutting_spec].filter(Boolean).join(' '))} 선택">`:''}${traderCell(row)}</td><td>${esc(row.distribution)}</td><td>${esc(row.material)}</td><td>${esc(row.brand)}</td><td>${esc(row.origin)}</td>
       <td>${esc(row.cutting_spec)}</td><td>${esc(row.inner_packaging_spec??row.packaging_spec)}</td><td>${esc(row.outer_packaging_spec)}</td>
       <td class="spec-qty">${quantityText(row.monthly_usage)}</td>
       <td class="spec-money">${money(row.price_kg)}</td><td class="spec-money">${money(row.price_box)}</td><td>${esc(row.note)}</td>
       <td>${can('update')?`<button type="button" class="btn btn-secondary btn-sm" data-action="edit" data-id="${esc(row.id)}">수정</button>`:''}${can('create')?`<button type="button" class="btn btn-secondary btn-sm" data-action="copy" data-id="${esc(row.id)}">복사</button>`:''}${can('delete')?`<button type="button" class="btn btn-danger btn-sm" data-action="delete" data-id="${esc(row.id)}">삭제</button>`:''}</td>
     </tr>`).join(''):`<tr><td colspan="13" class="spec-empty">${state.loading?'제품스펙을 불러오는 중입니다.':state.rows.length?'검색 조건에 맞는 제품스펙이 없습니다.':'등록된 제품스펙이 없습니다.'}</td></tr>`;
+    syncBulk(rows);
   }
   async function load(){
     if(state.saving)return;
     applyPermissions();
     if(!can('view')){message('제품스펙 조회 권한이 없습니다.',true);return;}
     const request=++state.request,token=state.token;
-    state.loading=true;render();message('제품스펙을 불러오는 중입니다…');
+    state.loading=true;bulkMessage();render();message('제품스펙을 불러오는 중입니다…');
     try{
       const result=await sbRpc('dbmt_erp_get_product_specs',{p_token:token});
       if(request!==state.request||token!==DBMTAuth.getSessionToken())return;
@@ -382,6 +456,12 @@
     if(typeof updateTraderList==='function')updateTraderList();
     if(can('view'))await load();
   }
+  el('bulk-all').addEventListener('change',event=>selectSpecs(event.target.checked));
+  el('bulk-clear').addEventListener('click',()=>selectSpecs(false));
+  el('bulk-inactive').addEventListener('click',deactivateSelected);
+  el('rows').addEventListener('change',event=>{
+    if(event.target.matches('input[data-spec-select]'))selectSpecs(event.target.checked,event.target.value);
+  });
   el('rows').addEventListener('click',event=>{
     const button=event.target.closest('button[data-action]');
     if(!button)return;

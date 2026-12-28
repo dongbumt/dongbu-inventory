@@ -33,6 +33,13 @@
 .spec-trader-empty{font-size:12px;color:#777;}
 .spec-count{font-size:12px;font-weight:400;color:#666;}
 .spec-list-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.spec-bulk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;margin:0 0 10px;color:#555;font-size:12px;}
+.spec-bulk-actions[hidden]{display:none;}
+#spec-bulk-inactive:not(:disabled){background:#43484d;color:#fff;border-color:#43484d;}
+#spec-bulk-message.error{color:#9b2727;}
+.spec-table input.spec-row-check{width:16px;height:16px;vertical-align:middle;accent-color:#555;margin:0 7px 0 0;cursor:pointer;}
+.spec-table input.spec-row-check:disabled{cursor:default;}
+.spec-table tr.spec-selected td{background:#f0f2f3;}
 .spec-table-wrap,.spec-usage-wrap{width:100%;overflow-x:auto;}
 .spec-table{width:100%;min-width:1180px;table-layout:fixed;border-collapse:collapse;font-size:12px;}
 .spec-table th{background:#f4f5f6;color:#555;text-align:left;font-weight:700;white-space:nowrap;}

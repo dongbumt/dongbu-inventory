@@ -8,6 +8,103 @@ const markup=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const pickerNames=['revealTxnPickerRow','txnProductPickerProducts','txnProductKindValue','txnProductSelectionText','txnProductStorageBadge','syncTxnProductKindButtons','refreshTxnProductPickerFilterOptions','setTxnProductPickerKind','openTxnProductPicker','closeTxnProductPicker','renderTxnProductPicker','syncTxnProductPickerSelection','setTxnProductPickerIndex','moveTxnProductPickerSelection','confirmTxnProductPicker','handleTxnProductPickerKeydown','labelProductSearchText'];
 const pickerFunctions=['htmlEscape',...pickerNames].map(name=>{const m=markup.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));assert(m,name);return m[0]}).join('\n');
 
+async function checkBulkInactive(page){
+  const all=page.locator('#spec-bulk-all'),submit=page.locator('#spec-bulk-inactive');
+  const search=page.locator('#spec-search'),status=page.locator('#spec-status-filter');
+  const select=id=>page.locator('#spec-rows tr[data-id="'+id+'"] input[data-spec-select]');
+  const checked=()=>page.locator('#spec-rows input[data-spec-select]:checked').evaluateAll(
+    inputs=>inputs.map(input=>input.closest('tr').dataset.id).sort());
+  const writes=()=>page.evaluate(()=>qaCalls.filter(c=>c.name!=='dbmt_erp_get_product_specs'));
+  const submitWith=async accept=>{
+    let prompt;
+    page.once('dialog',dialog=>{
+      prompt=dialog.message();
+      return accept?dialog.accept():dialog.dismiss();
+    });
+    await submit.click();
+    assert.match(prompt,/미사용/);
+    assert.match(prompt,/종료업체/);
+    assert.match(prompt,/2건/,'Confirmation must show the actual selection count');
+    assert.doesNotMatch(prompt,/계속거래/);
+  };
+  const initial=await page.evaluate(async()=>{
+    window.confirm=qaNativeConfirm;
+    qaCalls=[];
+    const base={trader:'종료업체',distribution:'삼성웰스토리',material_product_id:'p1',
+      material:'돈등심',revision:1,is_active:true,monthly_usage:100,stock_qty:23,note:'유지'};
+    qaRows=[{...base,id:'a',cutting_spec:'큐브'},{...base,id:'b',revision:3,cutting_spec:'슬라이스'},
+      {...base,id:'retired',is_active:false},{...base,id:'other',trader:'계속거래'},
+      {...base,id:'different',material:'우둔살',material_product_id:'p2'},
+      {...base,id:'direct',distribution:'직납'}];
+    DBMTProductSpecs.clearFilters();
+    await DBMTProductSpecs.load();
+    return qaRows;
+  });
+  assert(await submit.isDisabled());
+  await status.selectOption('all');
+  await page.locator('#spec-filter-distribution').selectOption('삼성웰스토리');
+  await page.locator('#spec-traders-all').uncheck();
+  await page.locator('input[data-spec-trader][value="종료업체"]').check();
+  assert(await select('retired').isDisabled());
+  await select('a').check();
+  assert(await all.evaluate(input=>input.indeterminate));
+  await page.locator('.spec-sort[data-sort="material"]').click();
+  assert.deepEqual(await checked(),['a'],'Sorting must preserve the selected ID, not the row position');
+  await all.click();
+  assert.deepEqual(await checked(),['a','b','different']);
+  await search.fill('돈등심');
+  await page.locator('.spec-sort[data-sort="cutting_spec"]').click();
+  assert.deepEqual(await checked(),['a','b']);
+  assert.match(await page.locator('#spec-bulk-count').textContent(),/2/);
+  await search.fill('');
+  assert.deepEqual(await checked(),['a','b'],'Rows hidden by a filter must stay deselected when it widens');
+  await page.locator('#spec-bulk-clear').click();
+  assert.deepEqual(await checked(),[]);
+  assert(await submit.isDisabled());
+  await search.fill('돈등심');
+  await all.check();
+  await submitWith(false);
+  assert.deepEqual(await writes(),[],'Cancel must not send a write');
+  assert.deepEqual(await page.evaluate(()=>qaRows),initial);
+  await page.evaluate(()=>{qaRows.find(r=>r.id==='b').revision++;});
+  const current=await page.evaluate(()=>qaRows);
+  await submitWith(true);
+  const first=await writes();
+  assert.equal(first.length,1,'A bulk action must use one atomic request');
+  assert.equal(first[0].name,'dbmt_erp_deactivate_product_specs');
+  assert.equal(first[0].params.p_token,'raw-session');
+  assert.deepEqual(first[0].params.p_items.sort((a,b)=>a.id.localeCompare(b.id)),[{id:'a',revision:1},{id:'b',revision:3}]);
+  assert.deepEqual(await page.evaluate(()=>qaRows),current,'A single stale target must reject the entire selection');
+  assert.match(await page.locator('#spec-bulk-message').textContent(),/새로고침/);
+  assert.equal(await page.locator('#spec-rows .spec-inactive-badge').count(),1);
+  await page.evaluate(()=>DBMTProductSpecs.load());
+  assert.equal(await select('b').isChecked(),false,'A changed revision requires a new selection');
+  await page.locator('#spec-rows tr[data-id="a"] [data-action="edit"]').click();
+  await page.locator('#spec-note').fill('저장 전 수정');
+  await all.check();
+  assert.deepEqual(await checked(),['a','b']);
+  await submitWith(true);
+  assert.equal((await writes()).length,2);
+  assert.deepEqual(await page.evaluate(()=>qaRows),current.map(r=>['a','b'].includes(r.id)?
+    {...r,is_active:false,revision:r.revision+1}:r),'Only the selected current specifications may change');
+  assert.deepEqual(await checked(),[]);
+  assert(await submit.isDisabled());
+  assert(await page.locator('#spec-inactive').isChecked(),'An open editor tracks the status change');
+  assert.equal(await page.locator('#spec-note').inputValue(),'저장 전 수정');
+  await page.evaluate(()=>DBMTProductSpecs.reset());
+  assert.equal(await page.locator('#spec-rows .spec-inactive-badge').count(),3);
+  await status.selectOption('active');
+  assert.equal(await page.locator('#spec-rows tr[data-id]').count(),0);
+  await page.evaluate(()=>DBMTProductSpecs.clearFilters());
+  await select('other').check();
+  await page.evaluate(()=>{qaRights.update=false;DBMTProductSpecs.applyPermissions();});
+  assert(await page.locator('#spec-bulk-actions').isHidden());
+  assert.equal(await page.locator('#spec-rows input[data-spec-select]:visible:enabled').count(),0);
+  await page.evaluate(()=>{qaRights.update=true;DBMTProductSpecs.applyPermissions();});
+  assert.deepEqual(await checked(),[],'An update permission change must clear the selection');
+  console.log('PASS: filtered bulk retirement, partial/full selection, sort, pruning, cancel, stale revision, atomic retry and permissions');
+}
+
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
@@ -32,11 +129,20 @@ const pickerFunctions=['htmlEscape',...pickerNames].map(name=>{const m=markup.ma
       var txnProductPickerKind='제품',txnProductPickerTargetInput=null,txnProductPickerReturnFocus=null,txnProductPickerBodyOverflow='',txnProductPickerRows=[],txnProductPickerIndex=-1;
       var priceKey=value=>String(value??'').trim().toLowerCase(),samePriceText=(a,b)=>priceKey(a)===priceKey(b),sameOriginText=samePriceText,normalizeOriginName=value=>String(value??'').trim();
       var DBMTAuth={isPersonal:()=>!!qaToken,can:(_,action)=>qaRights[action],getSessionToken:()=>qaToken};
+      const qaNativeConfirm=window.confirm;
       window.confirm=()=>true;
       async function sbRpc(name,params){
         qaCalls.push({name,params});
         if(qaFailure)throw new Error('QA 서버 오류');
         if(name==='dbmt_erp_get_product_specs')return {ok:true,specs:structuredClone(qaRows)};
+        if(name==='dbmt_erp_deactivate_product_specs'){
+          if(params.p_token!==qaToken||!qaRights.view||!qaRights.update)return {ok:false,message:'권한 없음'};
+          const targets=params.p_items.map(item=>qaRows.find(r=>r.id===item.id&&r.revision===item.revision&&r.is_active!==false));
+          if(!targets.length||new Set(targets).size!==targets.length||targets.some(row=>!row))
+            throw new Error('선택한 스펙을 확인해주세요. 새로고침 후 다시 선택해주세요.');
+          for(const row of targets){row.is_active=false;row.revision++;}
+          return {ok:true,specs:structuredClone(targets).reverse()};
+        }
         if(name==='dbmt_erp_save_product_spec'){
           const old=qaRows.find(row=>row.id===params.p_id);
           if(old&&old.revision!==params.p_revision)throw new Error('다른 사용자가 변경했습니다.');
@@ -343,6 +449,7 @@ const pickerFunctions=['htmlEscape',...pickerNames].map(name=>{const m=markup.ma
     assert.deepEqual(await source(),{...original,revision:original.revision+2},'Reactivation keeps the same ID and details');
     assert.deepEqual(await page.evaluate(id=>qaRows.find(row=>row.id===id),sibling.id),sibling);
     console.log('PASS: inactive spec save, reload, independent customer, filters, copy, reactivation and stale drafts');
+    await checkBulkInactive(page);
     assert.deepEqual(errors,[]);
     assert.match(fs.readFileSync(path.join(root,'m02-auth.js'),'utf8'),/'nav-product-specs':'product_specs'/);
     await page.setViewportSize({width:390,height:844});
