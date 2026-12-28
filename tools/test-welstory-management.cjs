@@ -535,6 +535,21 @@ async function browserCheck(){
       assert.equal(await el('detail').locator('tbody td').nth(3).textContent(),'큐브');
       await button('close-detail').click();
     }
+    const setBeanActive=value=>page.evaluate(enabled=>{
+      window.remote.specs.find(s=>s.id==='bean').is_active=enabled;
+      DBMTWelstoryManagement.invalidateSpecs();
+      return DBMTWelstoryManagement.refreshLocal();
+    },value);
+    await setBeanActive(false);
+    assert.equal(await button('settings','bean').count(),0);
+    assert.equal(await button('stock','bean').count(),0);
+    assert.doesNotMatch(await el('trader-options').textContent(),/빈쿨룸/);
+    assert.equal(await button('stock','pasta').textContent(),'26 kg');
+    assert.equal(await button('sales','pasta').textContent(),'150 kg/월');
+    await setBeanActive(true);
+    assert.equal(await button('stock','bean').textContent(),'26 kg');
+    assert.equal(await button('sales','bean').textContent(),'60 kg/월');
+    assert.match(await el('trader-options').textContent(),/빈쿨룸/);
     const initial=structuredClone(sharedSnapshot);
     initial.specs[1].presets=['빈쿨룸'];
     initial.specs[1].aliases=[];

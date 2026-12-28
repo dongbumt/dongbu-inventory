@@ -32,7 +32,8 @@ const root=path.resolve(__dirname,'..');
     assert.equal(p.p_token,'test-mobile','Welstory must reuse the mobile PIN session');
     if(deny)data={ok:false,code:'permission_denied'};
     else if(name==='dbmt_mobile_admin_welstory_stock'){
-     data={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
+     data={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]},
+       {id:'retired',trader:'단종거래처',is_active:false,material:'우부채살',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
       products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:12,lot:'QA-001',stockRowId:'stock-1'}]};
     }else if(name==='dbmt_mobile_admin_welstory_dispatch'){
      if(hold)await new Promise(resolve=>release=resolve);
@@ -46,6 +47,8 @@ const root=path.resolve(__dirname,'..');
   assert.equal(await page.locator('.menu button').count(),11);
   const stock=page.locator('#view-welstory-stock'),dispatch=page.locator('#view-welstory-dispatch');
   await stock.getByText('12kg',{exact:true}).first().waitFor();
+  assert.equal(await stock.locator('[data-wm=list] > .row').count(),1);
+  assert.doesNotMatch(await stock.innerText(),/단종거래처/);
   deny=true;await stock.getByRole('button',{name:'재고 새로고침'}).click();
   await stock.getByRole('status').getByText(/조회 권한/).waitFor();
   assert.equal(await stock.locator('[data-wm=list] .row').count(),0);

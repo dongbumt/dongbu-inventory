@@ -78,6 +78,8 @@ const reduced=calculate([{...spec,sales_products:[b,c]}],sales).line('one');
 assert.equal(reduced.spec.sales_product_id,'b');
 assert.equal(reduced.stock,0,'old explicit stock link cannot count a removed item');
 assert.equal(reduced.usage.total,400,'a completed tagged sale retains its spec, but conflicting SKU is rejected');
+const formerSku=calculate([{...spec,sales_products:[b,c]},{...legacy,sales_product_id:'a',is_active:false}],sales);
+assert.equal(formerSku.line('one').usage.total,400,'a later discontinued mapping cannot hide an explicit sale for a current spec');
 const cleared=calculate([{...spec,sales_products:[]}],ledger).line('one');
 assert.equal(cleared.spec.sales_product_id,'');
 assert.equal(cleared.stock,0);
@@ -129,6 +131,24 @@ assert.deepEqual(cuts.map(({id})=>{
 assert.deepEqual(scoped.issues.flatMap(i=>i.saleRows.map(t=>t.id)).sort(),
   ['ambiguous-price','no-price','unrelated-memos','wrong-cut','wrong-sku']);
 console.log('PASS: shared cube sales resolve within memo and SKU candidates, preserve direct and explicit sales, and project each customer independently.');
+
+// Removing Bean before matching would make its 14 kg shipment and ambiguous
+// center deliveries appear to be Pasta's despite the original customer/rate.
+const pausedCuts=cuts.map(s=>s.id==='bean'?{...s,is_active:false}:s);
+const paused=calculate(pausedCuts,records);
+assert.equal(paused.line('bean'),undefined);
+assert.equal(paused.line('pasta').sharedStock,false);
+for(const id of ['pasta','slice']){
+  assert.deepEqual(paused.line(id).stockRows,scoped.line(id).stockRows);
+  assert.deepEqual(paused.line(id).usage,scoped.line(id).usage);
+}
+assert(!paused.issues.some(issue=>issue.options.some(o=>o.id==='bean')||issue.saleRows.some(row=>row.id==='bean-cube')));
+const stopped=calculate(cuts.map(s=>({...s,is_active:false})),[common,shipment(common,'paused-sale',4)]);
+assert.deepEqual(stopped.issues,[]);
+const restored=calculate(pausedCuts.map(s=>({...s,is_active:true})),records);
+assert.deepEqual(restored.line('bean').usage,scoped.line('bean').usage);
+assert.deepEqual(restored.line('bean').stockRows,scoped.line('bean').stockRows);
+console.log('PASS: hidden customer preserves shared receipts, historical allocation and reactivation.');
 
 const namedCuts=[cuts[0],{...cuts[1],presets:['큐브','파스타(큐브)']},cuts[2]];
 const named=receipt(a,'named',128,'파스타(큐브)',{date:'2026-11-20'});

@@ -14,7 +14,7 @@
   const state={session:'',serial:0,data:null,report:null,busy:false,saving:false,editor:null,detail:null,issueOpen:false,revision:null,editable:false};
   let tradersSelectedByDefault=true;
   const traderExceptions=new Set();
-  let dayTimer;
+  let dayTimer,specRevision=0;
   const label=(caption,control)=>'<label>'+caption+control+'</label>';
   const btn=(action,caption,attrs='')=>'<button type="button" class="btn btn-secondary btn-sm" data-ws="'+action+'" '+attrs+'>'+caption+'</button>';
   const options=(values,selected,all)=>'<option value="">'+esc(all)+'</option>'+values.map(v=>
@@ -466,7 +466,7 @@
   function isCurrent(session,serial){return state.serial===serial && token()===session && can('view');}
   async function load(){
     mount();applyPermissions();if(!can('view')||state.saving)return;
-    const session=token(),serial=++state.serial;state.session=session;state.busy=true;el('print').disabled=true;message('조회 중…');
+    const session=token(),serial=++state.serial,requestedSpecs=specRevision;state.session=session;state.busy=true;el('print').disabled=true;message('조회 중…');
     try{
       const data=await sbRpc('dbmt_erp_get_welstory_management',{p_token:session});
       if(!isCurrent(session,serial))return;
@@ -474,6 +474,7 @@
         throw Error(data?.message||'삼성웰스토리 자료를 불러오지 못했습니다.');
       }
       state.data=model.prepare(data);state.revision=typeof localCoreRevision==='undefined'?null:localCoreRevision;
+      state.specRevision=requestedSpecs;
       closeEditor();syncFilterChoices();renderReport();message();
       return true;
     }catch(error){
@@ -589,7 +590,8 @@
     if(!state.data||!can('view')||token()!==state.session)return;
     if(typeof activePageId==='function'&&activePageId()!=='p-welstory-management')return;
     if(state.report?.period.end!==model.koreaDate())renderReport();
-    if(!state.busy&&!state.saving&&!state.editor&&typeof localCoreRevision!=='undefined'&&localCoreRevision!==state.revision)load();
+    const changed=state.specRevision!==specRevision || (typeof localCoreRevision!=='undefined'&&localCoreRevision!==state.revision);
+    if(changed&&!state.busy&&!state.saving&&!state.editor)return load();
   }
-  root.DBMTWelstoryManagement=Object.freeze({load,applyPermissions,refreshLocal});
+  root.DBMTWelstoryManagement=Object.freeze({load,applyPermissions,refreshLocal,invalidateSpecs(){specRevision++;}});
 })(window);

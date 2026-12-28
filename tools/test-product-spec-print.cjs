@@ -109,7 +109,8 @@ const output=process.env.SPEC_PRINT_QA_DIR||path.join(os.tmpdir(),'dbmt-product-
       {...base,id:'s3',trader:'거래처B',distribution:'삼성웰스토리',material:'돈등심',origin:'미국산'},
       {...base,id:'s4',trader:'거래처AB',distribution:'삼성웰스토리',material:'돈등심',brand:'브랜드A',origin:'국내산',monthly_usage:200.2},
       {...base,id:'s5',trader:'거래처B',distribution:'<자유 & 유통>',material:'부채살',origin:'호주산',monthly_usage:0},
-      {...base,id:'s6',trader:'거래처A',distribution:null,material:'앞다리',origin:'국내산'}
+      {...base,id:'s6',trader:'거래처A',distribution:null,material:'앞다리',origin:'국내산'},
+      {...base,id:'s7',trader:'거래처A',material:'돈등심',brand:'브랜드A',origin:'국내산',cutting_spec:'단종 규격',monthly_usage:999,is_active:false}
     ];
     await page.evaluate(data=>{qaRights.view=true;qaRows=data;return DBMTProductSpecs.load();},selectionRows);
     const distribution=page.locator('#spec-filter-distribution'),all=page.locator('#spec-traders-all');
@@ -127,6 +128,15 @@ const output=process.env.SPEC_PRINT_QA_DIR||path.join(os.tmpdir(),'dbmt-product-
     assert.deepEqual(await page.locator('#spec-filter-traders input').evaluateAll(inputs=>inputs.map(input=>input.value)),['거래처A','거래처AB','거래처B']);
     assert.equal(await all.isChecked(),true);
     assert.ok((await distribution.locator('option').allTextContents()).includes('<자유 & 유통>'),'Custom distributors are selectable');
+    await page.locator('#spec-status-filter').selectOption('inactive');
+    assert.deepEqual(await ids(),['s7']);
+    popup=await openPrint();
+    assert.equal(await popup.locator('tbody tr').count(),1);
+    assert.match(await popup.locator('tbody').textContent(),/미사용/);
+    assert.match(await popup.locator('tbody').textContent(),/단종 규격/);
+    await popup.close();
+    await page.getByRole('button',{name:'검색 초기화',exact:true}).click();
+    assert.equal(await page.locator('#spec-status-filter').inputValue(),'active');
     await selectOnly('거래처A');
     assert.match(await page.locator('#spec-usage-total').textContent(),/150.100001 KG/);
     assert.deepEqual(await ids(),['s1','s2','s6'],'Customer selection is exact and includes its unspecified distributors');

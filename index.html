@@ -48,7 +48,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/distribution-products.css?v=20261119catalog1">
 <link rel="stylesheet" href="styles/document-request-detail.css?v=20261020content1">
 <link rel="stylesheet" href="styles/production-schedule.css?v=20261020workorders1">
-<link rel="stylesheet" href="styles/product-specs.css?v=20261126stock1">
+<link rel="stylesheet" href="styles/product-specs.css?v=20261228specactive1">
 <link rel="stylesheet" href="styles/welstory-management.css?v=20261221wsdetails1">
 <link rel="stylesheet" href="styles/welstory-catalog.css?v=20261215match1">
 <link rel="stylesheet" href="styles/welstory-dispatch.css?v=20261223wrap1">
@@ -652,6 +652,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="form-group"><label for="spec-price-kg">단가(KG)</label><input id="spec-price-kg" type="number" min="0" max="999999999" step="0.01" inputmode="decimal" placeholder="미입력"></div>
       <div class="form-group"><label for="spec-price-box">단가(BOX)</label><input id="spec-price-box" type="number" min="0" max="999999999" step="0.01" inputmode="decimal" placeholder="미입력"></div>
       <div class="form-group spec-note"><label for="spec-note">비고</label><input id="spec-note" maxlength="1000" placeholder="추가 요청사항"></div>
+      <div class="spec-status-control">
+        <label for="spec-inactive"><input id="spec-inactive" type="checkbox" aria-describedby="spec-inactive-help">미사용</label>
+        <span id="spec-inactive-help">체크하면 삼성웰스토리 거래처·품목 재고 목록에서 이 스펙을 숨깁니다.</span>
+      </div>
       <button type="submit" id="spec-save" class="btn btn-primary">+ 스펙 등록</button>
     </form>
     <div id="spec-message" class="spec-message" role="status" aria-live="polite"></div>
@@ -666,6 +670,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
     <div class="spec-search">
       <div class="form-group"><label for="spec-filter-distribution">유통사 선택</label><select id="spec-filter-distribution"><option value="">전체 유통사</option></select></div>
+      <div class="form-group"><label for="spec-status-filter">사용 상태</label><select id="spec-status-filter"><option value="active">사용</option><option value="inactive">미사용</option><option value="all">전체</option></select></div>
       <div class="form-group spec-keyword"><label for="spec-search">검색</label><input id="spec-search" type="search" autocomplete="off" placeholder="거래처 · 유통 · 원재료 · 브랜드 · 원산지 검색"></div>
       <fieldset class="spec-trader-filter"><legend>거래처 선택</legend><div class="spec-trader-toolbar"><label class="spec-trader-option"><input type="checkbox" id="spec-traders-all"><span>전체 선택</span></label><span id="spec-traders-count" aria-live="polite"></span></div><p class="spec-trader-guide">유통사를 선택한 후 출력할 거래처를 체크하세요. 체크를 해제한 거래처는 목록과 인쇄에서 제외됩니다.</p><div id="spec-filter-traders" class="spec-trader-options"></div></fieldset>
     </div>
@@ -25425,11 +25430,11 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="driver-place-label.js?v=20261105place1"></script>
 <script src="sync-activity.js?v=20261217opt1"></script>
 <script src="production-schedule.js?v=20261217opt1"></script>
-<script src="product-specs.js?v=20261216material1"></script>
-<script src="welstory-model.js?v=20261228sharedusage1"></script>
+<script src="product-specs.js?v=20261228specactive1"></script>
+<script src="welstory-model.js?v=20261228specactive1"></script>
 <script src="welstory-print.js?v=20261222compact1"></script>
 <script src="welstory-stock-documents.js?v=20261223txndocs1"></script>
-<script src="welstory-management.js?v=20261228sharedusage1"></script>
+<script src="welstory-management.js?v=20261228specactive1"></script>
 <script src="welstory-catalog-model.js?v=20261215catalog1"></script>
 <script src="welstory-catalog-match.js?v=20261215match1"></script>
 <script src="welstory-catalog-review.js?v=20261215match1"></script>

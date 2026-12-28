@@ -8,6 +8,7 @@
     ['삼성','삼성웰스토리'].flatMap(name=>[name+'('+city+'센터)',name+city+'센터'])));
   const isCenter=name=>centers.has(key(name))||key(name)==='삼성웰스토리';
   const cents=value=>Math.round(Number(value||0)*100);
+  const activeSpec=spec=>spec.is_active!==false;
 
   function normalizeSpec(spec){
     const saved=Array.isArray(spec.sales_products) ? spec.sales_products :
@@ -40,7 +41,8 @@
     const stockLedger=root.DBMTStockLedger,stockMap=stockLedger.calculate(ctx.transactions);
     const receiptRows=new Map(),legacyReceipts=new Map(),legacyLots=new Map(),legacyById=new Map(),sourceMatches=new Map();
     const legacyKey=row=>JSON.stringify([key(row.product),text(row.lot)]);
-    const mappedNames=new Set(ctx.products.filter(p=>byProduct.has(text(p.id))).map(p=>key(p.name)));
+    const activeProducts=new Set([...byProduct].filter(([,items])=>items.some(activeSpec)).map(([id])=>id));
+    const mappedNames=new Set(ctx.products.filter(p=>activeProducts.has(text(p.id))).map(p=>key(p.name)));
     for(const row of ctx.transactions){
       if(!['입고','생산입고'].includes(row.type))continue;
       if(!row.stockRowId){
@@ -128,7 +130,7 @@
       }
       let linked=sourceMatch(text(stock.stockRowId))|| (originals?.length?matchReceipts(originals):null) || match(stock,stock.stockNote);
       if(linked.mixedProducts)linked={...linked,productId:'',options:[]};
-      if(linked.options.length || (!linked.productId&&mappedNames.has(key(stock.product)))){
+      if(activeProducts.has(linked.productId) || (!linked.productId&&mappedNames.has(key(stock.product)))){
         const row={...stock,labelProductId:linked.productId,stockNote:stock.stockNote||linked.memo};
         // Some older transfers omit the production date. Only trust a unique receipt ID, never a LOT match.
         if(stock.source==='재고이동'&&!stock.factoryProductionDate&&!stock.proddate){
@@ -169,12 +171,15 @@
           }
         }
       }
+      // Resolve the customer with all historical rules first. Removing a
+      // discontinued customer earlier could reassign sales of a shared SKU.
+      if(linked.spec ? !activeSpec(linked.spec) : linked.options.length&&!linked.options.some(activeSpec))continue;
       if(center || (linked.spec && key(linked.spec.trader)===key(t.trader))){
         const row=bySharedPrice?{...t,stockNote:linked.memo,welstoryMatchedByPrice:true}:t;
         sales.push({row,link:linked});
       }
     }
-    return {specs,products:ctx.products,stocks,sales};
+    return {specs:specs.filter(activeSpec),products:ctx.products,stocks,sales};
   }
 
   const dayMs=86400000;
@@ -216,17 +221,19 @@
     const issues=new Map();
     function issueFor(link){
       const id=JSON.stringify([link.productId,key(link.productName),key(link.memo),link.explicit,link.ambiguous,link.overlappingPresets]);
-      if(!issues.has(id))issues.set(id,{...link,stock:0,sales:0,stockRows:[],saleRows:[]});
+      if(!issues.has(id))issues.set(id,{...link,options:link.options.filter(activeSpec),stock:0,sales:0,stockRows:[],saleRows:[]});
       return issues.get(id);
     }
     for(const {row,link} of data.stocks){
       const whole=wholeByProduct.get(link.productId)||[],targets=new Set(whole);
-      for(const spec of link.stockSpecs){
+      const activeMatches=link.stockSpecs.filter(activeSpec);
+      for(const spec of activeMatches){
         const matched=bySpec.get(text(spec.id));
         targets.add(matched);
-        if(link.stockSpecs.length>1)matched.sharedStock=true;
+        if(activeMatches.length>1)matched.sharedStock=true;
       }
-      if(!link.stockSpecs.length && (!whole.length || link.options.some(s=>s.presets.length))){
+      if(!link.stockSpecs.length && link.spec?.is_active!==false &&
+          (!link.options.length || link.options.some(s=>activeSpec(s)&&(!whole.length || s.presets.length)))){
         targets.add(issueFor(link));
       }
       for(const target of targets){target.stock+=cents(row.stock);target.stockRows.push(row);}

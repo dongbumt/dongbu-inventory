@@ -34,6 +34,8 @@ begin
     values(encode(extensions.digest(token_,'sha256'),'hex'),user_,now()+interval '1 hour');
   insert into public.erp_role_permissions(role_id,menu_code,can_view,can_update)
     values(role_,'welstory_management',true,false);
+  insert into public.erp_role_permissions(role_id,menu_code,can_view,can_create,can_update)
+    values(role_,'product_specs',true,true,true);
   insert into public.product_specs(trader,material,distribution)
     values(tag,'연결','삼성웰스토리') returning id into spec_;
   insert into public.product_specs(trader,material,distribution)
@@ -117,6 +119,59 @@ begin
     where not exists(select 1 from jsonb_array_elements(choices) opt
       where opt->>'sales_product_id'=item->>'id' and opt->>'sales_product_name'=item->>'name'
         and opt->>'preset'=memo and opt->'aliases'=aliases_)), 'Missing per-product production notes';
+
+  -- Retire only one customer specification. Keep the allocation rules for
+  -- historical shipments and restore the exact original links on reactivation.
+  declare
+    item jsonb;
+    draft jsonb:=jsonb_build_object('trader',tag,'material',name_a,'material_product_id',first_,
+      'distribution','삼성웰스토리','stock_qty',12.5,'monthly_usage',500);
+    rev integer;
+  begin
+    reply:=public.dbmt_erp_save_product_spec(token_,null,draft);
+    assert reply#>'{spec,is_active}'='true'::jsonb;
+    reply:=public.dbmt_erp_save_product_spec(token_,null,draft||'{"is_active":false}');
+    assert reply#>'{spec,is_active}'='false'::jsonb;
+    reply:=public.dbmt_erp_get_product_specs(token_);
+    select s into strict item from jsonb_array_elements(reply->'specs') s where s->>'id'=spec_::text;
+    assert item->'is_active'='true'::jsonb;
+    rev:=(item->>'revision')::integer;
+    begin
+      perform public.dbmt_erp_save_product_spec(token_,spec_,item||'{"is_active":"false"}',rev);
+      assert false,'Invalid status type accepted';
+    exception when raise_exception then null;
+    end;
+    reply:=public.dbmt_erp_save_product_spec(token_,spec_,item||'{"is_active":false}',rev);
+    assert reply#>'{spec,is_active}'='false'::jsonb and (reply#>>'{spec,revision}')::int=rev+1;
+    begin
+      perform public.dbmt_erp_save_product_spec(token_,spec_,item,rev);
+      assert false,'Stale form reactivated a retired spec';
+    exception when raise_exception then null;
+    end;
+    reply:=public.dbmt_erp_save_product_spec(token_,spec_,item-'is_active',rev+1);
+    assert reply#>'{spec,is_active}'='false'::jsonb,'Older editor reset status';
+    reply:=public.dbmt_erp_get_welstory_management(token_);
+    select s into strict saved from jsonb_array_elements(reply->'specs') s where s->>'id'=spec_::text;
+    assert saved->'is_active'='false'::jsonb and saved->'sales_products'=products and saved->'presets'=presets_;
+    assert exists(select 1 from jsonb_array_elements(reply->'specs') s where s->>'id'=other_::text and s->'is_active'='true'::jsonb);
+    reply:=public.dbmt_erp_get_welstory_presets(token_);
+    assert not exists(select 1 from jsonb_array_elements(reply->'presets') s where s->>'spec_id'=spec_::text);
+    reply:=public.dbmt_erp_get_welstory_catalog_candidates(token_);
+    assert reply->>'ok'='true' and not exists(select 1 from jsonb_array_elements(reply->'specs') s where s->>'id'=spec_::text);
+    reply:=public.dbmt_erp_get_product_specs(token_);
+    select s into strict item from jsonb_array_elements(reply->'specs') s where s->>'id'=spec_::text;
+    assert item->'is_active'='false'::jsonb;
+    reply:=public.dbmt_erp_save_product_spec(token_,spec_,item||'{"is_active":true}',rev+2);
+    assert reply#>'{spec,is_active}'='true'::jsonb;
+    reply:=public.dbmt_erp_get_welstory_management(token_);
+    select s into strict saved from jsonb_array_elements(reply->'specs') s where s->>'id'=spec_::text;
+    assert saved->'is_active'='true'::jsonb and saved->'sales_products'=products and saved->'aliases'=aliases_
+      and saved->'presets'=presets_ and saved->>'mapping_revision'='2';
+    reply:=public.dbmt_erp_get_welstory_presets(token_);
+    assert (select count(*)=4 from jsonb_array_elements(reply->'presets') s where s->>'spec_id'=spec_::text);
+    reply:=public.dbmt_erp_get_welstory_catalog_candidates(token_);
+    assert exists(select 1 from jsonb_array_elements(reply->'specs') s where s->>'id'=spec_::text);
+  end;
 
   reply := public.dbmt_erp_save_welstory_mapping_v3(token_,spec_,jsonb_build_array(second_,first_),'[]','[]',2);
   assert reply @> '{"ok":true,"mapping_revision":3}', 'Whole-item mapping rejected';

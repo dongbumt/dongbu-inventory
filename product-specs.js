@@ -13,6 +13,12 @@
   const catalog=()=>typeof labelProducts==='undefined'?[]:labelProducts;
   const usageValue=value=>value===null||value===undefined||String(value).trim()===''?null:Number.isFinite(Number(value))&&Number(value)>=0?Number(value):null;
   const quantityText=value=>usageValue(value)===null?'—':Number(value).toLocaleString('ko-KR',{maximumFractionDigits:6});
+  const statusOf=row=>row.is_active===false?'inactive':'active';
+  const traderCell=row=>esc(row.trader)+(row.is_active===false?'<span class="spec-inactive-badge">미사용</span>':'');
+  function matchesStatus(row){
+    const status=el('status-filter').value;
+    return status==='all'||statusOf(row)===status;
+  }
   function syncMaterialHint(){
     const id=el('material-product-id').value,p=catalog().find(p=>String(p.id)===id);
     el('material-meta').textContent=p?[p.kind,p.productCode,p.brand,p.origin,p.packunit,p.isActive===false?'사용 중지':''].filter(Boolean).join(' · '):el('material').value?(id?'기존 선택 품목 · 품목 선택으로 변경할 수 있습니다.':'기존 직접입력 · 등록 제품 또는 원료육을 선택해 연결할 수 있습니다.') : '';
@@ -111,7 +117,7 @@
     const token=window.DBMTAuth?.getSessionToken()||'';
     if(token!==state.token || !can('view')){
       state.token=token;state.request++;state.rows=[];state.loading=false;state.saving=false;
-      state.traderSelection=null;el('filter-distribution').value='';
+      state.traderSelection=null;el('filter-distribution').value='';el('status-filter').value='active';
       reset();message('');
     }
     if(state.editing&&!can('update'))reset();
@@ -120,7 +126,7 @@
   function syncFilterChoices(){
     for(const [key,label] of [['distribution','전체 유통사']]){
       const select=el('filter-'+key),selected=select.value;
-      const values=new Set(state.rows.map(row=>String(row[key]??'').trim()).filter(Boolean));
+      const values=new Set(state.rows.filter(matchesStatus).map(row=>String(row[key]??'').trim()).filter(Boolean));
       // Keep a missing selection after refresh so printing never expands to all rows.
       if(selected)values.add(selected);
       select.replaceChildren(new Option(label,''),...Array.from(values).sort(collator.compare).map(value=>new Option(value,value)));
@@ -129,7 +135,7 @@
   }
   function traderChoices(){
     const distribution=el('filter-distribution').value;
-    const values=new Set(state.rows.filter(row=>!distribution||String(row.distribution??'').trim()===distribution).map(row=>String(row.trader??'').trim()));
+    const values=new Set(state.rows.filter(row=>matchesStatus(row)&&(!distribution||String(row.distribution??'').trim()===distribution)).map(row=>String(row.trader??'').trim()));
     // Keep explicit selections after refresh; removed customers must not broaden printing.
     state.traderSelection?.forEach(value=>values.add(value));
     return Array.from(values).sort(collator.compare);
@@ -138,7 +144,7 @@
     const choices=traderChoices(),list=el('filter-traders'),all=el('traders-all');
     const current=Array.from(list.querySelectorAll('input[data-spec-trader]'));
     if(current.length!==choices.length||current.some((input,index)=>input.value!==choices[index])){
-      list.innerHTML=choices.length?choices.map(value=>`<label class="spec-trader-option"><input type="checkbox" data-spec-trader value="${esc(value)}"><span>${esc(value||'거래처 미입력')}</span></label>`).join(''):'<span class="spec-trader-empty">선택한 유통사에 등록된 거래처가 없습니다.</span>';
+      list.innerHTML=choices.length?choices.map(value=>`<label class="spec-trader-option"><input type="checkbox" data-spec-trader value="${esc(value)}"><span>${esc(value||'거래처 미입력')}</span></label>`).join(''):'<span class="spec-trader-empty">선택한 유통사와 사용 상태에 맞는 거래처가 없습니다.</span>';
     }
     const disabled=state.loading||state.saving||!can('view');
     let selected=0;
@@ -159,6 +165,7 @@
     const terms=normalize(el('search').value).split(/\s+/).filter(Boolean);
     const distribution=el('filter-distribution').value;
     return state.rows.filter(row=>{
+      if(!matchesStatus(row))return false;
       if(state.traderSelection!==null&&!state.traderSelection.has(String(row.trader??'').trim()))return false;
       if(distribution&&String(row.distribution??'').trim()!==distribution)return false;
       const values=[row.trader,row.distribution,row.material,row.brand,row.origin].map(normalize);
@@ -203,6 +210,7 @@
         h1{margin:0 0 2mm;font-size:16pt;}
         .company{float:right;font-size:9pt;font-weight:400;color:#555;}
         .conditions{margin:0;line-height:1.6;overflow-wrap:anywhere;}
+        .spec-inactive-badge{display:inline-block;margin-left:1mm;padding:0 1mm;border:0.2mm solid #aaa;font-size:8pt;white-space:nowrap;}
         table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:9pt;line-height:1.45;}
         thead{display:table-header-group;}
         th,td{padding:2mm 1mm;border:0.2mm solid #bbb;text-align:left;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;}
@@ -212,11 +220,11 @@
         @media screen{body{max-width:190mm;margin:10mm auto;padding:0 2mm;}}
       </style></head><body>
       <header><h1>${title}<span class="company">동부엠티 ERP</span></h1>
-        <p class="conditions">거래처: ${esc(traderSelectionText())} · 유통사: ${esc(el('filter-distribution').value||'전체')}<br>검색: ${esc(search||'전체')} · ${(mode==='usage'?report.entered:rows.length).toLocaleString('ko-KR')}건<br>정렬: ${esc(sortLabel)}</p>
+        <p class="conditions">거래처: ${esc(traderSelectionText())} · 유통사: ${esc(el('filter-distribution').value||'전체')} · 사용 상태 ${esc(el('status-filter').selectedOptions[0].text)}<br>검색: ${esc(search||'전체')} · ${(mode==='usage'?report.entered:rows.length).toLocaleString('ko-KR')}건<br>정렬: ${esc(sortLabel)}</p>
       </header>
       ${mode==='usage'?`<p class="conditions">품목명/브랜드/원산지별 합계 · 입력 ${report.entered}건 · 미입력 ${report.missing}건 제외</p>${usageTable(report)}`:`<table><colgroup>${columns.map(([, ,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
         <thead><tr>${columns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map(row=>`<tr>${columns.map(([key])=>`<td>${esc(cell(row,key))}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${rows.map(row=>`<tr>${columns.map(([key])=>`<td>${key==='trader'?traderCell(row):esc(cell(row,key))}</td>`).join('')}</tr>`).join('')}</tbody>
       </table>`}</body></html>`;
   }
   function printList(mode='details'){
@@ -257,7 +265,7 @@
     });
     el('count').textContent=`${rows.length.toLocaleString('ko-KR')}건 / 전체 ${state.rows.length.toLocaleString('ko-KR')}건`;
     el('rows').innerHTML=rows.length?rows.map(row=>`<tr data-id="${esc(row.id)}">
-      <td>${esc(row.trader)}</td><td>${esc(row.distribution)}</td><td>${esc(row.material)}</td><td>${esc(row.brand)}</td><td>${esc(row.origin)}</td>
+      <td>${traderCell(row)}</td><td>${esc(row.distribution)}</td><td>${esc(row.material)}</td><td>${esc(row.brand)}</td><td>${esc(row.origin)}</td>
       <td>${esc(row.cutting_spec)}</td><td>${esc(row.inner_packaging_spec??row.packaging_spec)}</td><td>${esc(row.outer_packaging_spec)}</td>
       <td class="spec-qty">${quantityText(row.monthly_usage)}</td>
       <td class="spec-money">${money(row.price_kg)}</td><td class="spec-money">${money(row.price_box)}</td><td>${esc(row.note)}</td>
@@ -293,6 +301,7 @@
     const row=state.rows.find(item=>item.id===id);
     if(!row)return;
     state.editing={...row};message('');
+    el('inactive').checked=row.is_active===false;
     fields.forEach(key=>{el(inputs[key]).value=key==='inner_packaging_spec'?(row[key]??row.packaging_spec??''):(row[key]??'');});
     setDistribution(row.distribution);
     setMaterial(row);
@@ -319,6 +328,7 @@
     const row=state.rows.find(item=>item.id===id);
     if(!row)return;
     state.editing=null;
+    el('inactive').checked=false;
     fields.forEach(key=>{el(inputs[key]).value=key==='inner_packaging_spec'?(row[key]??row.packaging_spec??''):(row[key]??'');});
     setDistribution(row.distribution);
     setMaterial(row);
@@ -334,6 +344,7 @@
       record.price_kg=readPrice('price_kg');record.price_box=readPrice('price_box');
       record.monthly_usage=readQuantity('monthly_usage','월사용량');
       record.material_product_id=el('material-product-id').value||null;
+      record.is_active=!el('inactive').checked;
       if(!record.material_product_id&&(!state.editing||record.material!==state.editing.material))throw new Error('품목관리에 등록된 제품 또는 원료육을 선택해주세요.');
     }catch(error){message(error.message,true);return;}
     const previous=state.editing,token=state.token;
@@ -343,7 +354,10 @@
       if(token!==DBMTAuth.getSessionToken())return;
       if(!result?.ok)throw new Error(result?.message||'제품스펙 저장에 실패했습니다.');
       state.rows=state.rows.filter(row=>row.id!==result.spec.id).concat(result.spec);
-      state.saving=false;reset();render();message('제품스펙을 저장했습니다.');
+      window.DBMTWelstoryManagement?.invalidateSpecs?.();
+      state.saving=false;reset();render();
+      const status=result.spec.is_active===false?'미사용':'사용';
+      message(matchesStatus(result.spec)?'제품스펙을 저장했습니다.':`저장했습니다. 목록에서 사용 상태를 ‘${status}’ 또는 ‘전체’로 바꾸면 확인할 수 있습니다.`);
     }catch(error){if(token===DBMTAuth.getSessionToken())message(error.message||String(error),true);}
     finally{if(token===state.token){state.saving=false;syncControls();}}
   }
@@ -358,6 +372,7 @@
       if(token!==DBMTAuth.getSessionToken())return;
       if(!result?.ok)throw new Error(result?.message||'제품스펙 삭제에 실패했습니다.');
       state.rows=state.rows.filter(item=>item.id!==id);
+      window.DBMTWelstoryManagement?.invalidateSpecs?.();
       state.saving=false;if(state.editing?.id===id)reset();render();message('제품스펙을 삭제했습니다.');
     }catch(error){if(token===DBMTAuth.getSessionToken())message(error.message||String(error),true);}
     finally{if(token===state.token){state.saving=false;syncControls();}}
@@ -375,6 +390,7 @@
     else if(button.dataset.action==='delete')remove(button.dataset.id);
   });
   el('search').addEventListener('input',render);
+  el('status-filter').addEventListener('change',render);
   document.querySelector('#spec-usage-summary thead').addEventListener('click',event=>{
     const button=event.target.closest('button[data-usage-sort]');
     if(button)sortUsageBy(button.dataset.usageSort);
@@ -394,5 +410,5 @@
   });
   el('distribution-choice').addEventListener('change',changeDistribution);
   document.addEventListener('dbmt-product-catalog-changed',syncMaterialHint);
-  window.DBMTProductSpecs={init,load,save,reset,applyPermissions,print:printList,printUsage(){printList('usage');},openMaterialPicker,materialPickerKey,selectMaterial,clearFilters(){el('search').value='';state.traderSelection=null;el('filter-distribution').value='';render();}};
+  window.DBMTProductSpecs={init,load,save,reset,applyPermissions,print:printList,printUsage(){printList('usage');},openMaterialPicker,materialPickerKey,selectMaterial,clearFilters(){el('search').value='';state.traderSelection=null;el('filter-distribution').value='';el('status-filter').value='active';render();}};
 })();
