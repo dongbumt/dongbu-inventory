@@ -4450,6 +4450,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
             <span><input id="wo-pda-waiting" type="checkbox" style="width:auto;vertical-align:middle" onchange="DBMTWorkPicks.toggle()"> PDA 투입 대기</span>
           </label>
           <fieldset id="wo-pda-sources" style="margin:0;padding:0;border:0;min-width:0">
+          <div id="wo-pda-notice" class="work-order-source-help" hidden></div>
           <div id="wo-blend-target" hidden>
             <label for="wo-blend-target-weight">기준 총 투입량(KG)</label>
             <div class="txn-managed-product-field production-picker-field">
@@ -9166,16 +9167,40 @@ function excludeSelectedWorkOrderStock(rows, targetInput){
   const currentRow = targetInput.closest('.wo-source-row');
   if(!currentRow) return rows;
   const selectedKeys = new Set();
+  const reserved = new Map();
   document.querySelectorAll('#wo-source-rows .wo-stock-key').forEach(input=>{
-    if(input.closest('.wo-source-row') === currentRow || !input.value)return;
+    const row=input.closest('.wo-source-row');
+    if(row===currentRow || !input.value)return;
+    if(row.dataset.pdaLocked==='1'){
+      for(const original of row._sourceInputs){
+        const key=workOrderInputKey(original);
+        if(!original._pdaPick||!original.sourceStock?.stockRowId){selectedKeys.add(key);continue;}
+        const held=reserved.get(key)||{cents:0,boxes:0};
+        held.cents+=Math.round(original.inputWeight*100);
+        held.boxes+=Number(original.boxCount)||0;
+        reserved.set(key,held);
+      }
+      return;
+    }
     selectedKeys.add(input.value);
-    const source=input.closest('.wo-source-row')._sourceStock;
+    const source=row._sourceStock;
     (source?._workOrderStockRows||[source]).filter(Boolean).forEach(stock=>{
       selectedKeys.add(stock.key);
       if(stock.sourceStockKey)selectedKeys.add(stock.sourceStockKey);
     });
   });
-  return selectedKeys.size ? rows.filter(stock=>!selectedKeys.has(stock.key)) : rows;
+  const available=selectedKeys.size ? rows.filter(stock=>!selectedKeys.has(stock.key)) : rows;
+  if(!reserved.size)return available;
+  // PDA picks reserve cartons until production completes. Offer only the
+  // remaining portion of each receipt without changing the inventory ledger.
+  return available.flatMap(stock=>{
+    const held=reserved.get(stock.key);
+    if(!held)return [stock];
+    const remaining=Math.round(stock.stock*100)-held.cents;
+    if(remaining<=0)return [];
+    const boxes=workOrderStockBoxes(stock);
+    return [{...stock,stock:remaining/100,stockBoxes:boxes===null?null:Math.max(0,boxes-held.boxes),_woReservedKg:held.cents/100}];
+  });
 }
 
 function getTxnStockPickerOptions(){
@@ -23589,11 +23614,16 @@ function configureWorkOrderBlend(product,restore=null){
   const panel=document.getElementById('wo-blend-target');
   if(!panel)return;
   const recipe=workOrderBlendRecipe(product);
+  const linked=restore||workOrders.find(row=>String(row.id)===document.getElementById('wo-edit-id')?.value);
+  if(!restore&&linked?.sourceInputs?.some(i=>i._pdaPick)){
+    // A blend would rebuild the source rows, discarding their PDA links.
+    globalThis.DBMTWorkPicks?.refreshLocks();
+    if(recipe)return;
+  }
   const wasBlend=!panel.hidden;
   panel.hidden=!recipe;
   document.getElementById('wo-blend-slaughterhouse-field').hidden=!recipe;
   document.getElementById('wo-grade-field').hidden=!!recipe||!!window.DBMTWorkOrderBlend?.traceLabelSpecies(product,document.getElementById('wo-origin').value);
-  const linked=restore||workOrders.find(row=>String(row.id)===document.getElementById('wo-edit-id')?.value);
   document.getElementById('wo-add-source-wrap').hidden=!!recipe&&!linked?._carryoverFrom;
   document.getElementById('wo-source-help').textContent=recipe?
     '기준량을 적용하거나 실제 투입량·박스수를 직접 입력하세요.':
@@ -23658,8 +23688,9 @@ function addWorkOrderSourceRow(source=null){
     const boxes=parseOptionalBoxCount(source.boxCount);
     row.querySelector('.wo-input-box-count').value=Number.isNaN(boxes)?'':(boxes??'');
   }
-  if(source?._carryLocked){
-    row.dataset.carryLocked='1';
+  if(source?._carryLocked||source?._pdaLocked){
+    if(source._carryLocked)row.dataset.carryLocked='1';
+    if(source._pdaLocked)row.dataset.pdaLocked='1';
     row.querySelectorAll('input,button').forEach(el=>{el.disabled=true;});
   }
   updateWorkOrderInputTotal();
@@ -23668,7 +23699,7 @@ function addWorkOrderSourceRow(source=null){
 
 function removeWorkOrderSourceRow(button){
   const row=button.closest('.wo-source-row');
-  if(!row||row.dataset.carryLocked==='1')return;
+  if(!row||row.dataset.carryLocked==='1'||row.dataset.pdaLocked==='1')return;
   if(row.dataset.blendRequired==='1'){
     const input=row.querySelector('.wo-stock-search');
     input.value='';onWorkOrderStockInput(input);
@@ -23753,7 +23784,7 @@ function handleWorkOrderPickerKeydown(event,kind){
 
 function onWorkOrderStockInput(input){
   const row=input?.closest('.wo-source-row');
-  if(!row||row.dataset.carryLocked==='1')return;
+  if(!row||row.dataset.carryLocked==='1'||row.dataset.pdaLocked==='1')return;
   const previous=row._sourceStock;
   const lotEl=document.getElementById('wo-lot');
   if(previous && lotEl.dataset.autoSourceLot===lotEl.value && lotEl.value===previous.lot){lotEl.value='';lotEl.dataset.autoSourceLot='';}
@@ -23957,6 +23988,11 @@ function workOrderDisplaySourceInputs(sources,order=null){
   const group=rows=>window.DBMTWorkOrderStockGroups?
     DBMTWorkOrderStockGroups.workOrderInputs(rows,typeof transactions==='undefined'?[]:transactions):rows;
   if(!order || !sources.length)return group(sources);
+  // The editor may combine several receipts on screen. Preserve all original
+  // sources, including manual ones already saved alongside the PDA picks.
+  if(sources.some(input=>input._pdaPick))return group(sources).map(source=>({
+    ...source,_pdaLocked:true,_workOrderSourceInputs:source._workOrderSourceInputs||[source]
+  }));
   const inherited=order._carryoverFrom?workOrderCarriedInputs(order):[];
   const editable=sources.slice(inherited.length).map(input=>{
     if(input._pdaPick || !input.sourceStock?.stockRowId)return input;
@@ -24008,7 +24044,7 @@ function workOrderStockLabel(s){
 
 function selectWorkOrderStock(key,targetInput){
   const row=targetInput?.closest('.wo-source-row') || workOrderSourceRows()[0];
-  if(!row||row.dataset.carryLocked==='1')return;
+  if(!row||row.dataset.carryLocked==='1'||row.dataset.pdaLocked==='1')return;
   const s = findWorkOrderStock(key,row.querySelector('.wo-stock-search'));
   if(!s) return;
   row._sourceStock=s;
@@ -24030,7 +24066,7 @@ function selectWorkOrderStock(key,targetInput){
   const lotEl=document.getElementById('wo-lot');
   const selected=workOrderSourceRows().filter(item=>item.querySelector('.wo-stock-key').value);
   if(selected.length===1 && (!lotEl.value || lotEl.dataset.autoSourceLot===lotEl.value)){lotEl.value=s.lot || '';lotEl.dataset.autoSourceLot=lotEl.value;}
-  else if(selected.length>1 && (lotEl.dataset.autoSourceLot===lotEl.value || lotEl.value===selected[0]._sourceStock?.lot)
+  else if(selected.length>1 && selected[0].dataset.pdaLocked!=='1' && (lotEl.dataset.autoSourceLot===lotEl.value || lotEl.value===selected[0]._sourceStock?.lot)
     && selected.some(item=>item._sourceStock?.lot!==lotEl.value)){
     lotEl.value='';lotEl.dataset.autoSourceLot='';lotEl.placeholder='여러 LOT의 생산물 이력번호 입력';
   }
@@ -24052,7 +24088,7 @@ function workOrderStockSnapshot(stock){
   };
 }
 
-function collectWorkOrderForm(){
+function collectWorkOrderForm(allowBoxReview=false){
   const val = id => document.getElementById(id)?.value || '';
   const linked=workOrders.find(row=>String(row.id)===String(val('wo-edit-id')));
   const product = val('wo-product').trim();
@@ -24079,11 +24115,15 @@ function collectWorkOrderForm(){
   if(recipe&&!selectedProduct){alert('품목관리의 우민찌(지방15%)를 선택해주세요.');return null;}
   const usedRoles=new Set();
   const picked=linked?.sourceInputs?.some(i=>i._pdaPick);
+  if(picked&&recipe){alert('PDA 투입이 연결된 작업지시는 배합 작업으로 변경할 수 없습니다.');return null;}
   const waiting=!picked&&document.getElementById('wo-pda-waiting')?.checked;
   if(waiting&&(recipe||linked?._carryoverFrom)){alert('배합·이월 작업은 기존 원료 지정 방식으로 저장해주세요.');return null;}
   const sourceInputs=picked?linked.sourceInputs.slice():workOrderCarriedInputs(linked).slice();
-  const usedKeys=new Set(sourceInputs.map(workOrderInputKey));
-  for(const row of waiting||picked?[]:workOrderSourceRows()){
+  const pickedIds=new Set(sourceInputs.filter(i=>i._pdaPick).map(i=>i.sourceStock?.stockRowId).filter(Boolean));
+  const usedKeys=new Set(sourceInputs.filter(i=>!i._pdaPick||!i.sourceStock?.stockRowId).map(workOrderInputKey));
+  for(const row of waiting?[]:workOrderSourceRows()){
+    row._woRequireBoxes=false;
+    if(row.dataset.pdaLocked==='1')continue;
     if(row.dataset.carryLocked==='1'){
       if(recipe){
         if(!row.dataset.blendRole){alert('이월 원료가 선택한 제품의 배합 원료와 일치하지 않습니다.');return null;}
@@ -24124,6 +24164,7 @@ function collectWorkOrderForm(){
     let inputs;
     try{inputs=globalThis.DBMTWorkOrderBoxes?.inputs(row,stock);}
     catch(error){alert(error.message);return null;}
+    const boxesSelected=!!inputs;
     if(!inputs && stock._workOrderStockRows){
       const saved=row._sourceInputs;
       if(saved&&Math.round(saved.reduce((sum,item)=>sum+parseAppNumber(item.inputWeight),0)*100)===qtyHundredths&&totalRecordedBoxes(saved)===boxCount){
@@ -24146,6 +24187,12 @@ function collectWorkOrderForm(){
     for(const input of inputs){
       const identity=workOrderInputKey(input);
       if(usedKeys.has(identity)){alert('같은 재고는 한 번만 선택하고 투입량을 합쳐 입력해주세요.');return null;}
+      if(pickedIds.has(input.sourceStock.stockRowId)){
+        row._woRequireBoxes=true;
+        if(!boxesSelected&&!(allowBoxReview&&globalThis.DBMTWorkOrderBoxes)){
+          alert('기존 PDA 투입분과 같은 재고는 추가할 PDA 박스를 선택해주세요.');return null;
+        }
+      }
       usedKeys.add(identity);sourceInputs.push(input);
     }
   }
@@ -24169,7 +24216,7 @@ function collectWorkOrderForm(){
     blendFields={slaughterhouseLot,slaughterhouseName,blendTargetWeight:target?Number(target):null};
   }
   if(sourceInputs.length>30){alert('원본 재고 기준으로 한 작업지시에 원료육은 최대 30건까지 입력할 수 있습니다. 투입량을 나누어 입력해주세요.');return null;}
-  if(linked){
+  if(linked&&!picked){
     const order=new Map(workOrderSourceInputs(linked).map((source,index)=>[workOrderInputKey(source),index]));
     sourceInputs.sort((a,b)=>(order.get(workOrderInputKey(a))??Infinity)-(order.get(workOrderInputKey(b))??Infinity));
   }
@@ -24216,7 +24263,7 @@ function collectWorkOrderForm(){
 async function saveWorkOrder(){
   if(workOrderSaving)return;
   if(await globalThis.DBMTInventorySync?.beforeSave('workorders')===false || workOrderSaving)return;
-  let row = collectWorkOrderForm();
+  let row = collectWorkOrderForm(true);
   if(!row) return;
   let draft=workOrderDraftSignature();
   const pending=workOrderPendingSave;
@@ -24232,8 +24279,8 @@ async function saveWorkOrder(){
       if(globalThis.DBMTWorkOrderBoxes){
         const review=await DBMTWorkOrderBoxes.prepare(row);
         if(!review)return;
-        if(review.boxes){
-          selection=review;
+        if(review.boxes||workOrderSourceRows().some(source=>source._woRequireBoxes)){
+          if(review.boxes)selection=review;
           row=collectWorkOrderForm();
           if(!row)return;
           draft=workOrderDraftSignature();
@@ -25397,12 +25444,12 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="production-output-note.js?v=20261220prodnote2"></script>
 <script src="label-stock-split.js?v=20261113pda1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>
-<script src="work-orders-sync.js?v=20261227workbox1"></script>
-<script src="work-order-box-dialog.js?v=20261227workbox1"></script>
-<script src="work-order-boxes.js?v=20261227workbox1"></script>
+<script src="work-orders-sync.js?v=20261228append1"></script>
+<script src="work-order-box-dialog.js?v=20261228append1"></script>
+<script src="work-order-boxes.js?v=20261228append1"></script>
 <script src="product-catalog-sync.js?v=20261217opt1"></script>
 <script src="vendor/qrcode-generator/qrcode.js"></script>
-<script src="work-order-picks.js?v=20261217"></script>
+<script src="work-order-picks.js?v=20261228append1"></script>
 <script src="work-order-output-lots.js?v=20261228beef1"></script>
 <script src="work-order-carryover.js?v=20261206add"></script>
 <script src="distribution-products.js?v=20261119catalog1"></script>

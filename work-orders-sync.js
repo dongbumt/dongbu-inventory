@@ -28,6 +28,7 @@
   function refreshProductLocks(){
     const ids=completedIds();
     const locked=ids.has(document.getElementById('wo-edit-id')?.value);
+    global.DBMTWorkPicks?.refreshLocks?.();
     const notice=document.getElementById('wo-completed-notice');
     if(notice)notice.hidden=!locked;
     const product=document.getElementById('wo-product');

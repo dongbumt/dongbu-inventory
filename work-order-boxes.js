@@ -12,7 +12,7 @@
   const current=()=>workOrders.find(w=>String(w.id)===document.getElementById('wo-edit-id').value);
   function eligible(row){
     const order=current();
-    return !order?._carryoverFrom&&!order?._carryoverTo&&!order?.sourceInputs?.some(s=>s._pdaPick)
+    return !order?._carryoverFrom&&!order?._carryoverTo&&row.dataset.pdaLocked!=='1'
       && !global.DBMTWorkOrders?.isCompleted?.(order?.id) && !workOrderBlendRecipe()
       && row.dataset.carryLocked!=='1' && (row._sourceStock?.stockLocation||'가공장')==='가공장'
       && members(row._sourceStock).some(s=>s.stockRowId);
@@ -55,7 +55,9 @@
         const state=found.get(key(s));
         if(!state){free+=cents(s.stock);available+=cents(s.stock);continue;}
         reserved+=cents(state.reserved||0);
-        const remaining=Math.max(0,Math.min(cents(s.stock)-cents(state.reserved||0),cents(state.quantity)));
+        // The editor already deducted this order's picks from the stock shown for new rows.
+        const otherHeld=Math.max(0,cents(state.reserved||0)-cents(s._woReservedKg||0));
+        const remaining=Math.max(0,Math.min(cents(s.stock)-otherHeld,cents(state.quantity)));
         available+=remaining;
         free+=Math.max(0,remaining-cents(state.heldWeight));
         for(const pack of state.packages)packages.push({...pack,...ref(s)});
@@ -64,7 +66,7 @@
         throw new Error(stock.product+'의 예약·개봉 잔량을 제외한 투입 가능 중량은 '+(available/100).toFixed(2)+' kg입니다. PDA 투입 내역을 확인해주세요.');
       return {row,product:stock.product,lot:stock.lot,note:stock.stockNote,stock:stock.stock,
         weight:Number(qty(row).value),boxCount:parseOptionalBoxCount(count(row).value),
-        direct,selected:chosen(row),free:free/100,packages};
+        direct,requireBoxes:!!row._woRequireBoxes,selected:chosen(row),free:free/100,packages};
     }).filter(group=>group.packages.length);
   }
   function apply(row,packs){
@@ -119,12 +121,14 @@
     });
   }
   async function prepare(order){
-    if(order.pdaWaiting||order.sourceInputs.some(s=>s._pdaPick))return {};
+    if(order.pdaWaiting)return {};
     const rows=workOrderSourceRows().filter(eligible);
     if(!rows.length)return {};
     const draft=workOrderDraftSignature();
     const groups=await load(rows.filter(row=>!chosen(row).length));
     if(draft!==workOrderDraftSignature())throw new Error('조회 중 입력 내용이 바뀌었습니다. 다시 저장해주세요.');
+    if(rows.some(row=>row._woRequireBoxes&&!chosen(row).length&&!groups.some(group=>group.row===row)))
+      throw new Error('이미 PDA로 투입한 재고입니다. 추가로 선택할 수 있는 미예약 박스가 없습니다.');
     if(groups.length){
       const choices=await DBMTWorkBoxDialog.choose(groups);
       if(!choices)return null;

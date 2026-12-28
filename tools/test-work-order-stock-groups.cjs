@@ -350,8 +350,9 @@ async function checkManualWorkOrderBoxes(page){
   await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/work-order-output-lots.css'),'utf8')});
   await page.evaluate(()=>{
     window.getSupabasePassword=()=> 'qa-token';
+    window.SUPABASE_ENABLED_KEY='qa-inventory';
     window.DBMTAuth={isPersonal:()=>true,can:()=>true};
-    window.DBMTInventorySync={state:()=> 'ready',beforeSave:async()=>true};
+    window.DBMTInventorySync={state:()=> 'ready',check:async()=>true,beforeSave:async()=>true};
     window.boxWrites=[];
     window.boxRows=[];
     window.sbRpc=async(name,{p_token,p_sources})=>{
@@ -469,6 +470,109 @@ async function checkManualWorkOrderBoxes(page){
     [['split','','QA-A',5],['split','','QA-B',6]]);
   console.log('PASS: explicit PDA box selection within a receipt group and 10.88kg split-label review, cancellation, exact weights and versioned save');
 }
+async function checkAppendToPickedOrder(page){
+  // Exercise the actual locked editor. The write and box lookup stubs above remain local.
+  await page.addScriptTag({content:fs.readFileSync(path.join(root,'work-order-picks.js'),'utf8')});
+  const locked=await page.evaluate(()=>{
+    resetFixture();
+    alerts.length=boxWrites.length=0;
+    const raw={type:'입고',date:'2026-12-28',product:'QA 돈등심',lot:'QA-PICKED',stockLocation:'가공장',
+      origin:'미국산',price:5300,_pdaAction:'receive',_pdaRawRequestId:'qa-picked-receipt'};
+    const old=[[514.16,23],[557,24]].map(([weight,boxCount],i)=>({...raw,id:'picked-'+i,
+      stockRowId:'picked-'+i,proddate:'2026-12-1'+i,weight,boxCount}));
+    transactions=userTransactions=[...old,
+      {id:'manual',stockRowId:'manual',date:raw.date,type:'입고',product:'추가수기육',lot:'QA-MANUAL',
+        stockLocation:'가공장',origin:raw.origin,price:5300,weight:7.5,boxCount:1},
+      {...raw,id:'extra',stockRowId:'extra',product:'추가스캔육',lot:'QA-SCAN',weight:6.5,boxCount:1}];
+    stockMap=DBMTStockLedger.calculate(transactions);
+    const inputs=old.map(t=>{
+      const stock=bulkOutboundStockOptions().find(s=>s.stockRowId===t.stockRowId);
+      return {sourceStockKey:stock.key,sourceStock:{...workOrderStockSnapshot(stock),stockBoxes:null},
+        inputWeight:t.weight,boxCount:t.boxCount,_pdaPick:true};
+    });
+    workOrders=[{id:'qa-picked',date:'2026-12-29',product:'QA 돈등심(작업)',title:'기존 투입 유지',lot:raw.lot,
+      outputLotSelectionVersion:1,outputLots:[raw.lot],defaultOutputLot:raw.lot,
+      sourceInputs:inputs,sourceStock:inputs[0].sourceStock,sourceStockKey:inputs[0].sourceStockKey,inputWeight:1071.16,inputBoxCount:47}];
+    boxRows=[...old.map(t=>({stockRowId:t.stockRowId,quantity:0,reserved:t.weight,heldWeight:0,packages:[]})),
+      {stockRowId:'extra',quantity:6.5,heldWeight:6.5,packages:[{kind:'raw',barcode:'QA-EXTRA',weight:6.5,revision:4}]}];
+    editWorkOrder('qa-picked');
+    return inputs;
+  });
+  const rows=page.locator('#wo-source-rows .wo-source-row'),add=page.locator('#wo-add-source');
+  const assertLocked=async count=>{
+    assert.equal(await rows.count(),count);
+    assert(await add.isEnabled());
+    assert(await page.locator('#wo-pda-waiting').isDisabled());
+    assert(await page.locator('#wo-date').evaluate(el=>el.readOnly));
+    for(let i=0;i<count;i++){
+      for(const selector of ['.wo-stock-search','.wo-source-stock button','.wo-input-weight','.wo-input-box-count','.wo-remove'])
+        assert(await rows.nth(i).locator(selector).isDisabled(),selector+' must be locked for saved row '+i);
+      assert.equal(await rows.nth(i).locator('.wo-box-pick:enabled').count(),0);
+    }
+  };
+  const append=async product=>{
+    await add.click();
+    const search=rows.last().locator('.wo-stock-search');
+    assert(await search.evaluate(el=>el===document.activeElement));
+    await search.fill(product);await search.press('Enter');
+    assert.equal(await page.locator('#tsp-result-body tr[data-tsp-index]').count(),1);
+    await confirmStock(page);
+    assert(await rows.last().locator('.wo-input-box-count').evaluate(el=>el===document.activeElement));
+  };
+  const save=async index=>{
+    await page.locator('#wo-save-btn').click();await page.waitForFunction(()=>!workOrderSaving);
+    const write=await page.evaluate(i=>boxWrites[i],index);
+    assert.ok(write,await page.evaluate(()=>alerts.at(-1)));
+    assert.equal(write.version,'qa-version');
+    assert.equal(write.row.id,'qa-picked');
+    assert.deepEqual(write.row.sourceInputs.slice(0,locked.length),locked);
+    assert.deepEqual(write.row.outputLots,['QA-PICKED']);
+    return write;
+  };
+  await assertLocked(1);
+  assert.equal(await rows.first().locator('.wo-input-box-count').inputValue(),'47');
+  assert.equal(await rows.first().locator('.wo-input-weight').inputValue(),'1071.16');
+  await append('추가수기육');
+  await rows.last().locator('.wo-input-weight').fill('7.25');
+  const manual=await save(0);
+  assert.equal(manual.selection,undefined);
+  assert.equal(manual.row.inputWeight,1078.41);assert.equal(manual.row.inputBoxCount,48);
+  assert.equal(manual.row.sourceInputs[2].sourceStock.stockRowId,'manual');
+  await page.evaluate(()=>editWorkOrder('qa-picked'));
+  await assertLocked(2);
+  await append('추가스캔육');
+  await rows.last().locator('.wo-box-pick').click();
+  const dialog=page.locator('dialog.wo-box-dialog');
+  assert.equal(await dialog.locator('.wo-box-option').count(),1);
+  await dialog.locator('.wo-box-option input').check();
+  await dialog.locator('.wo-box-submit').click();await dialog.waitFor({state:'detached'});
+  const scanned=await save(1);
+  assert.deepEqual(scanned.row.sourceInputs.slice(0,3),manual.row.sourceInputs);
+  assert.equal(scanned.row.inputWeight,1084.91);assert.equal(scanned.row.inputBoxCount,49);
+  assert.deepEqual(scanned.selection.boxes,[{stockRowId:'extra',stockArrivalDate:'',barcode:'QA-EXTRA',revision:4}]);
+  assert(await page.locator('#wo-pda-waiting').isEnabled(),'Reset must release the editor lock');
+
+  // Reuse the original stock ID, with one further unreserved carton on the same receipt.
+  await page.evaluate(()=>{
+    workOrders[0].sourceInputs.at(-1)._pdaPick=true;
+    transactions=userTransactions=transactions.map(t=>t.id==='picked-0'?{...t,weight:522.66,boxCount:24}:t);
+    stockMap=DBMTStockLedger.calculate(transactions);
+    boxRows[0]={...boxRows[0],quantity:8.5,heldWeight:8.5,packages:[{kind:'raw',barcode:'QA-NEW',weight:8.5,revision:9}]};
+    editWorkOrder('qa-picked');
+  });
+  await assertLocked(3);
+  await append('QA 돈등심');
+  await rows.last().locator('.wo-box-pick').click();
+  assert.equal(await dialog.locator('.wo-box-option').count(),1);
+  await dialog.locator('.wo-box-option').filter({hasText:'QA-NEW'}).locator('input').check();
+  await dialog.locator('.wo-box-submit').click();await dialog.waitFor({state:'detached'});
+  const same=await save(2);
+  assert.equal(same.row.inputWeight,1093.41);assert.equal(same.row.inputBoxCount,50);
+  assert.equal(same.row.sourceInputs.at(-1).sourceStock.stockRowId,'picked-0');
+  assert.equal(same.row.sourceInputs.at(-1).inputWeight,8.5);
+  assert.deepEqual(same.selection.boxes,[{stockRowId:'picked-0',stockArrivalDate:'',barcode:'QA-NEW',revision:9}]);
+  console.log('PASS: locked 47-box PDA group survives manual and registered-box appends, including a new carton on the same receipt.');
+}
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
@@ -575,6 +679,7 @@ async function checkManualWorkOrderBoxes(page){
     await page.addScriptTag({content:fs.readFileSync(path.join(root,'work-order-carryover.js'),'utf8')});
     await checkCarryOrderEdits(page);
     await checkManualWorkOrderBoxes(page);
+    await checkAppendToPickedOrder(page);
     assert.deepEqual(await page.evaluate(()=>seed),receipts);assert.deepEqual(errors,[]);
     console.log('PASS: real work-order popup -> one choice, keyboard selection, one editor row, original-source-only saves, immutable edit round trip, exact partial quantities/boxes, duplicate exclusion/release, legacy partial selection, stale confirmation and 1440/390px layouts');
     console.log('Artifacts: '+artifacts);

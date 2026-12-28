@@ -82,14 +82,14 @@
         const {group,boxes,summary,target,free}=review;
         const chosen=boxes.filter(box=>box.input.checked).map(box=>box.pack);
         const total=chosen.reduce((sum,p)=>sum+cents(p.weight),0);
-        const auto=!direct&&!chosen.length&&boxes.length>0&&boxes.every(box=>box.pack.kind==='raw');
+        const auto=!direct&&!group.requireBoxes&&!chosen.length&&boxes.length>0&&boxes.every(box=>box.pack.kind==='raw');
         summary.textContent=`선택 ${chosen.length}박스 · ${kg(total)}`+(auto?' · 미선택 시 기존 방식으로 자동 배분':'');
         for(const pack of chosen){
           if(used.has(pack.barcode))issue||='같은 바코드를 중복 선택했습니다. 한 번만 선택해주세요.';
           used.set(pack.barcode,review);
         }
         if(!chosen.length){
-          if(direct||(!auto&&!(target>0&&free>=target)))issue||=group.product+'의 투입 박스를 선택해주세요.';
+          if(direct||group.requireBoxes||(!auto&&!(target>0&&free>=target)))issue||=group.product+'의 투입 박스를 선택해주세요.';
         }else if(!direct&&total!==target){
           issue||=`${group.product}의 선택 중량이 입력량보다 ${kg(Math.abs(total-target))} ${total>target?'많습니다.':'부족합니다.'}`;
         }else if(!direct&&group.boxCount!=null&&chosen.length!==Number(group.boxCount)){

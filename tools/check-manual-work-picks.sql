@@ -131,6 +131,73 @@ begin
   assert (select count(*)=1 from jsonb_array_elements(res->'rows') s
     where s->>'stockRowId'=raw_id and (s->>'reserved')::numeric=20 and jsonb_array_length(s->'packages')=0);
   assert (select data->'workOrderSnapshot'=wo from label_print_private.outer_print_logs where id=printed->>'id');
+  -- Exercise the append path in a subtransaction. The tests below still
+  -- complete the original order independently after this scenario rolls back.
+  declare
+    extra_id text:='stock_extra_'||k; extra jsonb; appended jsonb; combined jsonb;
+    locked jsonb:=reviewed->'sourceInputs'; next_req uuid:=gen_random_uuid(); ver text:=md5(reviewed::text);
+  begin
+    insert into public.transactions(id,date,type,product,lot,origin,packunit,weight,price,amount,stock_location,stock_unit_price,raw)
+      values(extra_id,today,'입고',k,lot_no,'미국산','',5,5300,26500,'가공장',5300,
+        jsonb_build_object('id',extra_id,'date',today,'type','입고','stockLocation','가공장','product',k,
+          'lot',lot_no,'origin','미국산','weight',5,'boxCount',1,'price',5300,'stockUnitPrice',5300,'stockRowId',extra_id));
+    extra:=work_pick_private.source_info(extra_id)||'{"stockArrivalDate":"","stock":5,"stockBoxes":1}'::jsonb;
+    appended:=reviewed||jsonb_build_object('inputWeight',35.88,'inputBoxCount',4,'sourceInputs',
+      locked||jsonb_build_array(jsonb_build_object('sourceStock',extra,'sourceStockKey',extra->>'key','inputWeight',5,'boxCount',1)));
+    for bad in select v from (values
+      (jsonb_set(appended,'{sourceInputs,0,inputWeight}','19')),
+      (jsonb_set(appended,'{sourceInputs,0,boxCount}','0')),
+      (jsonb_set(appended,'{sourceInputs,2,_pdaPick}','true')),
+      (jsonb_set(appended,'{sourceInputs}',(appended->'sourceInputs')-0)),
+      (jsonb_set(appended,'{date}',to_jsonb(today+1))),
+      (jsonb_set(appended,'{inputWeight}','36')),
+      (jsonb_set(appended,'{inputBoxCount}','5'))
+    ) z(v) loop
+      begin
+        res:=public.dbmt_erp_write_work_order(tok,bad,ver);
+        assert res->>'ok'='false','Modified PDA input or invalid totals accepted';
+      exception when raise_exception then null;end;
+    end loop;
+    res:=public.dbmt_erp_write_work_order(tok,appended,ver);
+    assert res->>'ok'='true',res->>'message';
+    select x into strict appended from jsonb_array_elements(res->'rows') x where x->>'id'=k;
+    assert (appended->'sourceInputs')-2=locked;
+    assert (select count(*)=3 and sum(kg)=30.88 from work_pick_private.picks where order_id=k and batch=req);
+    ver:=res->'versions'->>k;
+    combined:=appended||jsonb_build_object('inputWeight',38.88,'inputBoxCount',5,'sourceInputs',
+      (appended->'sourceInputs')||jsonb_build_array((manual->1)||'{"inputWeight":3,"boxCount":1}'::jsonb));
+    begin
+      res:=public.dbmt_erp_write_work_order(tok,combined,ver);
+      assert res->>'ok'='false','Unverified manual addition to an existing PDA source';
+    exception when raise_exception then null;end;
+    begin
+      res:=public.dbmt_erp_write_work_order_boxes(tok,combined,ver,gen_random_uuid(),selected);
+      assert res->>'ok'='false','Already reserved cartons accepted';
+    exception when raise_exception then null;end;
+    res:=public.dbmt_erp_write_work_order_boxes(tok,combined,ver,next_req,ordinary);
+    assert res->>'ok'='true',res->>'message';
+    assert public.dbmt_erp_write_work_order_boxes(tok,combined,ver,next_req,ordinary)->>'alreadySaved'='true';
+    select x into strict combined from jsonb_array_elements(res->'rows') x where x->>'id'=k;
+    assert jsonb_array_length(combined->'sourceInputs')=3;
+    assert combined#>'{sourceInputs,0}'=locked->0 and combined#>'{sourceInputs,2}'=appended#>'{sourceInputs,2}';
+    assert combined#>'{sourceInputs,1}'=(locked->1)||'{"inputWeight":13.88,"boxCount":3}'::jsonb;
+    assert (select count(*)=4 and sum(kg)=33.88 and count(distinct batch)=2 from work_pick_private.picks where order_id=k);
+    assert pda_private.balance(source_id,'가공장')=13.88 and pda_private.balance(extra_id,'가공장')=5;
+    begin
+      perform work_pick_private.change_batch('release',jsonb_build_object('batch',next_req,'orderId',k,'version',md5(combined::text)));
+      assert (select count(*)=3 and sum(kg)=30.88 from work_pick_private.picks where order_id=k and batch=req);
+      assert (select (o->>'inputWeight')::numeric=35.88 from public.app_data a cross join lateral jsonb_array_elements(a.payload) o
+        where a.key='workOrders' and o->>'id'=k);
+      raise sqlstate 'Z0197' using message='undo release';
+    exception when sqlstate 'Z0197' then null;end;
+    res:=public.dbmt_label_complete_production_reviewed(pin,k,jsonb_build_array(printed->>'id'),combined);
+    assert res->>'productionId' is not null;
+    assert (select count(*)=3 and sum(weight)=38.88 from public.transactions
+      where prod_id=res->>'productionId' and type='사용' and deleted_at is null);
+    assert pda_private.balance(extra_id,'가공장')=0 and pda_private.balance(source_id,'가공장')=0;
+    assert (select count(*)=4 from work_pick_private.picks where order_id=k and journal=res->>'productionId');
+    raise sqlstate 'Z0198' using message='undo append';
+  exception when sqlstate 'Z0198' then null;end;
   res:=public.dbmt_label_complete_production_reviewed(pin,k,jsonb_build_array(printed->>'id'),reviewed);
   journal_id:=res->>'productionId';
   assert journal_id is not null and pda_private.balance(source_id,'가공장')=3 and pda_private.balance(raw_id,'가공장')=0;

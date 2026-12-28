@@ -1,12 +1,25 @@
 (()=>{
   'use strict';
   const $=id=>document.getElementById(id);
+  let editing=null;
+  function refreshLocks(){
+    const locked=!!editing?.sourceInputs?.some(i=>i._pdaPick);
+    const blocked=locked&&!!(editing._carryoverFrom||editing._carryoverTo||workOrderBlendRecipe()||
+      globalThis.DBMTWorkOrders?.isCompleted?.(editing.id));
+    $('wo-pda-sources').disabled=blocked;
+    $('wo-source-help').hidden=locked;
+    const notice=$('wo-pda-notice');
+    notice.hidden=!locked;
+    if(locked)notice.textContent=blocked?'이 작업지시의 원료육은 변경할 수 없습니다.':
+      '기존 투입분은 잠겨 있습니다. 추가할 원료육은 아래에서 새 행으로 입력하세요.';
+  }
   function editor(row){
+    editing=row;
     const field=$('wo-pda-waiting');
     const locked=!!row?.sourceInputs?.some(i=>i._pdaPick);
     field.checked=!!row?.pdaWaiting;
     field.disabled=locked||!!row?._carryoverFrom;
-    $('wo-pda-sources').disabled=locked;
+    refreshLocks();
     $('wo-pda-sources').hidden=field.checked;
     $('wo-date').readOnly=locked;
   }
@@ -60,5 +73,5 @@
       });
     }catch(error){console.warn('PDA 예약 조회 실패:',error.message);}
   }
-  window.DBMTWorkPicks={editor,toggle,open,qr,showStock};
+  window.DBMTWorkPicks={editor,refreshLocks,toggle,open,qr,showStock};
 })();
