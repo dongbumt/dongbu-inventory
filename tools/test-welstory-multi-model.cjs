@@ -82,3 +82,65 @@ const cleared=calculate([{...spec,sales_products:[]}],ledger).line('one');
 assert.equal(cleared.spec.sales_product_id,'');
 assert.equal(cleared.stock,0);
 console.log('PASS: combined delivery items, duplicate ID and source protection, shared notes, transfers, whole stock, link removal and sale history.');
+
+// A center receives both cube specifications from the same stock. The two
+// pasta cuts also have the same unit price, so a price alone is insufficient.
+const cuts=[
+  {id:'bean',trader:'빈쿨룸',sales_product_id:'a',presets:['큐브','빈쿨룸'],price_kg:17000},
+  {id:'pasta',trader:'파스타119',sales_product_id:'a',presets:['큐브'],price_kg:16500},
+  {id:'slice',trader:'파스타119',sales_product_id:'a',presets:['슬라이스'],price_kg:16500}
+];
+const tagged=receipt(a,'tagged',100,'큐브',{welstorySpecId:'bean'});
+const common=receipt(a,'common',80,'큐브');
+const sliced=receipt(a,'sliced',40,'슬라이스');
+const overlap=receipt(a,'overlap',20,'큐브 슬라이스');
+const pastaPrice={welstoryPriceSpecIds:['slice','pasta']},beanPrice={welstoryPriceSpecIds:['bean']};
+const records=[
+  tagged,common,sliced,overlap,
+  shipment(common,'bean-cube',14,beanPrice),
+  shipment(tagged,'copied-production-link',20,{...pastaPrice,date:'2026-12-06'}),
+  shipment(common,'common-memo',10,{...pastaPrice,date:'2026-12-07'}),
+  shipment(tagged,'outbound-override',5,{...beanPrice,date:'2026-12-08',welstorySpecId:'pasta'}),
+  shipment(tagged,'named-customer',2,{...beanPrice,date:'2026-12-09',trader:'파스타119'}),
+  shipment(sliced,'pasta-slice',7,pastaPrice),
+  shipment(common,'no-price',1),
+  shipment(common,'ambiguous-price',2,{welstoryPriceSpecIds:['bean','pasta']}),
+  shipment(common,'wrong-cut',3,{welstoryPriceSpecIds:['slice']}),
+  shipment(overlap,'unrelated-memos',2,beanPrice),
+  shipment(common,'wrong-sku',4,{...beanPrice,labelProductId:'b'})
+];
+const scoped=calculate(cuts,records);
+const original=calculate(cuts,records.map(({welstoryPriceSpecIds,...row})=>row));
+for(const {id} of cuts){
+  const line=scoped.line(id);
+  assert.deepEqual(line.stockRows,original.line(id).stockRows,'Sales matching must leave stock sources unchanged');
+  assert.equal(line.stock,original.line(id).stock);
+  assert.equal(line.sales,line.usage.total);
+}
+assert.ok(scoped.line('bean').sharedStock && scoped.line('pasta').sharedStock);
+const usageIds=id=>scoped.line(id).usage.rows.map(row=>row.id).sort();
+assert.deepEqual(usageIds('bean'),['bean-cube']);
+assert.deepEqual(usageIds('pasta'),['common-memo','copied-production-link','named-customer','outbound-override']);
+assert.deepEqual(usageIds('slice'),['pasta-slice']);
+assert.deepEqual(cuts.map(({id})=>{
+  const usage=scoped.line(id).usage;
+  return [usage.mode,usage.total,usage.days,usage.monthly];
+}),[['projected',1400,14,3000],['projected',3700,10,11100],['projected',700,14,1500]]);
+assert.deepEqual(scoped.issues.flatMap(i=>i.saleRows.map(t=>t.id)).sort(),
+  ['ambiguous-price','no-price','unrelated-memos','wrong-cut','wrong-sku']);
+console.log('PASS: shared cube sales resolve within memo and SKU candidates, preserve direct and explicit sales, and project each customer independently.');
+
+const namedCuts=[cuts[0],{...cuts[1],presets:['큐브','파스타(큐브)']},cuts[2]];
+const named=receipt(a,'named',128,'파스타(큐브)',{date:'2026-11-20'});
+const namedReport=DBMTWelstoryModel.report(DBMTWelstoryModel.prepare({products,specs:namedCuts,ledger:[
+  named,shipment(named,'shared-customer-name',28,{date:'2026-11-20',...beanPrice}),
+  shipment(named,'shared-receipt-only',30,{date:'2026-12-15',stockNote:'',...pastaPrice}),
+  sliced,shipment(sliced,'slice-same-price',7,{welstoryPriceSpecIds:['pasta']})
+]}),undefined,'2026-12-28');
+const namedLine=id=>namedReport.rows.find(l=>l.spec.id===id);
+assert.deepEqual(['bean','pasta','slice'].map(id=>namedLine(id).usage.total),[2800,3000,700]);
+assert.equal(namedLine('pasta').usage.monthly,6429);
+assert.equal(namedLine('bean').stock,0);
+assert.equal(namedLine('pasta').stock,7000,'The exact preset still owns that stock');
+assert.equal(namedLine('bean').usage.rows[0].stockNote,'파스타(큐브)');
+console.log('PASS: a customer-specific stock memo containing a shared cut does not determine the center sale.');

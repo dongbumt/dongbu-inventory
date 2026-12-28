@@ -516,6 +516,25 @@ async function browserCheck(){
     await checkScrolledList(page,button,el);
     await checkDeliverySelection(page,button,el);
     await checkMaterialSettings(page,button,el);
+    const priced=structuredClone(sharedSnapshot);
+    priced.specs[0].price_kg=16500;
+    priced.specs[1].price_kg=17000;
+    priced.ledger=[
+      tx('r','생산입고','pool',40,'큐브'),
+      sale('p','pool',10,'',{welstoryPriceSpecIds:['pasta']}),
+      sale('b','pool',4,'큐브',{welstoryPriceSpecIds:['bean']})
+    ];
+    await page.evaluate(data=>{window.remote=data;return DBMTWelstoryManagement.load();},priced);
+    for(const [id,amount,rate] of [['pasta',10,'16,500'],['bean',4,'17,000']]){
+      assert.equal(await button('stock',id).textContent(),'26 kg');
+      assert.equal(await button('sales',id).textContent(),amount*15+' kg/월');
+      await button('sales',id).click();
+      const detail=await el('detail').textContent();
+      assert(detail.includes('출고단가 '+rate+'원/kg으로 구분한 1건('+amount+' kg)'));
+      assert.equal(await el('detail').locator('tbody tr').count(),1);
+      assert.equal(await el('detail').locator('tbody td').nth(3).textContent(),'큐브');
+      await button('close-detail').click();
+    }
     const initial=structuredClone(sharedSnapshot);
     initial.specs[1].presets=['빈쿨룸'];
     initial.specs[1].aliases=[];

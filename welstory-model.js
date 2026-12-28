@@ -55,6 +55,19 @@
       if(!receiptRows.has(source))receiptRows.set(source,[]);
       receiptRows.get(source).push(row);
     }
+    function shareStandard(matches,memoKey){
+      return matches.length>1 && rules.get(matches[0]).standard.some(term=>
+        memoKey.includes(term) && matches.every(s=>rules.get(s).standard.includes(term)));
+    }
+    function sharedSaleCandidates(link){
+      if(link.stockSpecs.length!==1)return link.stockSpecs;
+      // A specific inventory memo such as '파스타(큐브)' identifies the bin.
+      // For center sales its common '큐브' term can still identify a shared cut.
+      const memo=key(link.memo),anchor=link.stockSpecs[0];
+      if(!rules.get(anchor).exact.has(memo))return [];
+      const matches=link.options.filter(s=>rules.get(s).standard.some(term=>memo.includes(term)));
+      return matches.includes(anchor) && shareStandard(matches,memo)?matches:[];
+    }
     function match(row,note,guessFromSource=true){
       const explicit=text(row.welstorySpecId);
       const source=text(row.stockRowId);
@@ -72,8 +85,7 @@
         options.filter(s=>rules.get(s).standard.some(term=>memoKey.includes(term)));
       // Sharing requires a common registered term. Two unrelated partial matches
       // in one long memo still need review, even if they belong to different customers.
-      const shared=matches.length>1 && (exact.length>0 || rules.get(matches[0]).standard.some(term=>
-        memoKey.includes(term) && matches.every(s=>rules.get(s).standard.includes(term))));
+      const shared=matches.length>1 && (exact.length>0 || shareStandard(matches,memoKey));
       const overlappingPresets=!explicit && matches.length>1 && !shared;
       const spec=explicit ? chosen : matches.length===1 ? matches[0] : null;
       // Keep explicit shipment history, but a removed SKU no longer contributes live stock.
@@ -136,17 +148,30 @@
         origin?.explicit && (!t.stockNote || key(t.stockNote)===key(origin.memo)) ? origin :
         text(t.stockNote) ? match(t,t.stockNote) : origin||match(t,'');
       // Conflicting explicit SKU identities on a sale and its source are not evidence of a delivery.
-      const postedSku=text(t.labelProductId||t.productId);
+      const postedSku=text(t.labelProductId||t.productId),center=isCenter(t.trader);
+      let bySharedPrice=false;
       if(postedSku && origin?.productId && postedSku!==origin.productId){
         linked={...linked,spec:null,ambiguous:true,overlappingPresets:false};
-      }else if(linked.stockSpecs.length>1 && !isCenter(t.trader)){
-        // A direct delivery names its customer. A center-only sale needs a
-        // unique link or a saved selection, otherwise it stays under review.
+      }else if(linked.stockSpecs.length>1 && !center){
+        // A direct delivery names its customer.
         const direct=linked.stockSpecs.filter(s=>key(s.trader)===key(t.trader));
         if(direct.length===1)linked={...linked,spec:direct[0],ambiguous:false};
+      }else if(center && Array.isArray(t.welstoryPriceSpecIds)){
+        // An outbound can inherit its production label's spec even when the
+        // carton is shared. Preserve a separate outbound selection. A rate
+        // can only distinguish candidates sharing this specific SKU and memo.
+        const inherited=linked.explicit===origin?.explicit && !t._stockNoteEdited;
+        if(!linked.explicit || inherited){
+          const priced=sharedSaleCandidates(linked).filter(s=>t.welstoryPriceSpecIds.includes(text(s.id)));
+          if(priced.length===1){
+            linked={...linked,spec:priced[0],ambiguous:false};
+            bySharedPrice=true;
+          }
+        }
       }
-      if(isCenter(t.trader) || (linked.spec && key(linked.spec.trader)===key(t.trader))){
-        sales.push({row:t,link:linked});
+      if(center || (linked.spec && key(linked.spec.trader)===key(t.trader))){
+        const row=bySharedPrice?{...t,stockNote:linked.memo,welstoryMatchedByPrice:true}:t;
+        sales.push({row,link:linked});
       }
     }
     return {specs,products:ctx.products,stocks,sales};

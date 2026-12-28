@@ -269,9 +269,13 @@
     const caption=[!multi&&line.productNames.filter(n=>n!==line.spec.material).join(', '),line.spec.cutting_spec,
       line.spec.inner_packaging_spec,line.spec.outer_packaging_spec].filter(Boolean).join(' · ');
     const total=stock?'합계 '+qty(line.stock)+' kg':qty(usage.monthly)+' kg/월';
+    const priced=stock?[]:rows.filter(r=>r.welstoryMatchedByPrice);
+    const matchedInfo=priced.length?'공유 재고에서 출고단가 '+number(line.spec.price_kg)+'원/kg으로 구분한 '+
+      priced.length+'건('+qty(priced.reduce((n,r)=>n+Math.round(Number(r.weight)*100),0))+' kg)이 포함됩니다.':'';
     box.innerHTML='<div class="ws-list-head"><strong id="ws-detail-title">'+esc(line.spec.trader+' · '+line.spec.material+' · '+detailTitle)+'</strong>'+
       '<span class="ws-detail-total">'+total+'</span>'+btn('close-detail','닫기')+'</div>'+
       (caption?'<p class="ws-rule-scope">'+esc(caption)+'</p>':'')+(formula?'<p class="ws-rule-scope">'+esc(formula)+'</p>':'')+
+      (matchedInfo?'<p class="ws-rule-scope">'+esc(matchedInfo)+'</p>':'')+
       (stock&&multi?stockBreakdown(line,products):'')+
       '<div class="ws-table-wrap"><table'+(stock?' class="ws-stock-detail"':'')+'><thead><tr>'+fields.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+
       rows.map(cells).join('')+
