@@ -234,29 +234,26 @@
     byId('cancel-transfer-open').hidden=!completed;
     byId('cancel-transfer-open').disabled=state.loading||!completed||!!row?._carryoverTo;
     byId('complete-production-btn').hidden=!!completed;
-    syncCancelApproval();
+    syncCancelConfirmation();
     document.querySelectorAll('#cancel-transfer-dialog [data-close]').forEach(b=>b.disabled=state.loading);
     document.querySelectorAll('#history-body button,#history-body input').forEach(el=>{if(state.loading)el.disabled=true;});
     document.querySelectorAll('#order-list button,#date-filter,#today-btn,#all-btn,#search-filter,#clear-search-btn').forEach(el=>el.disabled=state.loading);
   }
   function closeDialog(id){const d=byId(id);if(!d.open)return;d.close();if(lastFocus?.isConnected&&!lastFocus.hidden)lastFocus.focus();else byId('work-order-open').focus();}
   function openDialog(id){lastFocus=document.activeElement;byId(id).showModal();if(id==='history-dialog')fitHistoryPage();}
-  function syncCancelApproval(){
-    const id=byId('cancel-admin-id'),password=byId('cancel-admin-password');
+  function syncCancelConfirmation(){
     const ready=!state.loading && cancellation && isCurrentCancellation(cancellation.workOrderId,cancellation.productionId);
-    id.disabled=password.disabled=!ready;
-    byId('cancel-transfer-confirm').disabled=!ready || !id.value.trim() || !/^\d{4}$/.test(password.value);
+    byId('cancel-transfer-confirm').disabled=!ready;
   }
   function clearCancellation(){
     cancelRequest?.abort();
     cancelRequest=cancellation=null;
-    byId('cancel-admin-id').value=byId('cancel-admin-password').value='';
     byId('cancel-transfer-target').textContent='';
     byId('cancel-transfer-outputs').replaceChildren();
     byId('cancel-transfer-total').textContent='';
     byId('cancel-transfer-details').hidden=true;
     byId('cancel-transfer-error').textContent='';
-    syncCancelApproval();
+    syncCancelConfirmation();
   }
   async function openCancellation(){
     const row=selectedOrder(),done=row&&completionFor(row.id);
@@ -280,7 +277,7 @@
       byId('cancel-transfer-total').textContent=formatKg(total);
       byId('cancel-transfer-details').hidden=false;
       cancellation=data;
-      syncCancelApproval();
+      syncCancelConfirmation();
     }catch(error){
       if(request.signal.aborted || !dialog.open)return;
       target.textContent='생산일보 확인 실패';
@@ -421,11 +418,6 @@
             <li>라벨 출력이력은 유지됩니다. 재전송 전에 잘못된 외포장 이력을 삭제하고 다시 출력하세요.</li>
             <li>출고·재투입·이동 또는 다른 작업지시에 연결된 생산품은 먼저 연결 내역을 정리하세요.</li>
           </ul>
-          <h3>ERP 시스템 관리자 승인</h3>
-          <div class="cancel-admin-fields">
-            <label>관리자 아이디<input id="cancel-admin-id" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" disabled required></label>
-            <label>비밀번호<input id="cancel-admin-password" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="숫자 4자리" autocomplete="off" disabled required></label>
-          </div>
         </div>
         <p id="cancel-transfer-error" role="alert"></p>
         <footer>${button('돌아가기','data-close="cancel-transfer-dialog" autofocus')}${button('생산일보 삭제 · 전송 취소','id="cancel-transfer-confirm" class="dark" disabled')}</footer>
@@ -465,17 +457,16 @@
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeDialog('work-order-dialog');}
     });
     byId('cancel-transfer-open').onclick=openCancellation;
-    byId('cancel-admin-id').oninput=byId('cancel-admin-password').oninput=syncCancelApproval;
     byId('cancel-transfer-dialog').addEventListener('close',e=>{if(!e.target.open)clearCancellation();});
     window.addEventListener('pagehide',()=>{byId('cancel-transfer-dialog').close();clearCancellation();});
     byId('cancel-transfer-dialog').addEventListener('cancel',e=>{if(state.loading)e.preventDefault();});
     byId('cancel-transfer-confirm').onclick=async()=>{
-      syncCancelApproval();
+      syncCancelConfirmation();
       if(byId('cancel-transfer-confirm').disabled || !byId('cancel-transfer-dialog').open)return;
-      const pending=cancelProductionTransfer(cancellation,byId('cancel-admin-id').value.trim(),byId('cancel-admin-password').value);
-      byId('cancel-admin-id').value=byId('cancel-admin-password').value='';
+      const reviewed=cancellation;
       cancellation=null;
-      if(await pending)closeDialog('cancel-transfer-dialog');
+      syncCancelConfirmation();
+      if(await cancelProductionTransfer(reviewed))closeDialog('cancel-transfer-dialog');
       else byId('cancel-transfer-error').textContent=byId('status').textContent;
     };
     byId('inner-print-btn').onclick=()=>printSelectedLabels('inner');byId('inner-preview-btn').onclick=()=>previewSelectedLabel('inner');

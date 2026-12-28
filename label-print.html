@@ -393,7 +393,7 @@
       .topbar, .shell { display: none; }
     }
   </style>
-  <link rel="stylesheet" href="label-touch.css?v=20261222cancel1">
+  <link rel="stylesheet" href="label-touch.css?v=20261228cancel1">
   <link rel="stylesheet" href="label-lot-ui.css?v=20261029lots1">
 </head>
 <body>
@@ -996,18 +996,17 @@
       return data;
     }
 
-    async function cancelProductionTransfer({workOrderId,productionId,version}, loginId, loginPassword){
+    async function cancelProductionTransfer({workOrderId,productionId,version}){
       if(state.loading) return false;
-      if(!isCurrentCancellation(workOrderId,productionId) || !version || !loginId || !/^\d{4}$/.test(loginPassword)){
+      if(!isCurrentCancellation(workOrderId,productionId) || !version){
         setStatus('전송 상태가 변경되었습니다. 새로고침 후 다시 확인해주세요.', 'warn');
         return false;
       }
       setLoading(true);
-      setStatus('관리자 승인 및 생산일보 전송 취소 처리 중…', 'warn');
+      setStatus('생산일보 전송 취소 처리 중…', 'warn');
       try {
-        const result = await sbRpc('dbmt_label_cancel_production_approved', {
-          p_pin:state.pin,p_work_order_id:workOrderId,p_production_id:productionId,
-          p_version:version,p_login_id:loginId,p_login_password:loginPassword
+        const result = await sbRpc('dbmt_label_cancel_production_confirmed', {
+          p_pin:state.pin,p_work_order_id:workOrderId,p_production_id:productionId,p_version:version
         });
         const matches = Array.isArray(result?.completions) ? result.completions.filter(item=>String(item?.workOrderId)===workOrderId) : [];
         if(result?.ok!==true || result.productionId!==productionId || matches.length!==1 ||
@@ -1020,7 +1019,7 @@
         return true;
       } catch(err){
         // Keep printing locked if the response is ambiguous, even after a lost connection.
-        const message=String(err.message || err).replaceAll(loginPassword,'****');
+        const message=String(err.message || err);
         setStatus(`전송 취소 확인 실패: ${message} 돌아가서 새로고침 후 다시 확인해주세요.`, 'err');
         return false;
       } finally { setLoading(false); }
@@ -1698,7 +1697,7 @@
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>
-  <script src="label-touch.js?v=20261222cancel1"></script>
+  <script src="label-touch.js?v=20261228cancel1"></script>
   <link rel="stylesheet" href="styles/label-weight-split.css?v=20261223merge1">
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-merge.js?v=20261223merge1"></script>

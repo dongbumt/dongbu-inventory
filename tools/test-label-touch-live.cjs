@@ -38,16 +38,16 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
         if(cancelMode==='missingDate')delete result.date;
         if(cancelMode==='stale')result.productionId='qa-earlier-generation';
         if(cancelMode==='unversioned')delete result.version;
-      }else if(name==='dbmt_label_cancel_production_approved'){
+      }else if(name==='dbmt_label_cancel_production_confirmed'){
         cancelCalls++;
         assert.deepEqual(body,{p_work_order_id:'a',p_production_id:'qa-production-'+generation,p_pin:'0000',
-          p_version:'preview-'+previewVersion,p_login_id:'qa-admin',p_login_password:'0412'});
+          p_version:'preview-'+previewVersion});
         if(cancelMode==='reject'){await route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({message:'출고에 연결된 생산품은 삭제할 수 없습니다.'})});return;}
-        if(cancelMode==='denied')result={ok:false,message:'시스템 관리자 승인이 필요합니다.'};
+        if(cancelMode==='changed')result={ok:false,message:'생산일보가 변경되었습니다. 다시 확인해주세요.'};
         else if(cancelMode==='malformed')result={ok:true,completions:[]};
         else {cancelled=true;if(cancelMode==='lost'){await route.abort();return;}result={ok:true,productionId:body.p_production_id,completions:completion()};}
-      }else if(name==='dbmt_label_cancel_production'||name==='dbmt_erp_login'){
-        errors.push('Unexpected standalone login or PIN-only cancellation');
+      }else if(['dbmt_label_cancel_production','dbmt_label_cancel_production_approved','dbmt_erp_login'].includes(name)){
+        errors.push('Unexpected login or legacy cancellation');
       }else if(name==='dbmt_label_resubmit_production'){
         assert.equal(body.p_previous_production_id,'qa-production-'+generation);assert(cancelled);generation++;cancelled=false;result={ok:true,completions:completion()};
       }
@@ -156,14 +156,15 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     const saved=saves;await page.locator('#inner-print-btn').click();await wait();assert.equal(saves,saved);assert.equal(await production(),'27.48 kg');
     await page.locator('#reprint-open').click();await page.locator('#history-body input').first().check();await page.locator('#history-print').click();await wait();assert.equal(await production(),'27.48 kg');await page.locator('[data-close=history-dialog]').click();
     const original=JSON.stringify(logs),cancelDialog=page.locator('#cancel-transfer-dialog'),cancelOpen=page.locator('#cancel-transfer-open');
-    const confirm=page.locator('#cancel-transfer-confirm'),admin=page.locator('#cancel-admin-id'),password=page.locator('#cancel-admin-password');
+    const confirm=page.locator('#cancel-transfer-confirm');
     const goBack=()=>page.locator('[data-close=cancel-transfer-dialog]').click();
-    const approval=async mode=>{
+    const cancelTransfer=async mode=>{
       cancelMode=mode;await cancelOpen.click();await page.locator('#cancel-transfer-details').waitFor();
-      assert(await confirm.isDisabled());assert.equal(await password.inputValue(),'');assert.equal(await admin.inputValue(),'');
-      await admin.fill('qa-admin');await password.fill('0412');assert(await confirm.isEnabled());
-      await confirm.click();await wait();
-      assert.equal(await password.inputValue(),'');assert.equal(await admin.inputValue(),'');
+      assert.equal(await cancelDialog.locator('input').count(),0);
+      assert(await confirm.isEnabled());
+      const before=cancelCalls;
+      await confirm.evaluate(button=>{button.click();button.click();});await wait();
+      assert.equal(cancelCalls,before+1,'A double tap must submit a single cancellation');
       assert.equal(await page.evaluate(()=>state.pin),'0000');assert.equal(await page.locator('#app-password').inputValue(),'0000');
       if(mode){
         assert(await page.locator('#print-btn').isDisabled(),'Failure/ambiguous success never unlocks optimistically');
@@ -172,7 +173,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     };
     for(const mode of ['unavailable','empty','badWeight','badName','missingJob','missingDate','stale','unversioned']){
       cancelMode=mode;await cancelOpen.click();await page.locator('#cancel-transfer-error').waitFor();
-      assert(await confirm.isDisabled());assert(await admin.isDisabled());assert(await page.locator('#cancel-transfer-details').isHidden());await goBack();
+      assert(await confirm.isDisabled());assert(await page.locator('#cancel-transfer-details').isHidden());await goBack();
     }
     cancelMode='';await cancelOpen.click();await page.locator('#cancel-transfer-details').waitFor();
     const target=await cancelDialog.textContent();
@@ -182,15 +183,14 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     await cancelDialog.screenshot({path:path.join(dir,'cancel-confirm.png')});
     await page.setViewportSize({width:360,height:740});assert(await cancelDialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
     await page.setViewportSize({width:1280,height:1024});
-    await password.fill('0412');assert(await confirm.isDisabled());
-    await admin.fill('qa-admin');await password.fill('123');assert(await confirm.isDisabled());
-    await password.fill('123x');assert(await confirm.isDisabled());await password.fill('0412');assert(await confirm.isEnabled());
-    await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('#cancel-admin-password').value);
+    assert.doesNotMatch(target,/관리자|승인|비밀번호/);
+    assert(await confirm.isEnabled());
+    await page.keyboard.press('Escape');await cancelDialog.waitFor({state:'hidden'});
     assert.equal(cancelCalls,0,'Dismissing confirmation must not delete anything');
     const authState=()=>page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
     const previousAuth=await authState();
-    for(const mode of ['denied','reject','malformed'])await approval(mode);
-    await approval('');assert.equal(cancelCalls,4);assert.equal(await authState(),previousAuth);
+    for(const mode of ['changed','reject','malformed'])await cancelTransfer(mode);
+    await cancelTransfer('');assert.equal(cancelCalls,4);assert.equal(await authState(),previousAuth);
     assert(await page.locator('#print-btn').isEnabled());assert.equal(JSON.stringify(logs),original);assert(!(await cancelDialog.evaluate(d=>d.open)));
     await page.locator('#reprint-open').click();assert(await page.locator('#history-body [data-act=void]').first().isEnabled());await page.locator('[data-close=history-dialog]').click();
     await page.reload();await page.locator('#app-password').fill('0000');await page.locator('#connect-btn').click();await wait();assert(await page.locator('#print-btn').isEnabled(),'Cancellation survives restart');
@@ -214,7 +214,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     for(const k of ['2','.','5','×','4','='])await page.getByRole('button',{name:`계산기 ${k}`,exact:true}).click();assert.equal(await page.locator('#calc-output').textContent(),'10');
     await layout(1024);await layout(736);await layout(360);
     await page.reload();await page.locator('#app-password').fill('0000');await page.locator('#connect-btn').click();await wait();await page.evaluate(()=>selectOrder('a'));assert.equal(await production(),'32.48 kg');assert(await page.locator('#print-btn').isDisabled());assert.equal(await page.evaluate(()=>__portRequests),0);
-    await approval('lost');await page.locator('#reload-btn').click();await wait();assert(await page.locator('#print-btn').isEnabled(),'Refresh confirms a committed cancellation after a lost response');
-    assert.deepEqual(errors,[]);assert.equal(context.pages().length,1);console.log('PASS: touch layout, work selection popup/filter isolation, server journal preview, admin approval/no-op/denial/failure/lost response/reload/resubmit, preserved labels, inner/outer accounting, reprint, actual preview, keypad, calculator, serial, no print popup.');console.log('Artifacts: '+dir);
+    await cancelTransfer('lost');await page.locator('#reload-btn').click();await wait();assert(await page.locator('#print-btn').isEnabled(),'Refresh confirms a committed cancellation after a lost response');
+    assert.deepEqual(errors,[]);assert.equal(context.pages().length,1);console.log('PASS: touch layout, work selection popup/filter isolation, server journal preview, no admin login, double tap/no-op/conflict/failure/lost response/reload/resubmit, preserved labels, inner/outer accounting, reprint, actual preview, keypad, calculator, serial, no print popup.');console.log('Artifacts: '+dir);
   }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;server.close();});

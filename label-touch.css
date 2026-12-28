@@ -157,9 +157,6 @@ body.touch-label{--bg:#eff0f2;--line:#bec4ca;--text:#282d32;--muted:#535b63;--bl
 .touch-label #cancel-transfer-dialog small{display:block;font-size:14px;color:var(--muted);font-weight:400}
 .touch-label #cancel-transfer-dialog ul{padding-left:21px;font-size:16px;line-height:1.5}
 .touch-label #cancel-transfer-dialog li{margin:6px 0}
-.touch-label #cancel-transfer-dialog h3{font-size:18px;margin:16px 0 8px}
-.touch-label .cancel-admin-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;font-size:16px}
-.touch-label .cancel-admin-fields input{display:block;margin-top:4px}
 .touch-label #cancel-transfer-error{font-size:16px;color:#b42318}
 .touch-label .history-pager{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
 .touch-label .history-pager button{min-width:100px}
