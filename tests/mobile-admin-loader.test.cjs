@@ -14,6 +14,7 @@ function fixture(handler){
   const views=Array.from(html.matchAll(/<button\b[^>]*\bdata-view="([^"]+)"/g),m=>m[1]);
   const doc={getElementById:el,querySelectorAll(sel){if(sel==='.view')return views.map(x=>el('view-'+x));if(sel==='.menu button')return views.map(v=>{let e=el('menu-'+v);e.dataset.view=v;return e});return []}};
   const context=vm.createContext({console,document:doc,window:{addEventListener(){},scrollTo(){}},localStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},DBMTMobileAdminLoader:{...loader,request:(rpc,t,s,x,a)=>loader.request(rpc,t,s,x,a,async()=>{}),read:(rpc,t,s,a)=>loader.read(rpc,t,s,a,async()=>{})},DBMTMobileProduction:{reset(){},show:async name=>renders.push(name)},DBMTMobileWelstory:{create:()=>({reset(){},show:async name=>renders.push(name)})},DBMTStockLocations:{label:x=>x},fetch:async(url,options)=>{const name=url.split('/').at(-1),body=JSON.parse(options.body);calls.push({name,...body});try{let r=await handler(name,body);return {ok:true,status:200,text:async()=>JSON.stringify(r)}}catch(e){return{ok:false,status:e.status||500,text:async()=>JSON.stringify({message:e.message,code:e.code})}}},renders});
+  doc.addEventListener=()=>{};
   vm.runInContext(source,context);
   vm.runInContext("renderSchedule=()=>renders.push('schedule');renderTransactions=()=>renders.push('transactions');renderProduction=()=>renders.push('production');renderStock=()=>renders.push('stock');renderDriver=()=>renders.push('driver');buildStockRows=rows=>{renders.push('stock-ledger:'+rows.map(r=>r.id).join(','));return []};",context);
   const renderEmployees=context.renderEmployees;
@@ -85,6 +86,59 @@ test('revision changes restart paging; partial result is never returned',async()
 test('menu permission denial without expiry does not clear token',async()=>{
  const f=fixture(async(name,b)=>{if(b.p_section==='session')return account;throw Object.assign(new Error('권한 없음'),{status:403,code:'42501'})});
  await f.start();assert.equal(f.values.get('dbmt_mobile_admin_session_token'),token);assert.equal(f.el('retry-mobile-data').classList.contains('hidden'),false);
+});
+test('a stored session returns to login when the server deadline passes, including a 90-day delay',async()=>{
+ const day=86400000;
+ const f=fixture(async(name,b)=>b.p_section==='session'?{...account,expiresAt:new Date(Date.parse(account.serverTime)+90*day).toISOString()}:{section:b.p_section,data:[]});
+ f.run('let clock=0,timer; Date.now=()=>clock; globalThis.setTimeout=(fn,ms)=>timer={fn,ms}; globalThis.clearTimeout=()=>timer=null');
+ await f.start();
+ assert.ok(f.run('timer.ms>0 && timer.ms<=2147483647'));
+ f.run('clock=90*86400000-1;timer.fn()');
+ assert.equal(f.run('timer.ms'),1);
+ assert.equal(f.run('adminToken'),token);
+ f.run('clock++;timer.fn()');
+ assert.equal(f.run('adminToken'),'');
+ assert.equal(f.el('app-view').classList.contains('hidden'),true);
+ assert.match(f.el('login-message').textContent,/다시 로그인/);
+});
+test('resume rechecks a cached menu, keeping it on timeout and clearing it on revocation',async()=>{
+ let mode='ok';
+ const f=fixture(async(name,b)=>{
+  if(mode==='timeout')throw timeout();
+  if(mode==='revoked')throw expired();
+  return b.p_section==='session'?account:{section:b.p_section,data:[]};
+ });
+ await f.start('employees');
+ mode='timeout';await f.run('resumeSession()');
+ assert.equal(f.run('adminToken'),token);
+ mode='revoked';await f.run('resumeSession()');
+ assert.equal(f.run('snapshot'),null);
+ assert.equal(f.values.has('dbmt_mobile_admin_session_token'),false);
+ assert.deepEqual(f.calls.map(c=>c.p_section),['session','employees','session','session']);
+});
+test('expiry during schedule save returns to login without an alert or a second logout',async()=>{
+ const f=fixture(async(name,b)=>{
+  if(name==='dbmt_mobile_admin_save_schedule')throw Object.assign(new Error('로그인이 만료되었습니다.'),{code:'P0001',status:400});
+  return b.p_section==='session'?account:{section:b.p_section,data:[]};
+ });
+ await f.start();f.el('schedule-edit-text').value='test';f.el('schedule-edit-date').value='2026-12-30';
+ await f.run('saveMobileSchedule()');
+ assert.equal(f.run('adminToken'),'');
+ assert.equal(f.el('schedule-edit-text').value,'');
+ assert.equal(f.calls.at(-1).name,'dbmt_mobile_admin_save_schedule');
+});
+test('late Welstory expiry responses cannot discard a new login here or in another tab',async()=>{
+ let finish;
+ const f=fixture(async(name,b)=>name==='dbmt_mobile_admin_welstory_dispatch'?new Promise(resolve=>finish=resolve):b.p_section==='session'?account:{section:b.p_section,data:[]});
+ await f.start();
+ const pending=f.run("rpc('dbmt_mobile_admin_welstory_dispatch',{p_token:adminToken})");
+ f.run("adminToken='new';localStorage.setItem(TOKEN_KEY,adminToken)");
+ finish({ok:false,code:'session_expired'});
+ await assert.rejects(pending,/만료/);
+ assert.equal(f.run('adminToken'),'new');
+ f.run("localStorage.setItem(TOKEN_KEY,'newer');syncBrowserSession()");
+ assert.equal(f.run('adminToken'),'');
+ assert.equal(f.values.get('dbmt_mobile_admin_session_token'),'newer');
 });
 test('logout while a page is loading does not render late response',async()=>{
  let resolve;const f=fixture(async(name,b)=>name==='dbmt_mobile_admin_logout'?{}:b.p_section==='session'?account:new Promise(r=>resolve=r));

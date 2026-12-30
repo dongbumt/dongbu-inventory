@@ -226,7 +226,7 @@
   <script src="ledger-model.js?v=20261223merge1"></script>
   <script src="welstory-model.js?v=20261228specactive1"></script>
   <script src="mobile-welstory.js?v=20261221dispatch1"></script>
-  <script src="mobile-admin-loader.js?v=20261230privacy1"></script>
+  <script src="mobile-admin-loader.js?v=20261230sessions1"></script>
   <script>
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY='sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg';
@@ -241,10 +241,17 @@
     let snapshotRequest=0, viewRequest=0;
     let loadedSections=new Set();
     const loader=DBMTMobileAdminLoader;
+    const expiredMessage='로그인이 만료되었습니다. 다시 로그인해 주세요.';
+    let expiryTimer=null;
 
     async function rpc(name,body,options={}){
       const response=await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`,{method:'POST',signal:options.signal,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:`Bearer ${SUPABASE_PUBLISHABLE_KEY}`,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
       const text=await response.text();let data=null;try{data=text?JSON.parse(text):null}catch(e){data=text}
+      // Welstory reports expiry in a successful HTTP response, other menus raise SQL errors.
+      if(body?.p_token && name!=='dbmt_mobile_admin_logout' && loader.expired(data)){
+        if(body.p_token===adminToken)clearLocalSession(expiredMessage);
+        throw Object.assign(new Error(expiredMessage),{code:'session_expired'});
+      }
       if(!response.ok){const error=new Error(data?.message||data?.error||text||'서버 요청에 실패했습니다.');error.code=data?.code;error.status=response.status;throw error;}
       return data;
     }
@@ -266,7 +273,39 @@
     const mobileWelstory=DBMTMobileWelstory.create({
       rpc, getToken:()=>adminToken, active:()=>Boolean(adminToken&&snapshot)&&currentView.startsWith('welstory-')
     });
-    window.addEventListener('pageshow',event=>{if(event.persisted&&adminToken&&snapshot&&currentView.startsWith('welstory-'))mobileWelstory.show(currentView);});
+    function scheduleExpiry(token,session){
+      const remaining=Date.parse(session?.expiresAt)-Date.parse(session?.serverTime);
+      if(!Number.isFinite(remaining)||token!==adminToken)return;
+      const deadline=Date.now()+remaining;
+      if(expiryTimer!==null)clearTimeout(expiryTimer);
+      function check(){
+        if(token!==adminToken)return;
+        const ms=deadline-Date.now();
+        if(ms<=0){clearLocalSession(expiredMessage);return;}
+        // A 90-day session exceeds the browser's single timeout limit.
+        expiryTimer=setTimeout(check,Math.min(ms,2147483647));
+      }
+      check();
+    }
+    function syncBrowserSession(){
+      if(adminToken&&localStorage.getItem(TOKEN_KEY)!==adminToken)clearLocalSession();
+    }
+    async function resumeSession(){
+      syncBrowserSession();
+      if(!adminToken||!snapshot||document.hidden)return;
+      const token=adminToken;
+      try{
+        const session=await rpc('dbmt_mobile_admin_section',{p_token:token,p_section:'session'});
+        scheduleExpiry(token,session);
+      }catch{ /* Only confirmed expiry clears login. Leave the current screen intact when offline. */ }
+    }
+    window.addEventListener('storage',event=>{if(event.key===TOKEN_KEY||event.key===null)syncBrowserSession();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeSession();});
+    window.addEventListener('pageshow',event=>{
+      if(!event.persisted)return;
+      resumeSession();
+      if(adminToken&&snapshot&&currentView.startsWith('welstory-'))mobileWelstory.show(currentView);
+    });
 
     async function loginAdmin(event){
       event.preventDefault();const button=document.getElementById('login-btn');button.disabled=true;button.textContent='로그인 중';setMessage('');
@@ -278,8 +317,11 @@
       finally{button.disabled=false;button.textContent='로그인'}
     }
     function clearLocalSession(message=''){
-      adminToken='';snapshot=null;driverData=null;stockRows=[];loadedSections.clear();localStorage.removeItem(TOKEN_KEY);
+      if(expiryTimer!==null){clearTimeout(expiryTimer);expiryTimer=null;}
+      if(adminToken&&localStorage.getItem(TOKEN_KEY)===adminToken)localStorage.removeItem(TOKEN_KEY);
+      adminToken='';snapshot=null;driverData=null;stockRows=[];loadedSections.clear();
       snapshotRequest++;viewRequest++;DBMTMobileProduction.reset();mobileWelstory.reset();setLoading(false);
+      hideSections();closeScheduleEditor();document.getElementById('login-pin').value='';
       document.getElementById('app-view').classList.add('hidden');document.getElementById('login-view').classList.remove('hidden');
       document.getElementById('retry-session').classList.add('hidden');setMessage(message,message?'error':'');
     }
@@ -305,6 +347,8 @@
         const result=await loader.request(rpc,token,'session',{},active);
         if(!active())return;
         if(!result?.account?.id||!result?.serverTime)throw new Error('로그인 확인 결과를 읽지 못했습니다.');
+        scheduleExpiry(token,result);
+        if(!active())return;
         snapshot={account:result.account,serverTime:result.serverTime,transactions:[],prod:[],appData:{}};
         loadedSections.clear();stockRows=[];driverData=null;prepareFilters();
         document.getElementById('account-label').textContent=`${snapshot.account.displayName||'관리자'} · ${new Date(snapshot.serverTime).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}`;
@@ -376,13 +420,16 @@
     }
     function closeScheduleEditor(){document.getElementById('schedule-editor').classList.add('hidden');document.getElementById('schedule-edit-id').value='';document.getElementById('schedule-edit-text').value=''}
     async function saveMobileSchedule(){
+      const token=adminToken;
       const id=document.getElementById('schedule-edit-id').value.trim(),date=document.getElementById('schedule-edit-date').value,content=document.getElementById('schedule-edit-text').value.trim(),button=document.getElementById('schedule-save-btn');
       if(!date){alert('일정 날짜를 입력해주세요.');return}if(!content){alert('일정 내용을 입력해주세요.');return}
       button.disabled=true;button.textContent='저장 중';setLoading(true);
       try{
-        const result=await rpc('dbmt_mobile_admin_save_schedule',{p_token:adminToken,p_id:id||null,p_date:date,p_text:content});if(!result?.ok)throw new Error('일정을 저장하지 못했습니다.');
+        const result=await rpc('dbmt_mobile_admin_save_schedule',{p_token:token,p_id:id||null,p_date:date,p_text:content});
+        if(token!==adminToken)return;
+        if(!result?.ok)throw new Error('일정을 저장하지 못했습니다.');
         snapshot.appData.scheduleEvents=Array.isArray(result.events)?result.events:getAppData('scheduleEvents');selectedScheduleDate=date;document.getElementById('schedule-month').value=date.slice(0,7);closeScheduleEditor();renderSchedule();
-      }catch(err){alert(err.message)}finally{button.disabled=false;button.textContent='저장';setLoading(false)}
+      }catch(err){if(token===adminToken)alert(err.message)}finally{button.disabled=false;button.textContent='저장';if(token===adminToken)setLoading(false)}
     }
     function scheduleDayLabel(value){
       const date=new Date(`${value}T12:00:00`);if(Number.isNaN(date.getTime()))return value;

@@ -6,7 +6,7 @@ create or replace function public.dbmt_mobile_admin_login(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, extensions
+set search_path = ''
 as $dbmt$
 declare
   v_account public.mobile_admin_accounts%rowtype;
@@ -14,7 +14,8 @@ declare
   v_expires timestamptz := now() + interval '90 days';
 begin
   select * into v_account from public.mobile_admin_accounts
-  where lower(login_id) = lower(btrim(coalesce(p_login_id,''))) and active;
+  where lower(login_id) = lower(btrim(coalesce(p_login_id,''))) and active
+  for update;
 
   if v_account.id is null then
     return jsonb_build_object('ok', false, 'message', '아이디 또는 비밀번호가 맞지 않습니다.');
@@ -35,8 +36,9 @@ begin
 
   update public.mobile_admin_accounts set failed_attempts = 0,
     locked_until = null, updated_at = now() where id = v_account.id;
+  -- A new login must leave other browsers' valid sessions intact.
   delete from public.mobile_admin_sessions
-    where expires_at <= now() or account_id = v_account.id;
+    where account_id = v_account.id and expires_at <= now();
   v_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.mobile_admin_sessions(token_hash, account_id, expires_at)
   values (encode(extensions.digest(v_token, 'sha256'), 'hex'), v_account.id, v_expires);
@@ -57,6 +59,7 @@ as $dbmt$
   returning true;
 $dbmt$;
 
+revoke all on function public.dbmt_mobile_admin_login(text, text) from public;
 grant execute on function public.dbmt_mobile_admin_login(text, text) to anon, authenticated;
 grant execute on function public.dbmt_mobile_admin_logout(text) to anon, authenticated;
 notify pgrst, 'reload schema';

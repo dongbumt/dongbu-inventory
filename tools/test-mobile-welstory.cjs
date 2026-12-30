@@ -9,7 +9,7 @@ const root=path.resolve(__dirname,'..');
   const page=await context.newPage(),errs=[],calls=[];
   page.on('pageerror',e=>errs.push(e.message));
   await context.addInitScript(()=>{if(location.origin==='http://mobile.test')localStorage.setItem('dbmt_mobile_admin_session_token','test-mobile');});
-  let deny=false,hold=null,release=null;
+  let deny=false,hold=null,release=null,expired=false;
   const name='가상 <img> 호주산 부채살 20mm 큐브';
   const snapshot={observedAt:'2026-12-19T00:21:00Z',checkedAt:'2026-12-19T00:31:00Z',hasExcel:true,totalKg:18,
    summary:[{name,allocations:'테스트센터 1',qty:2,unit:'KG',pack:'2K × 1',kg:2},
@@ -25,13 +25,15 @@ const root=path.resolve(__dirname,'..');
    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers,body:''});
    const name=u.pathname.split('/').pop(),p=req.postDataJSON();calls.push({name,p});
    let data;
-   if(name==='dbmt_mobile_admin_section'&&p.p_section==='session')data={account:{id:'qa',displayName:'QA'},serverTime:'2026-12-19T00:31:00Z'};
+   if(name==='dbmt_mobile_admin_login')data={ok:true,token:'test-mobile'};
+   else if(name==='dbmt_mobile_admin_section'&&p.p_section==='session')data={account:{id:'qa',displayName:'QA'},serverTime:'2026-12-19T00:31:00Z',expiresAt:'2027-03-19T00:31:00Z'};
    else if(name==='dbmt_mobile_admin_section'&&p.p_section==='schedule')data={section:'schedule',data:[]};
    else if(name==='dbmt_mobile_admin_driver_week')data={attendance:[]};
    else if(name==='dbmt_mobile_admin_logout')data=true;
    else{
     assert.equal(p.p_token,'test-mobile','Welstory must reuse the mobile PIN session');
-    if(deny)data={ok:false,code:'permission_denied'};
+    if(expired)data={ok:false,code:'session_expired'};
+    else if(deny)data={ok:false,code:'permission_denied'};
     else if(name==='dbmt_mobile_admin_welstory_stock'){
      data={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]},
        {id:'retired',trader:'단종거래처',is_active:false,material:'우부채살',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
@@ -109,6 +111,18 @@ const root=path.resolve(__dirname,'..');
   await list.getByText('4 박스',{exact:true}).waitFor();
   assert.equal(await history.innerHTML(),'');
   assert.equal(await history.isVisible(),false);
+  for(const action of ['조회','엑셀 다운로드']){
+   expired=true;
+   await dispatch.getByRole('button',{name:action,exact:true}).click();
+   await page.locator('#login-view').waitFor();
+   assert.match(await page.locator('#login-message').innerText(),/다시 로그인/);
+   assert.equal(await page.evaluate(()=>localStorage.getItem('dbmt_mobile_admin_session_token')),null);
+   assert.equal(await list.locator('.row').count(),0);
+   expired=false;
+   await page.locator('#login-id').fill('qauser');await page.locator('#login-pin').fill('1234');
+   await page.locator('#login-btn').click();
+   await list.getByText('4 박스',{exact:true}).waitFor();
+  }
   hold=true;await dispatch.getByRole('button',{name:'조회',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#view-welstory-dispatch [data-wm=message]').textContent==='불러오는 중…');
   await page.getByRole('button',{name:'로그아웃'}).click();

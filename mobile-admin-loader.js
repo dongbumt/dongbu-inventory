@@ -10,7 +10,8 @@
     'production-plan':[], driver:[], 'welstory-stock':[], 'welstory-dispatch':[]
   };
   const needs = view => [...(sections[view] || [])];
-  const expired = error => error?.code === '28000' || /로그인이 만료되었습니다\./.test(String(error?.message||''));
+  const expired = error => error?.code === '28000' || error?.code === 'session_expired' ||
+    /로그인이 만료되었습니다\./.test(String(error?.message||''));
   const transient = error => error?.code === '57014' || [408,429,500,502,503,504].includes(error?.status) ||
     error?.name === 'TypeError' || /statement timeout|Failed to fetch|network error/i.test(String(error?.message||''));
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
