@@ -1000,7 +1000,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="form-group"><label>중량(KG)</label><input type="number" id="t-weight" placeholder="0.00" step="0.01" oninput="autoFillTxnPrice()"></div>
       <div class="form-group">
         <label>단가 (원/KG)</label>
-        <input type="number" id="t-price" placeholder="자동입력" min="0" step="1" style="background:#fffbe6;" oninput="this.dataset.autofilled='0'; updateTxnAmtPreview()">
+        <input type="number" id="t-price" placeholder="자동입력" min="0" step="1" style="background:#fffbe6;" oninput="this.dataset.autofilled='0'; this.title=''; updateTxnAmtPreview()">
       </div>
       <div class="form-group">
         <label>금액 (자동계산)</label>
@@ -10191,12 +10191,15 @@ function samePriceProductText(a, b){
   return priceProductKey(a) === priceProductKey(b);
 }
 
-function findPriceRow(product, origin='', trader=''){
+function findPriceRow(product, origin='', trader='', exactItem=false){
   const productKey = priceKey(product);
   const normalizedOriginKey  = originKey(origin);
   const traderKey  = priceKey(trader);
   let rows = prices.filter(p => priceKey(p.product) === productKey);
-  if(!rows.length){
+  if(exactItem){
+    // 출고는 다른 원산지나 '(작업)'을 제거한 유사 품목으로 단가를 대체하지 않는다.
+    rows = rows.filter(p => !originKey(p.origin) || originKey(p.origin) === normalizedOriginKey);
+  } else if(!rows.length){
     rows = prices.filter(p => priceProductKey(p.product) === priceProductKey(product));
   }
   if(!rows.length) return null;
@@ -10232,6 +10235,26 @@ function findPriceRow(product, origin='', trader=''){
 function getPrice(product, origin='', trader=''){
   const row = findPriceRow(product, origin, trader);
   return row ? (parseFloat(row.price) || 0) : 0;
+}
+
+function getOutboundPriceSuggestion(product, origin, trader, date){
+  if(!product)return null;
+  const listed = findPriceRow(product, origin, trader, true);
+  if(listed){
+    const price = parseAppNumber(listed.price);
+    return price>0 ? {price, title:'단가표 · '+[listed.product,listed.origin,listed.trader].filter(Boolean).join(' / ')} : null;
+  }
+  if(!trader || !date)return null;
+  const customer = priceKey(trader), item = priceKey(product), country = originKey(origin);
+  // 거래 목록의 검색 조건과 무관하게 출고일과 최초 등록순으로 조회한다.
+  // PDA 미입력·무상 출고는 0원이다. 원가, 비고, 다른 거래처의 단가는 사용하지 않는다.
+  const {rows} = getFilteredTransactions('desc', {
+    ft:'출고', dateTo:date,
+    match:t=>t.date && !t.deleted_at && !t.deletedAt && priceKey(t.trader)===customer &&
+      priceKey(t.product)===item && originKey(t.origin)===country && parseAppNumber(t.price)>0
+  });
+  const last = rows[0];
+  return last ? {price:parseAppNumber(last.price), title:`최근 출고단가 · ${last.date} · ${last.trader} / ${last.product}`} : null;
 }
 
 function parseAppNumber(value){
@@ -10654,20 +10677,22 @@ function autoFillTxnPrice(){
     updateTxnAmtPreview();
     return;
   }
-  if(document.getElementById('t-type')?.value==='출고' && priceEl.dataset.autofilled==='0' && priceEl.value.trim()!==''){
+  const outbound = document.getElementById('t-type')?.value==='출고';
+  if(outbound && (receipt?.type==='출고' || (priceEl.dataset.autofilled==='0' && priceEl.value.trim()!==''))){
     updateTxnAmtPreview();return;
   }
-  const match = findPriceRow(product, origin, trader);
+  const match = outbound ? getOutboundPriceSuggestion(product, origin, trader, document.getElementById('t-date').value)
+                         : findPriceRow(product, origin, trader);
   const p = match ? (parseFloat(match.price)||0) : 0;
   if(p){
     priceEl.value = p;
     priceEl.dataset.autofilled = '1';
     priceEl.style.background = '#fffbe6';
-    priceEl.title = `단가표에서 자동입력: ${match.product}${match.origin?' / '+match.origin:''}${match.trader?' / '+match.trader:''}`;
+    priceEl.title = outbound ? match.title : `단가표에서 자동입력: ${match.product}${match.origin?' / '+match.origin:''}${match.trader?' / '+match.trader:''}`;
   } else if(priceEl.dataset.autofilled === '1') {
     priceEl.value = '';
     priceEl.dataset.autofilled = '';
-    priceEl.title = '단가표에서 일치하는 단가를 찾지 못했습니다.';
+    priceEl.title = outbound ? '' : '단가표에서 일치하는 단가를 찾지 못했습니다.';
   }
   updateTxnAmtPreview();
 }
@@ -11954,6 +11979,7 @@ function clearBulkOutboundStockSelection(tr){
   if(priceEl && priceEl.dataset.autofilled === '1'){
     priceEl.value = '';
     priceEl.dataset.autofilled = '';
+    priceEl.title = '';
   }
   updateBulkOutboundAmount(tr);
 }
@@ -12065,7 +12091,7 @@ function addBulkOutboundRow(){
     <td><div class="txn-trader-search-wrap bulk-trader-search-wrap"><input class="bulk-out-trader" placeholder="거래처 검색" autocomplete="off" aria-autocomplete="list" aria-expanded="false" oninput="onBulkTraderSearch(this,true)" onfocus="onBulkTraderSearch(this,false)" onblur="hideBulkTraderResults(this)" onkeydown="handleBulkTraderSearchKeydown(event,this)" style="width:100%;font-size:12px;padding:5px 6px;"><div class="txn-trader-results bulk-trader-results" role="listbox" style="display:none;"></div></div></td>
     <td><input class="bulk-out-box-count" type="number" min="0" step="1" inputmode="numeric" placeholder="미기록" style="width:100%;font-size:12px;padding:5px 6px;text-align:right;"></td>
     <td><input class="bulk-out-weight" type="number" step="0.01" placeholder="0.00" oninput="updateBulkOutboundAmount(this.closest('tr'))" style="width:100%;font-size:12px;padding:5px 6px;text-align:right;"></td>
-    <td><input class="bulk-out-price-input" type="number" min="0" step="1" placeholder="자동" oninput="this.dataset.manual='1';this.dataset.autofilled='0';updateBulkOutboundAmount(this.closest('tr'))" style="width:100%;font-size:12px;padding:5px 6px;text-align:right;"></td>
+    <td><input class="bulk-out-price-input" type="number" min="0" step="1" placeholder="자동" oninput="this.dataset.manual='1';this.dataset.autofilled='0';this.title='';updateBulkOutboundAmount(this.closest('tr'))" style="width:100%;font-size:12px;padding:5px 6px;text-align:right;"></td>
     <td class="bulk-out-amount-cell" style="font-size:11px;color:#555;text-align:right;">-</td>
     <td style="text-align:center;"><button class="btn btn-danger btn-sm" onclick="removeBulkOutboundRow(this)" style="padding:2px 6px;font-size:11px;">✕</button></td>
   `;
@@ -12102,12 +12128,14 @@ function refreshBulkOutboundPrice(tr){
   const product = tr.querySelector('.bulk-out-product')?.value || '';
   const origin = tr.querySelector('.bulk-out-origin')?.value || '';
   const trader = (tr.querySelector('.bulk-out-trader')?.value || '').trim();
-  const price = product ? (getPrice(product, origin, trader) || 0) : 0;
-  if(price){
-    priceEl.value = price;
+  const match = getOutboundPriceSuggestion(product, origin, trader, document.getElementById('bulk-out-date').value);
+  if(match){
+    priceEl.value = match.price;
+    priceEl.title = match.title;
     priceEl.dataset.autofilled = '1';
   } else if(priceEl.dataset.autofilled === '1') {
     priceEl.value = '';
+    priceEl.title = '';
     priceEl.dataset.autofilled = '';
   }
   updateBulkOutboundAmount(tr);
@@ -12459,14 +12487,13 @@ function readTransactionSearchFilters(){
   };
 }
 
-function getFilteredTransactions(sortDirection='desc'){
-  const filters = transactionAppliedFilters ?? readTransactionSearchFilters();
+function getFilteredTransactions(sortDirection='desc', filters=transactionAppliedFilters ?? readTransactionSearchFilters()){
   const {exactDate,dateFrom,dateTo,ft} = filters;
   const traderKey = name => String(name || '').replace(/\s+/g,'').toLowerCase();
   const traderQ = traderKey(filters.traderQ);
-  const productQ = filters.productQ.toLowerCase();
-  const lotQ = filters.lotQ.toLowerCase();
-  // 서버가 제공하는 최초 처리 시각은 화면 정렬에만 사용한다. savedAt은 수정 시 바뀐다.
+  const productQ = (filters.productQ || '').toLowerCase();
+  const lotQ = (filters.lotQ || '').toLowerCase();
+  // 목록과 최근 출고단가 모두 최초 처리 시각을 기준으로 한다. savedAt은 수정 시 바뀐다.
   const serverTimes = globalThis.transactionRegistrationTimes || {};
   const registrationTime = (t,id) => {
     if(Number.isFinite(serverTimes[id])) return serverTimes[id];
@@ -12486,7 +12513,8 @@ function getFilteredTransactions(sortDirection='desc'){
       (!dateTo||txnDate<=dateTo)&&
       (!traderQ||traderKey(t.trader).includes(traderQ))&&
       (!productQ||String(t.product||'').toLowerCase().includes(productQ))&&
-      (!lotQ||String(t.lot||'').toLowerCase().includes(lotQ));
+      (!lotQ||String(t.lot||'').toLowerCase().includes(lotQ))&&
+      (!filters.match||filters.match(t));
   }).map(t=>{
     const id = String(t.id ?? '');
     return {t,id,date:String(t.date||''),time:registrationTime(t,id)};
@@ -12776,6 +12804,7 @@ function loadTxnToForm(id){
   document.getElementById('t-box-count').value =parseOptionalBoxCount(t.boxCount) ?? '';
   document.getElementById('t-price').value   =t.price ?? '';
   document.getElementById('t-price').dataset.autofilled='0';
+  if(t.type==='출고')document.getElementById('t-price').title='';
   document.getElementById('t-note').value    =pdaRawReceiptEditRows.length?pdaRawReceiptEditNote:(t.note||'');
   if(typeof restoreMeatwatchLookupFromTransaction === 'function') restoreMeatwatchLookupFromTransaction(t);
   updateTxnAmtPreview();
@@ -25695,7 +25724,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-production.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-other.css?v=20261222sheet1">
-<script src="sheet-entry.js?v=20261222sheet1" defer></script>
+<script src="sheet-entry.js?v=20261230outboundprice" defer></script>
 <script src="sheet-transactions.js?v=20261222sheet1" defer></script>
 <script src="sheet-production.js?v=20261222sheet1" defer></script>
 <script src="sheet-other.js?v=20261222sheet1" defer></script>

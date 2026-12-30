@@ -28,14 +28,17 @@ const prices = [
   {product:'가상 제품', origin:'국내산', trader:'가상 겸용거래처', price:9000}
 ];
 const setup = `
-var traderInfoMap=${JSON.stringify(traders)}, prices=${JSON.stringify(prices)}, notices=[];
-function autoFillTxnPrice(){} function toast(message){notices.push(message)}
+var traderInfoMap=${JSON.stringify(traders)}, prices=${JSON.stringify(prices)}, notices=[], transactions=[];
+const getTProduct=()=> '가상 제품', getTOrigin=()=> '국내산';
+function toast(message){notices.push(message)}
 ${['htmlEscape','priceKey','priceProductKey','samePriceText','normalizeOriginName','originKey','sameOriginText','findPriceRow','getPrice','parseAppNumber',
+  'getFilteredTransactions','getOutboundPriceSuggestion','autoFillTxnPrice','updateTxnAmtPreview',
   'addBulkInboundRow','addBulkInboundRows','addBulkOutboundRow','addBulkOutboundRows','removeBulkOutboundRow','clearBulkOutbound',
   'parseTransactionUnitPrice','refreshBulkOutboundPrice','updateBulkOutboundAmount','applyBulkInboundTrader','applyBulkOutboundTrader'].map(source).join('\n')}
 ${section('let txnTraderSearchRows =', 'async function updateTxnPrice(')}
 ${section('let bulkTraderSearchRows =', 'function addBulkInboundRow(')}
 document.getElementById('t-type').value='출고';
+document.getElementById('t-date').value=document.getElementById('bulk-out-date').value='2026-12-30';
 document.getElementById('bulk-outbound-body').style.display='block';
 document.getElementById('bulk-inbound-body').style.display='block';
 addBulkOutboundRows(5);addBulkInboundRows(2);
@@ -66,6 +69,48 @@ document.querySelectorAll('#bulk-outbound-tbody tr').forEach(tr=>{
     const rowInputs=page.locator('#bulk-outbound-tbody .bulk-out-trader');
     const popup=input=>input.locator('..').locator('.txn-trader-results');
     const candidates=input=>popup(input).locator('.txn-trader-option strong').allTextContents();
+    await page.evaluate(()=>{
+      traderInfoMap['이력 거래처']={tradeType:'매출'};
+      const row={product:getTProduct(),trader:'이력거래처',origin:'국산',type:'출고',date:'2026-12-30',price:6100,weight:2};
+      prices.push({product:row.product,origin:'미국산',trader:row.trader,price:9500});
+      window.transactionRegistrationTimes={latest:200,prior:100};
+      transactions=[
+        {...row,id:'latest',price:'6,800'},
+        {...row,id:'prior',price:6300,_serverAudit:{savedAt:'2027-01-01'}},
+        {...row,id:'future',date:'2026-12-31',price:9200},
+        {...row,id:'older',date:'2026-12-28'},
+        ...[{trader:'이력거래처2'},{product:'가상 제품(작업)'},{origin:'미국산'},{type:'입고'},{type:'사용'},
+          {type:'재고이동'},{deleted_at:'2026-12-30'},{price:0,stockUnitPrice:9000},{price:-1},{price:''}]
+          .map((extra,i)=>({...row,id:'invalid'+i,price:8500,createdAt:'2026-12-30T23:59:00Z',...extra}))
+      ];
+    });
+    assert.deepEqual(await page.evaluate(()=>{
+      const lookup=(product,origin)=>getOutboundPriceSuggestion(product,origin,'이력 거래처','2026-12-29')?.price;
+      const base={product:'공통 품목',origin:'국내산',trader:'',price:8100};
+      prices.push(base);
+      return [lookup(getTProduct(),'국내산'),lookup(getTProduct(),'미국산'),
+        lookup(getTProduct()+'(작업)','미국산'),lookup(base.product,'국산')];
+    }),[6100,9500,undefined,8100],'No cross-origin or similar product rates, but preserve the default rate');
+    await page.locator('#t-weight').fill('2.5');
+    await txn.fill('이력');await txn.press('Enter');
+    const priceInput=page.locator('#t-price');
+    assert.equal(await priceInput.inputValue(),'6800');
+    assert.match(await priceInput.getAttribute('title'),/최근 출고단가.*2026-12-30/);
+    assert.equal(await page.locator('#t-amount-preview').inputValue(),'17,000 원');
+    await txn.fill('없는거래처');assert.equal(await priceInput.inputValue(),'');
+    assert.equal(await page.locator('#t-amount-preview').inputValue(),'');
+    await txn.fill('용인');await txn.press('Enter');
+    assert.equal(await priceInput.inputValue(),'7000');
+    await priceInput.fill('7777');await txn.fill('이력');await txn.press('Enter');
+    assert.equal(await priceInput.inputValue(),'7777');
+    assert.equal(await priceInput.getAttribute('title'),'');
+    await common.fill('이력');await common.press('Enter');
+    await page.evaluate(()=>applyBulkOutboundTrader());
+    assert.deepEqual(await page.locator('.bulk-out-price-input').evaluateAll(rows=>rows.map(row=>row.value)),Array(5).fill('6800'));
+    await page.evaluate(()=>{
+      document.querySelectorAll('.bulk-out-trader').forEach(input=>{input.value='';refreshBulkOutboundPrice(input.closest('tr'));});
+      delete traderInfoMap['이력 거래처'];
+    });
     for(const input of [common,rowInputs.first()]){
       assert.equal(await input.getAttribute('list'),null,'Native browser datalist is removed');
       assert.equal(await input.getAttribute('autocomplete'),'off');

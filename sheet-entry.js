@@ -8,7 +8,8 @@
   const navigable=(grid,el)=>visible(el)&&(!el.readOnly||grid.nativeKeys?.(el));
   const writable=(grid,el)=>editable(el)&&el.matches('input[type=number],input[type=text],input:not([type]),textarea')&&grid.canFill?.(el);
   const emit=(el,type)=>el.dispatchEvent(new Event(type,{bubbles:true}));
-  const read=el=>({value:el.value,manual:el.dataset.manual,autofilled:el.dataset.autofilled});
+  const read=el=>({value:el.value,manual:el.dataset.manual,autofilled:el.dataset.autofilled,
+    autoTitle:el.dataset.autofilled==='1'?el.title:undefined});
   const same=(a,b)=>a.value===b.value&&a.manual===b.manual&&a.autofilled===b.autofilled;
   const key=(grid,el)=>grid.identity?.(el)??'';
   const coords=(grid,el)=>{
@@ -212,6 +213,7 @@
       if(restore)for(const attr of ['manual','autofilled']){
         if(restore[attr]===undefined)delete el.dataset[attr];else el.dataset[attr]=restore[attr];
       }
+      if(restore?.autoTitle!==undefined)el.title=restore.autoTitle;
     }
     function undo(){
       const last=history.at(-1);

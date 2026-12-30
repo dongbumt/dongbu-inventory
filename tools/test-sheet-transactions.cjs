@@ -68,16 +68,48 @@ async function paste(cell,tsv){
     assert.equal(await cell('in-weight').inputValue(),'4.5');
     await tab('outbound');
     await page.evaluate(()=>{
-      const stock={key:'orig',product:'가상상품',stockLocation:'가공장',stock:5,stockBoxes:3,lot:'LOT-001'};
+      document.getElementById('bulk-out-date').value='2026-12-30';
+      transactionAppliedFilters={...readTransactionSearchFilters(),ft:'입고',exactDate:'2026-12-30'};
+      traderInfoMap={'가상거래처':{tradeType:'매출'},'등록업체':{tradeType:'매출'},'신규업체':{tradeType:'매출'}};
+      const product={product:'가상상품',origin:'국내산'};
+      prices=[{...product,trader:'등록업체',price:1700}];
+      const shipment={...product,type:'출고',weight:2,trader:'가상거래처',date:'2026-12-29',price:1200,amount:2400};
+      transactions=userTransactions=[
+        {...shipment,id:'latest'},
+        {...shipment,id:'earlier',date:'2026-12-28',price:1000,amount:2000},
+        {...shipment,id:'listed',trader:'등록업체'},
+        {...shipment,id:'pda',date:'2026-12-30',price:0,amount:0,_pdaAction:'ship'},
+        {...shipment,id:'future',date:'2026-12-31',price:3000,amount:6000}
+      ];
+      const stock={...product,key:'orig',stockLocation:'가공장',stock:5,stockBoxes:3,lot:'LOT-001'};
       selectBulkOutboundStock(document.querySelector('.bulk-out-stock-input'),stock.key,stock);
     });
     await mode('excel');
+    const trader=async prefix=>{
+      await cell('out-trader').fill(prefix);
+      await cell('out-trader').press('Enter');
+    };
+    await trader('등록');
+    assert.equal(await cell('out-price-input').inputValue(),'1700','price list wins over prior shipment');
+    await trader('신규');
+    assert.equal(await cell('out-price-input').inputValue(),'','no match clears the old automatic price');
+    await trader('가상');
+    assert.equal(await cell('out-trader').inputValue(),'가상거래처');
+    assert.equal(await cell('out-price-input').inputValue(),'1200','latest priced shipment through the selected date regardless of list filters');
+    assert.equal(await cell('out-amount-cell').innerText(),'6,000');
+    await page.waitForFunction(()=>document.querySelector('#bulk-outbound-body .sheet-txn-summary').textContent.includes('6,000원'));
     await paste(cell('out-box-count'),'2\t7.5\t2,100');
     assert.equal(await cell('out-amount-cell').innerText(),'15,750');
     assert.match(await cell('out-weight').getAttribute('title'),/-2.50/);
     await page.keyboard.press('Control+z');
     assert.equal(await cell('out-weight').inputValue(),'5.00');
+    assert.equal(await cell('out-price-input').inputValue(),'1200');
+    assert.match(await cell('out-price-input').getAttribute('title'),/최근 출고단가.*2026-12-29/);
     assert.notEqual(await cell('out-price-input').getAttribute('data-manual'),'1');
+    await paste(cell('out-weight'),'5\t0');
+    await trader('등록');
+    assert.equal(await cell('out-price-input').inputValue(),'0','a manually pasted free shipment remains free');
+    assert.equal(await cell('out-amount-cell').innerText(),'0');
     await paste(cell('out-stock-input'),'임의 품목\n임의 품목');
     assert.equal(await cell('out-key').inputValue(),'orig');
     await cell('out-weight').press('Control+s');
@@ -102,6 +134,6 @@ async function paste(cell,tsv){
     assert.equal(await page.evaluate(()=>currentTxnEntryMode()),'single');
     assert.equal(await panel.locator('#t-note').inputValue(),'작성 중');
     assert.deepEqual(errors,[]);
-    console.log('PASS: transaction grid, draft preservation, protected receipts and stock IDs, totals, undo and pre-save stock checks');
+    console.log('PASS: transaction grid, outbound price list and shipment history, manual price, draft preservation, protected receipts and stock IDs, totals, undo and pre-save stock checks');
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

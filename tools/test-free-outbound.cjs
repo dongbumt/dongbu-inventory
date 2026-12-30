@@ -27,6 +27,7 @@ const source=name=>{const match=html.match(new RegExp('(?:async )?function '+nam
       const getTStockLocation=()=>seed.stockLocation,getTMoveFromLocation=()=>seed.stockLocation,getTMoveToLocation=()=>STOCK_LOCATION_SECONDARY;
       const getTxnStockLocation=t=>t.stockLocation||STOCK_LOCATION_DEFAULT,normalizeStockLocation=v=>v||STOCK_LOCATION_DEFAULT;
       const getPrice=()=>tablePrice,findPriceRow=()=>tablePrice?{product:seed.product,price:tablePrice}:null;
+      ${source('getOutboundPriceSuggestion')}
       const getEditingTransaction=()=>userTransactions.find(row=>String(row.id)===String(_editTxnId))||null;
       const stockOptionFromTransaction=row=>row;
       ${source('sameBulkOutboundStockOption')}

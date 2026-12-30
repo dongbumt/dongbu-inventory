@@ -326,11 +326,12 @@ async function testTransactionFlows(page, artifacts) {
     'outboundStockOptionsForEdit', 'availableStockForEdit', 'availableBoxesForEdit', 'ensureOutProductOption', 'bulkOutboundStockLabel',
     'parseTransactionUnitPrice', 'selectTxnStock', 'addTransaction', 'addBulkOutboundRow', 'addBulkOutboundRows', 'clearBulkOutbound',
     'selectBulkOutboundStock', 'refreshBulkOutboundPrice', 'updateBulkOutboundAmount',
+    'getOutboundPriceSuggestion', 'findPriceRow', 'getFilteredTransactions',
     'outboundStockSnapshot', 'retainSelectedTxnStock','bulkOutboundShipmentStockOptions', 'buildBulkOutboundTransactions', 'saveBulkOutbound',
     'openStockAdjust', 'closeStockAdjust', 'updateStockAdjustPermissions', 'calcStockAdjustDiff', 'saveStockAdjust'
   ];
   await page.addScriptTag({content: `
-    var _editTxnId=null, bulkOutboundStockOptionsCacheMap=null, bulkOutboundStockOptionsCacheRows=null;
+    var _editTxnId=null, bulkOutboundStockOptionsCacheMap=null, bulkOutboundStockOptionsCacheRows=null, prices=[];
     var outboundSnapshotCache=null, bulkOutboundShipmentOptionsSource=null, bulkOutboundShipmentOptionsCache=null;
     var savedTransactionCalls=[], adjustCalls=[], DBMTAuth={getSessionToken:()=> 'isolated-token',can:()=>true};
     function getTxnStockSearchOptions(){return outboundStockOptionsForEdit(getEditingTransaction());}
