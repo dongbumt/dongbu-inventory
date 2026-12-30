@@ -36,7 +36,10 @@ def fixture_tests(conn, verify_lot_correction=False):
                  mfgdate='2026-10-17', expdate='2027-10-16', temptype='냉동', note='원본 생산 메모', sourceStock=source)
     foreign = dict(order, id=uid('foreign_order'), product=uid('foreign_product'))
     products = [dict(id=order['labelProductId'], name=order['product'], packunit='20KG', taxType='면세')]
+    archived_logs = conn.execute("select to_regclass('label_print_private.outer_print_logs') is not null").fetchone()[0]
     for key, value in [('workOrders', [order, foreign]), ('labelProducts', products), ('labelPrintLogs', [])]:
+        if archived_logs and key == 'labelPrintLogs':
+            continue
         conn.execute('insert into public.app_data(key,payload) values(%s,%s) on conflict(key) do update set payload=excluded.payload', (key, Jsonb(value)))
 
     def rpc(name, *args):
@@ -101,7 +104,12 @@ def fixture_tests(conn, verify_lot_correction=False):
                 sum(Decimal(str(o['amount'])) for o in value['outputs']))
 
     original_totals = immutable_totals(before)
-    original_logs = conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0]
+    def print_history():
+        if archived_logs:
+            return conn.execute("select to_jsonb(t) from label_print_private.outer_print_logs t where work_order_id=%s order by id", (order['id'],)).fetchall()
+        return conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0]
+
+    original_logs = print_history()
     initial = get()
     assert initial['canSplit'] and len(initial['labels']) == 5, 'Initial eligibility: ' + str(initial.get('reason')) + '; label count=' + str(len(initial.get('labels', [])))
     assert Decimal(str(initial['totalWeight'])) == 100 and initial['boxCount'] == 5
@@ -187,7 +195,7 @@ def fixture_tests(conn, verify_lot_correction=False):
     assert len({row['stockRowId'] for _, row in posted}) == 2
     assert all(lookup(i)['stockRowId'] == (first if i < 2 else remaining) for i in range(5)), 'Before first PDA receive, every barcode resolves its split row'
     assert conn.execute('select count(*) from public.pda_packages where production_id=%s', (pid,)).fetchone()[0] == 0
-    assert conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0] == original_logs, 'Immutable print snapshots/barcodes are preserved'
+    assert print_history() == original_logs, 'Immutable print snapshots/barcodes are preserved'
     assert split([logs[1]['id'], logs[0]['id']], version=loaded['version'], request=request)['alreadySaved']
     assert entry() == after, 'Unknown-result retry cannot split twice'
     reject(lambda: split([logs[0]['id']], version=loaded['version'], request=request))
@@ -252,7 +260,7 @@ def fixture_tests(conn, verify_lot_correction=False):
             assert lookup(0)['lot'] == 'QA-CORRECTED' and lookup(0)['stockRowId'] == first and lookup(0)['code'] == logs[0]['code']
             assert lookup(1)['lot'] == 'QA-CORRECTED' and lookup(2)['lot'] == 'QA-OUTPUT'
             assert get(first)['canSplit'] and get(first)['row']['lot'] == 'QA-CORRECTED'
-            assert conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0] == original_logs
+            assert print_history() == original_logs
             audit = conn.execute("select payload from public.change_logs where entity_id=%s and action='라벨 이력번호 정정'", (pid,)).fetchall()
             assert len(audit) == 1 and audit[0][0]['changes'] == candidate['_labelLotCorrections']
             assert str(audit[0][0]['userId']) == str(user)
@@ -276,7 +284,7 @@ def fixture_tests(conn, verify_lot_correction=False):
             returned = pda('inbound', [scan(0)])
             raw = conn.execute('select raw from public.transactions where id=%s', (returned['items'][0]['transactionId'],)).fetchone()[0]
             assert raw['lot'] == 'QA-CORRECTED' and lookup(0)['lot'] == 'QA-CORRECTED'
-            assert conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0] == original_logs
+            assert print_history() == original_logs
             for role_name in ['anon', 'authenticated']:
                 assert not conn.execute("select has_function_privilege(%s,'public.dbmt_erp_save_production_before_lot_correction(text,jsonb,jsonb,text)','execute')", (role_name,)).fetchone()[0]
         assert entry() == after, 'LOT correction fixtures roll back before the original split regression continues'
@@ -334,7 +342,11 @@ def fixture_tests(conn, verify_lot_correction=False):
     assert not get(third)['canSplit'], 'One label alone cannot be split'
 
     # Old idempotent receipts must never leak their cancelled bindings into a successor.
-    cancelled = rpc('dbmt_label_cancel_production', pin, order['id'], pid)
+    if conn.execute("select to_regprocedure('public.dbmt_label_cancel_production_confirmed(text,text,text,text)')").fetchone()[0]:
+        preview = rpc('dbmt_label_cancel_preview', pin, order['id'], pid)
+        cancelled = rpc('dbmt_label_cancel_production_confirmed', pin, order['id'], pid, preview['version'])
+    else:
+        cancelled = rpc('dbmt_label_cancel_production', pin, order['id'], pid)
     assert cancelled['ok']
     reject(lambda: get(production_id=pid))
     assert split([logs[0]['id'], logs[1]['id']], version=loaded['version'], request=request)['alreadySaved']

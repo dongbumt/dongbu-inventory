@@ -1,16 +1,30 @@
-/* Actual split module/stylesheet; fictional production and mocked authenticated RPCs only. */
+/* Pass a deployed SHA as argv[2] to verify Pages assets. All RPCs use fictional data. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),vm=require('node:vm');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..');
-const source=fs.readFileSync(path.join(root,'label-stock-split.js'),'utf8');
-new vm.Script(source);
-const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-assert.match(html,/label-stock-split\.js\?v=/,'The production screen must load the split module');
-assert.ok(/DBMTLabelStockSplit\.buttonHtml\(e,\s*out\)/.test(html),'Each saved label-produced output needs its own split button');
+async function assets(published){
+  const base='https://dongbumt.github.io/dongbu-inventory/';
+  const local=file=>fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n');
+  async function get(file){
+    const response=await fetch(new URL(file,base),{signal:AbortSignal.timeout(30000)});
+    assert.ok(response.ok,`${file} HTTP ${response.status}`);
+    return (await response.text()).replace(/\r\n/g,'\n');
+  }
+  const index=local('index.html');
+  const html=published?await get('?qa='+encodeURIComponent(published)):index;
+  assert.ok(/DBMTLabelStockSplit\.buttonHtml\(e,\s*out\)/.test(html),'Each saved label-produced output needs its own split button');
+  return Promise.all(['label-stock-split.js','styles/label-stock-split.css','styles/main.css'].map(async file=>{
+    const ref=index.split('"').find(text=>text.startsWith(file+'?v='));
+    assert.ok(ref && html.includes('"'+ref+'"'),'Missing or stale asset reference: '+file);
+    const text=published?await get(ref):local(file);
+    assert.ok(text===local(file),'Unexpected deployed asset: '+file);
+    return text;
+  }));
+}
 const fixture={ok:true,productionId:'fixture-production',stockRowId:'fixture-stock',version:'version1',canSplit:true,reason:'',
   product:'가상 목전지(작업)',row:{product:'가상 목전지(작업)',stockRowId:'fixture-stock',origin:'미국산',lot:'QA-LOT',qty:100,boxCount:5,price:5000,amount:500000},
-  labels:Array.from({length:5},(_,i)=>({id:'label'+i,code:'DB2610171200-ABC12'+i,weight:20,pdaState:i===0?'shipped':i===1?'in_stock':null,printedAt:'2026-10-17T03:0'+(i<2?'0':'1')+':00Z',batchId:i<2?'batchA':'batchB'})),totalWeight:100,boxCount:5};
+  labels:Array.from({length:5},(_,i)=>({id:'label'+i,code:'DB2610171200-ABC12'+i,weight:20,pdaState:i===1?'in_stock':null,selectable:true,lockReason:'',printedAt:'2026-10-17T03:0'+(i<2?'0':'1')+':00Z',batchId:i<2?'batchA':'batchB'})),totalWeight:100,boxCount:5};
 const entry={id:'fixture-production',date:'2026/10/17',job_no:'1',note:'원본 메모',_labelCompletion:{workOrderId:'fixture-work-order'},
   inputs:[{product:'가상 목전지 원료',qty:100,price:5000}],outputs:[fixture.row]};
 const setup=`
@@ -33,7 +47,8 @@ function splitResult(body){
   const remaining={...fixtureData.row,qty:rest.reduce((n,r)=>n+r.weight,0),boxCount:rest.length};remaining.amount=remaining.qty*remaining.price;
   serverEntry={...serverEntry,outputs:[remaining,first]};
   serverRows=serverEntry.outputs.map((row,i)=>({...row,id:'posting-'+i,type:'생산입고',weight:row.qty,_prodId:serverEntry.id}));
-  const result={ok:true,productionId:serverEntry.id,remainingStockRowId:remaining.stockRowId,splitStockRowId:first.stockRowId,entry:serverEntry,transactionRows:serverRows,linkedTransactions:[{id:'pda-shipment',weight:20,type:'출고',stockRowId:'new-stock',price:8000,amount:160000}]};
+  const linkedTransactions=[...userTransactions.filter(row=>row.id==='pda-shipment'),...(fixtureData.linked||[])];
+  const result={ok:true,productionId:serverEntry.id,remainingStockRowId:remaining.stockRowId,splitStockRowId:first.stockRowId,entry:serverEntry,transactionRows:serverRows,linkedTransactions};
   requestResults[body.p_request_id]=structuredClone(result);return structuredClone(result);
 }
 async function sbRpc(name,body){
@@ -50,6 +65,8 @@ async function sbRpc(name,body){
 }
 `;
 (async()=>{
+  const [source,splitCss,mainCss]=await assets(process.argv[2]);
+  new vm.Script(source);
   const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="ko"><meta charset="utf-8"><body><main><h1>생산일보</h1><div id="saved-production"></div></main><section id="p-stock" class="active"></section></body></html>')});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
@@ -61,17 +78,17 @@ async function sbRpc(name,body){
     await page.route('https://**/*',route=>route.abort());
     async function reset(){
       await page.goto(origin);
-      await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-      await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/label-stock-split.css'),'utf8')});
+      await page.addStyleTag({content:mainCss});
+      await page.addStyleTag({content:splitCss});
       await page.addScriptTag({content:setup});await page.addScriptTag({content:source});
       await page.evaluate(()=>document.getElementById('saved-production').innerHTML=DBMTLabelStockSplit.buttonHtml(userProdEntries[0],userProdEntries[0].outputs[0]));
     }
     const label=i=>page.locator('input[data-label-id="label'+i+'"]');
-    async function open(){await page.locator('.label-split-open').click();await page.waitForFunction(()=>document.querySelectorAll('#label-split-labels input').length===5)}
+    async function open(count=5){await page.locator('.label-split-open').click();await page.waitForFunction(n=>document.querySelectorAll('#label-split-labels input').length===n,count)}
     const splitCalls=()=>page.evaluate(()=>rpcCalls.filter(call=>call.name==='dbmt_erp_split_label_stock'));
 
     await reset();await open();
-    assert.equal(await page.locator('.label-split-pda-state').allTextContents().then(v=>v.join(',')),'출고,재고');
+    assert.deepEqual(await page.locator('.label-split-pda-state').allTextContents(),['미사용','재고','미사용','미사용','미사용']);
     assert.equal(await page.locator('#label-split-save').isDisabled(),true);
     assert.equal(await page.locator('#label-split-remaining-weight').innerText(),'100.00 KG');
     assert.equal(await page.locator('#label-split-remaining-boxes').innerText(),'5 박스');
@@ -92,11 +109,100 @@ async function sbRpc(name,body){
     assert.deepEqual(saved.entry.outputs.map(row=>[row.qty,row.boxCount]),[[60,3],[40,2]]);
     assert.equal(saved.entry.inputs[0].qty,100);assert.equal(saved.transactions.filter(row=>row._prodId==='fixture-production').length,2);
     assert.ok(saved.transactions.some(row=>row.id==='legacy-untouched'));assert.ok(!saved.transactions.some(row=>row.id==='original-posting'));
-    assert.equal(saved.transactions.find(row=>row.id==='pda-shipment').stockRowId,'new-stock');
-    assert.equal(saved.transactions.filter(row=>row.id==='pda-shipment').length,1,'Relink, never duplicate an existing shipment');
+    assert.equal(saved.transactions.find(row=>row.id==='pda-shipment').stockRowId,'fixture-stock');
+    assert.equal(saved.transactions.filter(row=>row.id==='pda-shipment').length,1,'Preserve existing shipments without duplication');
     assert.equal(saved.transactions.find(row=>row.id==='pda-shipment').amount,160000);
     assert.equal(saved.productionWritePending,0);assert.ok(saved.rendered&&saved.renderedTransactions&&saved.renderedStock);
     assert.equal((await splitCalls()).length,1);
+
+    // A mixed 19-box report: two shipped and two weight-split originals stay on the source.
+    await reset();
+    const original=await page.evaluate(()=>{
+      const weights=[...Array(10).fill(3),...Array(6).fill(6),2.22,20,20];
+      fixtureData.labels=weights.map((weight,i)=>{
+        const pdaState=i===11||i===14?'shipped':i>=17?'split':null;
+        const batchId=i<10?'A':i<16?'B':i===16?'C':'D';
+        return {id:'label'+i,code:'QA-BOX-'+i,weight,pdaState,selectable:!pdaState,
+          lockReason:pdaState==='split'?'분할완료':pdaState?'출고':'',batchId,printedAt:'2026-12-29T00:'+({A:'01',B:'08',C:'13',D:'14'})[batchId]+':00Z'};
+      });
+      Object.assign(fixtureData,{totalWeight:108.22,boxCount:19});
+      Object.assign(fixtureData.row,{qty:108.22,boxCount:19,amount:541100});
+      serverEntry.outputs=[fixtureData.row];
+      Object.assign(userTransactions[1],{weight:6,boxCount:1,amount:48000,_pdaLabelId:'label11'});
+      fixtureData.linked=[
+        {...userTransactions[1],id:'second-shipment',_pdaLabelId:'label14'},
+        ...[17,18].map(i=>({id:'adjust-'+i,type:'재고조정',weight:0,boxCount:1,stockRowId:'fixture-stock',_labelWeightSplitId:'cut-'+i}))
+      ];
+      userTransactions.push(fixtureData.linked[1]); // one adjustment cached, one only known to the server
+      return {labels:fixtureData.labels,shipment:userTransactions[1]};
+    });
+    await open(19);
+    assert.match(await page.locator('#label-split-context').innerText(),/108.22 KG \/ 19 박스 · 선택 가능 56.22 KG \/ 15 박스/);
+    for(const i of [11,14,17,18]){
+      assert.ok(await label(i).isDisabled());
+      const row=page.locator('tr[data-label-row="label'+i+'"]');
+      assert.equal(await row.locator('.label-split-pda-state').innerText(),i<17?'출고':'분할완료');
+      await row.locator('code').click();assert.equal(await label(i).isChecked(),false);
+    }
+    const batch=id=>page.locator('button[data-batch-id="'+id+'"]');
+    assert.ok(await batch('D').isDisabled());
+    assert.match(await batch('B').innerText(),/4\/6박스 가능/);
+    await batch('B').click();
+    assert.equal(await page.locator('#label-split-selected-weight').innerText(),'24.00 KG');
+    assert.ok(await page.locator('#label-split-select-all').evaluate(input=>input.indeterminate));
+    await batch('B').click();
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'0 박스');
+    await page.locator('#label-split-select-all').check();
+    assert.equal(await page.locator('#label-split-labels input:checked:disabled').count(),0);
+    assert.equal(await page.locator('#label-split-selected-weight').innerText(),'56.22 KG');
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'15 박스');
+    assert.equal(await page.locator('#label-split-remaining-weight').innerText(),'52.00 KG');
+    assert.equal(await page.locator('#label-split-remaining-boxes').innerText(),'4 박스');
+    assert.equal(await page.locator('#label-split-save').isDisabled(),false);
+    await page.screenshot({path:path.join(artifacts,'mixed.png'),fullPage:true});
+    await page.locator('#label-split-save').click();
+    await page.waitForFunction(()=>!document.getElementById('label-split-dialog').open);
+    assert.deepEqual((await splitCalls())[0].body.p_label_ids,original.labels.filter(row=>row.selectable).map(row=>row.id).sort());
+    assert.deepEqual(await page.evaluate(()=>userProdEntries[0].outputs.map(row=>[row.qty,row.boxCount])),[[52,4],[56.22,15]]);
+    assert.deepEqual(await page.evaluate(()=>transactions.filter(row=>row.id==='pda-shipment')),[original.shipment]);
+    assert.deepEqual(await page.evaluate(()=>userTransactions.filter(row=>row._labelWeightSplitId).map(row=>row.id).sort()),['adjust-17','adjust-18']);
+    assert.deepEqual(await page.evaluate(()=>userTransactions.reduce(([kg,boxes],row)=>{
+      const direction=row.type==='출고'?-1:1;
+      return [kg+direction*row.weight,boxes+direction*row.boxCount];
+    },[0,0])),[96.22,19]);
+
+    // Refresh drops locked selections while retaining eligible ones, including in mixed batches.
+    await reset();await open();await page.locator('#label-split-select-all').check();
+    await page.evaluate(()=>{
+      Object.assign(fixtureData.labels[0],{selectable:false,pdaState:'split',lockReason:'합치기완료'});
+      Object.assign(fixtureData.labels[1],{selectable:false,pdaState:'in_stock',lockReason:'사용 이력'});
+      Object.assign(fixtureData.labels[2],{selectable:false,pdaState:'work_input',lockReason:'작업 투입'});
+      Object.assign(fixtureData.labels[3],{selectable:false,pdaState:'shipped',lockReason:'출고'});
+      return DBMTLabelStockSplit.refresh();
+    });
+    assert.deepEqual(await page.locator('.label-split-pda-state').allTextContents(),['합치기완료','사용 이력','작업 투입','출고','미사용']);
+    assert.ok(await page.locator('#label-split-select-all').isChecked());
+    assert.ok(await batch('batchA').isDisabled());
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'1 박스');
+    assert.ok(await page.locator('#label-split-save').isEnabled());
+    await page.evaluate(()=>{Object.assign(fixtureData.labels[4],{selectable:false,pdaState:'split',lockReason:'분할완료'});return DBMTLabelStockSplit.refresh()});
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'0 박스');
+    assert.ok(await page.locator('#label-split-select-all').isDisabled());
+    assert.ok(await page.locator('#label-split-save').isDisabled());
+    assert.equal((await splitCalls()).length,0);
+
+    // Before a server update only labels with no PDA package are known to be unused.
+    await reset();await page.evaluate(()=>{
+      fixtureData.labels.forEach(row=>{delete row.selectable;delete row.lockReason});
+      fixtureData.labels[2].pdaState='split';
+      fixtureData.labels[3].pdaState='shipped';
+      fixtureData.labels[4].pdaState='work_input';
+    });
+    await open();await page.locator('#label-split-select-all').check();
+    assert.equal(await page.locator('#label-split-labels input:checked').count(),1);
+    assert.ok(await label(0).isChecked());
+    assert.equal(await page.locator('#label-split-labels input:disabled').count(),4);
+    assert.equal(await page.locator('tr[data-label-row="label2"] .label-split-pda-state').innerText(),'분할완료');
 
     // Unknown result: freeze selection; reopen and retry the exact UUID/selection safely.
     await reset();await open();await page.locator('button[data-batch-id="batchA"]').click();
@@ -197,7 +303,7 @@ async function sbRpc(name,body){
     }
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(artifacts,'mobile.png'),fullPage:true});
     assert.deepEqual(errors,[]);
-    console.log('PASS: actual split dialog, per-label/batch/all selection, 40KG/2 + 60KG/3 totals, refresh/local stock postings, unknown UUID retry/reopen, cancelled receipt cleanup, stale reload, save/refresh failures, duplicate/close locks, load/auth races, editors/permissions and escaped responsive long lists');
+    console.log('PASS: '+(process.argv[2]?'Pages':'local')+' split dialog, locked labels, mixed batch/all selection, 56.22KG/15 + 52KG/4 totals, refresh/local stock postings, unknown UUID retry/reopen, cancelled receipt cleanup, stale reload, save/refresh failures, duplicate/close locks, load/auth races, editors/permissions and escaped responsive long lists');
     console.log('Artifacts: '+artifacts);
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1});

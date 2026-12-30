@@ -22,12 +22,25 @@ def module(filename):
 
 
 def check(conn, completed):
-    f = module('check-pda-product-cancellations-db.py')['fixture'](conn, completed=completed)
+    archived_logs = conn.execute("select to_regclass('label_print_private.outer_print_logs') is not null").fetchone()[0]
+    if archived_logs:
+        f = module('check-pda-product-transfer-db.py')['product_fixture'](conn)
+        if completed:
+            f['complete']()
+        shipment = f['commit']('outbound', [0, 1, 2])
+        f['ids'] = [item['transactionId'] for item in shipment['items']]
+    else:
+        f = module('check-pda-product-cancellations-db.py')['fixture'](conn, completed=completed)
     rpc, token, logs, lookup = [f[k] for k in ['rpc', 'token', 'logs', 'lookup']]
     pid = f['complete']()['productionId']
     original = conn.execute('select raw from public.production_entries where id=%s', (pid,)).fetchone()[0]
     source = original['outputs'][0]['stockRowId']
-    snapshots = conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0]
+    def print_history():
+        if archived_logs:
+            return conn.execute("select to_jsonb(t) from label_print_private.outer_print_logs t where work_order_id=%s order by id", (f['order']['id'],)).fetchall()
+        return conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0]
+
+    snapshots = print_history()
     inputs = conn.execute("select jsonb_agg(to_jsonb(t) order by id) from public.transactions t where prod_id=%s and type='사용'", (pid,)).fetchone()[0]
 
     def get(row=source):
@@ -38,8 +51,25 @@ def check(conn, completed):
                    version or get(row)['version'], request or uuid.uuid4())
 
     initial = get()
-    assert initial['canSplit'], initial['reason']
     assert all(l['pdaState'] == 'shipped' for l in initial['labels'])
+    if 'selectable' in initial['labels'][0]:
+        # The unused-only policy supersedes the original shipment relocation rule.
+        assert not initial['canSplit'] and initial['reason']
+        assert all(not label['selectable'] and label['lockReason'] for label in initial['labels'])
+        f['reject'](lambda: split([0, 1]))
+        assert f['cancel']([f['ids'][0]])['ok']
+        f['commit']('inbound', [1], location='물류창고')
+        # Cancellation leaves a ship event. A return also has an independent receipt.
+        assert not get()['canSplit']
+        for indices in ([0], [1], [2], [0, 1]):
+            f['reject'](lambda: split(indices))
+        assert lookup(0)['stockRowId'] == lookup(2)['stockRowId'] == source
+        assert lookup(1)['stockRowId'] != source
+        assert conn.execute('select raw from public.production_entries where id=%s', (pid,)).fetchone()[0] == original
+        assert print_history() == snapshots
+        print('PASS:', 'completed' if completed else 'provisional', 'shipments, cancellations and returns retain stock sources')
+        return
+    assert initial['canSplit'], initial['reason']
     with conn.transaction(force_rollback=True):
         moved = split([0, 1])
         new_source = moved['splitStockRowId']
@@ -82,7 +112,7 @@ def check(conn, completed):
     f['reject'](lambda: rpc('dbmt_pda_commit', token, uuid.uuid4(), 'outbound', '가공장', f['partner'], '2026-11-11', [old_scan], 'QA'), '다른 작업자')
     assert conn.execute("select id,price,amount,trader from public.transactions where raw->>'_pdaLabelId'=any(%s) and type='출고' order by id", ([l['id'] for l in logs],)).fetchall() == sales
     assert conn.execute("select jsonb_agg(to_jsonb(t) order by id) from public.transactions t where prod_id=%s and type='사용'", (pid,)).fetchone()[0] == inputs
-    assert conn.execute("select payload from public.app_data where key='labelPrintLogs'").fetchone()[0] == snapshots
+    assert print_history() == snapshots
     assert conn.execute('select count(*) from label_stock_private.pda_split_context').fetchone()[0] == 0
 
     # Cost edits retain the distinct new source, including sales that predate completion.

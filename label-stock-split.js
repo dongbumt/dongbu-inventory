@@ -10,6 +10,17 @@
   const sum=rows=>Math.round(rows.reduce((total,row)=>total+Number(row.weight),0)*100)/100;
   const attemptKey=()=>JSON.stringify([state.token,state.productionId,state.stockRowId]);
   const labels=()=>state.data?.labels||[];
+  function selectable(row){
+    if(row.lockReason || (row.pdaState && row.pdaState!=='in_stock'))return false;
+    // Legacy responses lack a usage-history check for packages currently back in stock.
+    return row.selectable===true || (row.selectable===undefined && !row.pdaState);
+  }
+  function labelStatus(row){
+    if(row.pdaState==='shipped')return '출고';
+    if(row.pdaState==='split')return row.lockReason==='합치기완료'?'합치기완료':'분할완료';
+    if(!selectable(row))return row.lockReason || (row.pdaState==='work_input'?'작업 투입':'선택 제한');
+    return row.pdaState==='in_stock'?'재고':'미사용';
+  }
   const busyEditing=()=>Boolean(typeof _editProdId!=='undefined' && _editProdId || typeof productionWritePending!=='undefined' && productionWritePending);
   const current=(generation,session)=>state.generation===generation && state.token===session && token()===session && can();
   async function request(name,payload){
@@ -32,40 +43,71 @@
     const groups=new Map();
     labels().forEach(row=>{
       const id=String(row.batchId || row.printedAt || row.id);
-      if(!groups.has(id))groups.set(id,[]);
-      groups.get(id).push(row);
+      if(!groups.has(id))groups.set(id,{printedAt:row.printedAt,total:0,ids:[]});
+      const group=groups.get(id);
+      group.total++;
+      if(selectable(row))group.ids.push(row.id);
     });
     return groups;
   }
   function syncControls(){
     const rows=labels(),count=state.selected.size;
+    const available=new Set(rows.filter(selectable).map(row=>row.id));
     const locked=state.loading || state.saving || state.saved || Boolean(state.attempt?.unknown) || !state.data?.canSplit || !can();
-    el('labels').querySelectorAll('input').forEach(input=>{input.disabled=locked;input.checked=state.selected.has(input.dataset.labelId);input.closest('tr').classList.toggle('is-selected',input.checked);});
-    el('select-all').disabled=locked || !rows.length;
-    el('select-all').checked=Boolean(rows.length && count===rows.length);
-    el('select-all').indeterminate=count>0 && count<rows.length;
+    el('labels').querySelectorAll('input').forEach(input=>{
+      const id=input.dataset.labelId;
+      input.disabled=locked || !available.has(id);
+      input.checked=state.selected.has(id);
+      input.closest('tr').classList.toggle('is-selected',input.checked);
+    });
+    el('select-all').disabled=locked || !available.size;
+    el('select-all').checked=Boolean(available.size && count===available.size);
+    el('select-all').indeterminate=count>0 && count<available.size;
     const groups=batches();
     el('batches').querySelectorAll('button').forEach(button=>{
-      button.disabled=locked;
-      button.classList.toggle('is-selected',(groups.get(button.dataset.batchId)||[]).every(row=>state.selected.has(row.id)));
+      const ids=groups.get(button.dataset.batchId).ids;
+      button.disabled=locked || !ids.length;
+      button.classList.toggle('is-selected',ids.length>0 && ids.every(id=>state.selected.has(id)));
     });
-    const chosen=rows.filter(row=>state.selected.has(row.id)),remaining=rows.filter(row=>!state.selected.has(row.id));
+    const chosen=[],remaining=[];
+    for(const row of rows){
+      if(available.has(row.id) && state.selected.has(row.id))chosen.push(row);
+      else remaining.push(row);
+    }
     el('selected-weight').textContent=kg(sum(chosen));el('selected-boxes').textContent=`${chosen.length} 박스`;
     el('remaining-weight').textContent=kg(sum(remaining));el('remaining-boxes').textContent=`${remaining.length} 박스`;
-    el('save').disabled=state.loading || state.saving || state.saved || !can() || !state.data?.canSplit || !count || count===rows.length || sum(chosen)<=0 || sum(remaining)<=0;
+    el('save').disabled=state.loading || state.saving || state.saved || !can() || !state.data?.canSplit || !count || count!==chosen.length || !remaining.length || sum(chosen)<=0 || sum(remaining)<=0;
     el('save').textContent=state.saving?'분할 저장 중…':state.attempt?.unknown?'저장 결과 확인 · 다시 시도':'분할 저장';
     el('refresh').disabled=state.loading || state.saving || Boolean(state.attempt?.unknown);
     el('refresh').textContent=state.saved?'최신 내역 다시 불러오기':'최신 라벨 불러오기';
     el('close').disabled=state.saving;
     el('dismiss').disabled=state.saving;
-    el('hint').textContent=state.attempt?.unknown?'저장 결과를 확인하지 못했습니다. 같은 선택으로 다시 시도하면 중복 분할 없이 결과를 확인합니다.':!state.data?.canSplit && state.data?.reason?state.data.reason:count===rows.length && rows.length?'전체 라벨을 선택하면 분할할 수 없습니다. 남길 라벨을 1장 이상 제외하세요.':'분리할 라벨을 선택하세요. 각 라벨은 1박스이며, 선택한 중량과 박스수만 새 생산품 행으로 나뉩니다.';
+    let hint='분리할 라벨을 선택하세요. 각 라벨은 1박스이며, 선택한 중량과 박스수만 새 생산품 행으로 나뉩니다.';
+    if(state.attempt?.unknown)hint='저장 결과를 확인하지 못했습니다. 같은 선택으로 다시 시도하면 중복 분할 없이 결과를 확인합니다.';
+    else if(!state.data?.canSplit)hint='';
+    else if(!available.size)hint='분리할 수 있는 미사용 라벨이 없습니다.';
+    else if(count===rows.length)hint='전체 라벨을 선택하면 분할할 수 없습니다. 남길 라벨을 1장 이상 제외하세요.';
+    else if(available.size<rows.length)hint=`선택한 미사용 라벨만 분리합니다. 선택할 수 없는 라벨 ${rows.length-available.size}장은 기존 생산품에 남습니다.`;
+    el('hint').textContent=hint;
+  }
+  function labelHtml(row){
+    const status=labelStatus(row);
+    return `<tr data-label-row="${esc(row.id)}" class="${selectable(row)?'':'is-locked'}">
+      <td><input type="checkbox" data-label-id="${esc(row.id)}" aria-label="${esc(row.code)} ${esc(status)} 라벨 선택"></td>
+      <td><code>${esc(row.code)}</code></td><td>${esc(dateText(row.printedAt))}</td>
+      <td><span class="label-split-pda-state">${esc(status)}</span></td><td>${kg(row.weight)}</td></tr>`;
   }
   function render(){
     el('product').textContent=state.data?.product || state.data?.row?.product || '생산품 라벨을 불러오는 중…';
     const row=state.data?.row;
     el('context').textContent=row?`${row.origin||''}${row.lot?' · LOT '+row.lot:''} · 전체 ${kg(sum(labels()))} / ${labels().length} 박스`:'';
-    el('labels').innerHTML=labels().length?labels().map(row=>`<tr data-label-row="${esc(row.id)}"><td><input type="checkbox" data-label-id="${esc(row.id)}" aria-label="${esc(row.code)} 라벨 선택"></td><td><code>${esc(row.code)}</code>${row.pdaState?`<small class="label-split-pda-state">${row.pdaState==='shipped'?'출고':'재고'}</small>`:''}</td><td>${esc(dateText(row.printedAt))}</td><td>${kg(row.weight)}</td></tr>`).join(''):`<tr><td colspan="4" class="label-split-empty">${state.loading?'출력 라벨을 불러오는 중입니다.':'분할할 수 있는 라벨이 없습니다.'}</td></tr>`;
-    el('batches').innerHTML=[...batches()].map(([id,rows])=>`<button type="button" class="btn btn-secondary btn-sm" data-batch-id="${esc(id)}" title="이 출력 묶음 전체 선택 또는 해제">${esc(dateText(rows[0].printedAt))} · ${rows.length}박스</button>`).join('');
+    const eligible=labels().filter(selectable);
+    if(state.data?.canSplit && eligible.length<labels().length)el('context').textContent+=` · 선택 가능 ${kg(sum(eligible))} / ${eligible.length} 박스`;
+    el('labels').innerHTML=labels().length?labels().map(labelHtml).join(''):`<tr><td colspan="5" class="label-split-empty">${state.loading?'출력 라벨을 불러오는 중입니다.':'분할할 수 있는 라벨이 없습니다.'}</td></tr>`;
+    el('batches').innerHTML=[...batches()].map(([id,{printedAt,total,ids}])=>{
+      const text=ids.length===total || !state.data.canSplit?`${total}박스`:`${ids.length}/${total}박스 가능`;
+      return `<button type="button" class="btn btn-secondary btn-sm" data-batch-id="${esc(id)}" title="이 출력 묶음의 미사용 라벨 선택 또는 해제">${esc(dateText(printedAt))} · ${text}</button>`;
+    }).join('');
     syncControls();
   }
   function close(force=false){
@@ -100,7 +142,7 @@
         if(!row.id || seen.has(row.id) || !Number.isFinite(Number(row.weight)) || !(Number(row.weight)>0))throw new Error('라벨 중량 또는 연결 정보를 확인할 수 없습니다.');
         seen.add(row.id);
       }
-      state.data=data;state.selected=new Set(data.labels.filter(row=>prior.has(row.id)).map(row=>row.id));
+      state.data=data;state.selected=new Set(data.labels.filter(row=>data.canSplit && selectable(row) && prior.has(row.id)).map(row=>row.id));
       if(!data.canSplit)message(data.reason||'이 생산품은 현재 분할할 수 없습니다.',true);
     }catch(error){if(current(generation,session))message(error.message||String(error),true);}
     finally{if(current(generation,session)){state.loading=false;render();}}
@@ -182,12 +224,12 @@
     }
   }
   const dialog=document.createElement('dialog');dialog.id='label-split-dialog';dialog.setAttribute('aria-labelledby','label-split-title');
-  dialog.innerHTML=`<div class="label-split-layout"><header class="label-split-header"><div class="label-split-header-row"><h2 id="label-split-title">출력 라벨로 생산품 분할</h2><button type="button" class="btn btn-secondary btn-sm" id="label-split-dismiss" aria-label="라벨 분할 닫기">×</button></div><p id="label-split-product"></p><p id="label-split-context"></p></header><section class="label-split-workspace"><div class="label-split-toolbar"><label><input type="checkbox" id="label-split-select-all">전체 선택</label><span>출력 묶음 선택</span><div id="label-split-batches"></div></div><div class="label-split-table-wrap"><table class="label-split-table"><thead><tr><th>선택</th><th>바코드</th><th>출력일시</th><th>중량</th></tr></thead><tbody id="label-split-labels"></tbody></table></div><div class="label-split-summary" aria-live="polite"><article><h3>분리할 생산품</h3><strong id="label-split-selected-weight">0.00 KG</strong><span id="label-split-selected-boxes">0 박스</span></article><article><h3>남는 생산품</h3><strong id="label-split-remaining-weight">0.00 KG</strong><span id="label-split-remaining-boxes">0 박스</span></article></div><p id="label-split-hint"></p><p id="label-split-message" role="status" aria-live="polite"></p></section><footer class="label-split-footer"><button type="button" class="btn btn-secondary" id="label-split-refresh">최신 라벨 불러오기</button><button type="button" class="btn btn-secondary" id="label-split-close">닫기</button><button type="button" class="btn btn-primary" id="label-split-save">분할 저장</button></footer></div>`;
+  dialog.innerHTML=`<div class="label-split-layout"><header class="label-split-header"><div class="label-split-header-row"><h2 id="label-split-title">출력 라벨로 생산품 분할</h2><button type="button" class="btn btn-secondary btn-sm" id="label-split-dismiss" aria-label="라벨 분할 닫기">×</button></div><p id="label-split-product"></p><p id="label-split-context"></p></header><section class="label-split-workspace"><div class="label-split-toolbar"><label><input type="checkbox" id="label-split-select-all">미사용 전체 선택</label><span>출력 묶음 선택</span><div id="label-split-batches"></div></div><div class="label-split-table-wrap"><table class="label-split-table"><thead><tr><th>선택</th><th>바코드</th><th>출력일시</th><th>상태</th><th>중량</th></tr></thead><tbody id="label-split-labels"></tbody></table></div><div class="label-split-summary" aria-live="polite"><article><h3>분리할 생산품</h3><strong id="label-split-selected-weight">0.00 KG</strong><span id="label-split-selected-boxes">0 박스</span></article><article><h3>남는 생산품</h3><strong id="label-split-remaining-weight">0.00 KG</strong><span id="label-split-remaining-boxes">0 박스</span></article></div><p id="label-split-hint"></p><p id="label-split-message" role="status" aria-live="polite"></p></section><footer class="label-split-footer"><button type="button" class="btn btn-secondary" id="label-split-refresh">최신 라벨 불러오기</button><button type="button" class="btn btn-secondary" id="label-split-close">닫기</button><button type="button" class="btn btn-primary" id="label-split-save">분할 저장</button></footer></div>`;
   document.body.append(dialog);
   el('labels').addEventListener('change',event=>{const input=event.target.closest('input[data-label-id]');if(!input || input.disabled)return;input.checked?state.selected.add(input.dataset.labelId):state.selected.delete(input.dataset.labelId);state.attempt=null;syncControls();});
   el('labels').addEventListener('click',event=>{if(event.target.closest('input'))return;const input=event.target.closest('tr')?.querySelector('input');if(input && !input.disabled){input.click();}});
-  el('select-all').addEventListener('change',event=>{if(event.target.disabled)return;state.selected=event.target.checked?new Set(labels().map(row=>row.id)):new Set();state.attempt=null;syncControls();});
-  el('batches').addEventListener('click',event=>{const button=event.target.closest('button[data-batch-id]');if(!button || button.disabled)return;const rows=batches().get(button.dataset.batchId)||[],all=rows.every(row=>state.selected.has(row.id));rows.forEach(row=>all?state.selected.delete(row.id):state.selected.add(row.id));state.attempt=null;syncControls();});
+  el('select-all').addEventListener('change',event=>{if(event.target.disabled)return;state.selected=event.target.checked?new Set(labels().filter(selectable).map(row=>row.id)):new Set();state.attempt=null;syncControls();});
+  el('batches').addEventListener('click',event=>{const button=event.target.closest('button[data-batch-id]');if(!button || button.disabled)return;const ids=batches().get(button.dataset.batchId).ids,all=ids.every(id=>state.selected.has(id));ids.forEach(id=>all?state.selected.delete(id):state.selected.add(id));state.attempt=null;syncControls();});
   el('save').addEventListener('click',save);el('refresh').addEventListener('click',refresh);el('close').addEventListener('click',()=>close());el('dismiss').addEventListener('click',()=>close());
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   document.addEventListener('click',event=>{const button=event.target.closest('.label-split-open');if(button && !button.disabled)open(button.dataset.productionId,button.dataset.stockRowId);});
