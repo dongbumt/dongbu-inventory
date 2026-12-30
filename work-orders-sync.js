@@ -86,6 +86,8 @@
   }
   function refresh(force=false){
     if(!running||!allowed()||busy) return Promise.resolve(false);
+    // A poll started before a committed correction may still have the old prices.
+    if(force && read){epoch++;cancelRead();}
     if(read) return read.promise;
     clearTimeout(timer);
     const token=getSupabasePassword(),requestEpoch=epoch;

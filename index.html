@@ -6929,6 +6929,10 @@ async function prepareManualSplitOutbound(rows){
 
 async function supabaseSaveTransactionRows(rows, deletedIds, options={}){
   const upsertRows = normalizeRowsForUpsert(rows, 'tx');
+  // Request-only flag. Never add it to the user's ledger, cached rows or later edits.
+  if(options.recalculateReceiptCost){
+    for(const row of upsertRows) if(row.type==='입고') row._recalculateReceiptCost=true;
+  }
   const deleteIds = asArray(deletedIds).map(id => String(id)).filter(Boolean);
   if(options.serverMode === 'import'){
     const token = personalServerWriteToken('import', 'create');
@@ -7045,13 +7049,43 @@ async function saveBulkTransactionDate(expectedRows, newDate){
   }
 }
 
+async function refreshReceiptCosts(counts,token,stockFilters){
+  const current=()=>token && token===globalThis.DBMTAuth?.getSessionToken() && DBMTAuth.can('transactions','view');
+  if(!current()) return '';
+  // The write has committed. A delayed read must never make the caller undo it.
+  const summary=[[counts.orders,'작업지시','workorders'],[counts.productions,'생산일보','production'],
+    [counts.shipments,'출고 원가','transactions']].filter(([count,,menu])=>count>0 && DBMTAuth.can(menu,'view'))
+    .map(([count,name])=>name+' '+count+'건').join(' · ');
+  const message='매입단가 저장 완료'+(summary?' · '+summary+' 반영':'')+
+    (counts.unlinked>0?' · 원본 번호 없는 입고 '+counts.unlinked+'건은 원가 자동 연결 제외':'');
+  try{
+    const [inventory,orders]=await Promise.all([
+      DBMTInventorySync.check(),
+      counts.orders>0 && DBMTAuth.can('workorders','view') ? DBMTWorkOrders.refresh(true) : true
+    ]);
+    if(!current()) return '';
+    if(inventory && stockFilters && DBMTAuth.can('stock','view') && stockSearchActivated && !stockRenderTimer &&
+        JSON.stringify(stockFilters)===JSON.stringify(getStockQueryFilters())) renderStock();
+    // Profit reports normally query on tab resume. A user can switch tabs during a save.
+    const page=activePageId();
+    if(page.startsWith('p-profit-') || page==='p-daily-production' || page==='p-operating-profit'){
+      renderPageById(page,'resume');
+    }
+    if(inventory && orders) return message;
+  }catch(error){console.warn('저장 후 원가 조회 지연',error);}
+  return message+' · 화면 갱신이 지연되면 새로고침해주세요.';
+}
+
 async function saveTransactionRows(rows, deletedIds, deletedRows, options={}){
+  const token=globalThis.DBMTAuth?.getSessionToken?.();
+  const stockFilters=stockQuerySnapshot?.filters;
+  let result;
   transactionWritePending+=1;
   try{
     markLocalCoreChanged();
     if(localStorage.getItem(SUPABASE_ENABLED_KEY) === '1'){
       try{
-        await supabaseSaveTransactionRows(rows, deletedIds, options);
+        result=await supabaseSaveTransactionRows(rows, deletedIds, options);
       }catch(err){
         console.error('Supabase transaction save error:', err);
         if(err.code!=='inventory_changed')await refreshProtectedCoreAfterFailure();
@@ -7062,6 +7096,8 @@ async function saveTransactionRows(rows, deletedIds, deletedRows, options={}){
     safeLocalStorageSet('dbmt_user_transactions', JSON.stringify(userTransactions), true);
     if(localStorage.getItem(SUPABASE_ENABLED_KEY) !== '1') save();
   }finally{transactionWritePending-=1;}
+  // Inventory sync rejects reads while any ledger write is still pending.
+  if(result?.costRecalculated) return refreshReceiptCosts(result.costRecalculated,token,stockFilters);
 }
 
 async function supabaseSaveProductionRows(entry, transactionRows, deletedProdId, inventoryRevision){
@@ -10488,13 +10524,25 @@ function hideTxnTraderResults(immediate=false){
 }
 
 const transactionPricePendingIds=new Set();
-async function updateTxnPrice(id, newPriceStr){
+function submitReceiptPrice(input,id){
+  // Blur also fires change when the value was edited. Submit exactly once either way.
+  input.dataset.receiptSubmit='1';
+  input.blur();
+  delete input.dataset.receiptSubmit;
+  return updateTxnPrice(id,input.value,true);
+}
+async function updateTxnPrice(id, newPriceStr, recalculate=false){
   const newPrice = parseFloat(newPriceStr)||0;
   const summary = findPdaTransactionSummary(id);
   const ids = summary ? summary._pdaSummaryRows.map(row=>String(row.id)) : [String(id)];
   const byId = new Map(userTransactions.map(row=>[String(row.id),row]));
-  const targets = ids.map(rowId=>byId.get(rowId));
+  let targets = ids.map(rowId=>byId.get(rowId));
   if(targets.some(row=>!row)) return;
+  const receipt=targets.every(row=>row.type==='입고');
+  if(receipt && !Number.isFinite(parseTransactionUnitPrice({value:newPriceStr}))){
+    toast('입고 단가는 0 이상의 숫자로 입력하세요.');
+    renderTransactions();return;
+  }
   if(targets.some(row=>row.type==='출고')){
     const price=parseTransactionUnitPrice({value:newPriceStr});
     if(price===null || Number.isNaN(price)){
@@ -10509,15 +10557,33 @@ async function updateTxnPrice(id, newPriceStr){
     renderTransactions();
     return;
   }
-  const previous = targets.map(txn=>({price:txn.price,amount:txn.amount}));
+  let previous,notice;
   ids.forEach(rowId=>transactionPricePendingIds.add(rowId));
-  targets.forEach(txn=>{txn.price=newPrice;txn.amount=Math.round(newPrice*txn.weight);});
-  transactions = [...EXCEL_TRANSACTIONS, ...userTransactions];
-  invalidateStockMap();
   try{
-    await saveTransactionRows(targets, null, null, {action:'수정'});
+    const options={action:'수정'};
+    if(receipt && globalThis.DBMTInventorySync?.beforeSave){
+      const fingerprint=DBMTInventorySync.fingerprint;
+      const expected=targets.map(row=>fingerprint(row));
+      const revision=await DBMTInventorySync.beforeSave('receipt-price');
+      if(revision===false){renderTransactions();return;}
+      const latest=new Map(userTransactions.map(row=>[String(row.id),row]));
+      targets=ids.map(key=>latest.get(key));
+      if(targets.some((row,i)=>!row||fingerprint(row)!==expected[i]) ||
+          (summary && findPdaTransactionSummary(id)?._pdaSummaryRows.length!==ids.length)){
+        throw Error('입고 내역이 변경되었습니다. 다시 확인한 뒤 단가를 수정해주세요.');
+      }
+      options.inventoryRevision=revision;
+      options.recalculateReceiptCost=recalculate;
+    }
+    previous=targets.map(txn=>({price:txn.price,amount:txn.amount}));
+    targets.forEach(txn=>{
+      if(receipt && recalculate && parseTransactionUnitPrice({value:txn.price})===newPrice && txn.amount!=null)return;
+      txn.price=newPrice;txn.amount=Math.round(newPrice*txn.weight);
+    });
+    transactions = [...EXCEL_TRANSACTIONS, ...userTransactions];
+    notice=await saveTransactionRows(targets, null, null, options);
   }catch(err){
-    targets.forEach((txn,index)=>{if(userTransactions.includes(txn)) Object.assign(txn,previous[index]);});
+    if(previous)targets.forEach((txn,index)=>{if(userTransactions.includes(txn)) Object.assign(txn,previous[index]);});
     transactions = [...EXCEL_TRANSACTIONS, ...userTransactions];
     invalidateStockMap();renderTransactions();renderPdaTransactionDetails();
     toast(String(err?.message || err || '단가 수정에 실패했습니다.'));
@@ -10537,7 +10603,7 @@ async function updateTxnPrice(id, newPriceStr){
     initInvoiceDates();
     loadInvoiceByDate();
   }
-  toast('단가 수정 완료 — 거래명세서에 즉시 반영됩니다.', 2500);
+  toast(notice || '단가 수정 완료 — 거래명세서에 즉시 반영됩니다.', notice ? 4500 : 2500);
 }
 function autoFillTxnPrice(){
   if(typeof pdaRawReceiptEditRows!=='undefined'&&pdaRawReceiptEditRows.length){updateTxnAmtPreview();return;}
@@ -10872,7 +10938,7 @@ async function addTransaction(){
   if(outButton?.disabled) return;
   if(outButton) outButton.disabled = true;
   if(outCard) outCard.inert = true;
-  let optimistic = [];
+  let optimistic = [],costNotice;
   try{
     if(rawCreate){
       const balances=await bulkOutboundRawAvailability([selectedStock],date);
@@ -10896,7 +10962,7 @@ async function addTransaction(){
     optimistic=[savedTxn];
     transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
     _stockMapCache=null;
-    await saveTransactionRows(savedTxn, null, null, {action: wasEditTxn ? '수정' : '저장',inventoryRevision});
+    costNotice=await saveTransactionRows(savedTxn, null, null, {action: wasEditTxn ? '수정' : '저장',inventoryRevision});
   }catch(err){
     if(optimistic.length){
       const failed=new Set(optimistic);
@@ -10916,7 +10982,7 @@ async function addTransaction(){
   showTransactionSaveStatus(wasEditTxn
     ? `수정 저장 완료 — ${savedProduct || '거래내역'} 항목이 반영됐고 입력칸을 초기화했습니다.`
     : `거래내역 추가 완료 — ${savedProduct || '신규 항목'} 항목이 저장됐고 입력칸을 초기화했습니다.`);
-  toast(wasEditTxn ? '거래내역 수정 완료!' : '거래내역 추가 완료!');
+  toast(costNotice || (wasEditTxn ? '거래내역 수정 완료!' : '거래내역 추가 완료!'),costNotice?4500:2500);
 }
 
 function showTransactionSaveStatus(message, isError=false){
@@ -11000,12 +11066,12 @@ async function savePdaRawReceiptFromForm(receipt,inventoryRevision){
   const button=document.getElementById('t-add-btn'),editingId=_editTxnId;
   ids.forEach(id=>transactionPricePendingIds.add(id));if(button)button.disabled=true;
   try{
-    await saveTransactionRows(grouped?rows:rows[0],null,null,{action:'수정',inventoryRevision});
+    const costNotice=await saveTransactionRows(grouped?rows:rows[0],null,null,{action:'수정',inventoryRevision});
     if(_editTxnId===editingId)clearTransactionForm({resetType:true});
     renderTransactions();updateOutProductList();
     if(typeof renderPdaTransactionDetails==='function')renderPdaTransactionDetails();
     showTransactionSaveStatus(`입고 수정 완료 — ${date} · ${snapshots[0].product} · 이력번호 ${lot} · ${weight.toFixed(2)}KG · ${price.toLocaleString()}원/KG`);
-    toast('PDA 입고 수정 완료');
+    toast(costNotice || 'PDA 입고 수정 완료',costNotice?4500:2500);
   }catch(error){
     showTransactionSaveStatus(`거래내역 저장 실패 — ${String(error?.message||error)}`,true);
     toast(String(error?.message||error));
@@ -12464,7 +12530,10 @@ function renderTransactions(){
     <td class="txn-col-price">
       ${pendingCost ? '미확정' : t._isUser
         ? ((isStockAdjust || isStockMove || isBoxBaseline || t._receiptUseRows) ? (price?price.toLocaleString():'-') : `<input type="number" value="${price}"
-             onchange="updateTxnPrice(${jsArg(t.id)}, this.value)" ${isPdaSummary?`title="${t.boxCount}박스 단가 일괄 수정" ${typeof DBMTAuth==='object'&&!DBMTAuth.can('transactions','update')?'disabled':''}`:''}
+             onchange="if(!this.dataset.receiptSubmit) updateTxnPrice(${jsArg(t.id)}, this.value)"
+             ${t.type==='입고'?`onkeydown="if(event.key==='Enter'&&!event.isComposing&&!event.repeat){event.preventDefault();submitReceiptPrice(this,${jsArg(t.id)})}"
+               title="${isPdaSummary?t.boxCount+'박스 단가 일괄 수정 · ':''}Enter를 누르면 같은 단가로도 연결 원가를 다시 계산합니다."`:isPdaSummary?`title="${t.boxCount}박스 단가 일괄 수정"`:''}
+             ${(isPdaSummary || t.type==='입고') && typeof DBMTAuth==='object'&&!DBMTAuth.can('transactions','update')?'disabled':''}
              class="txn-list-price-input">`)
         : (price?price.toLocaleString():'-')}
     </td>
@@ -25600,7 +25669,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="production-output-note.js?v=20261220prodnote2"></script>
 <script src="label-stock-split.js?v=20261230unused1"></script>
 <script src="welstory-notes.js?v=20261214shared1"></script>
-<script src="work-orders-sync.js?v=20261228append1"></script>
+<script src="work-orders-sync.js?v=20261230receiptcost1"></script>
 <script src="work-order-box-dialog.js?v=20261228append1"></script>
 <script src="work-order-boxes.js?v=20261228append1"></script>
 <script src="product-catalog-sync.js?v=20261217opt1"></script>
