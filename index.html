@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <link rel="icon" type="image/x-icon" href="assets/company-erp.ico">
+<script src="leave-ledger.js?v=20261230a"></script>
+<link rel="stylesheet" href="styles/leave-pay.css?v=20261230a">
 <script src="stock-locations.js?v=20261201"></script>
 <script src="stock-ledger.js?v=20261230movenote1"></script>
 <script src="ledger-model.js?v=20261223merge1"></script>
@@ -273,7 +275,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       </div>
       <div>
         <label>미사용 연차수당 (자동)</label>
-        <input type="number" id="rs-leavepay" min="0" step="1" oninput="markSettlementManual(this)">
+        <input type="number" id="rs-leavepay" readonly>
       </div>
     </div>
     <div class="em-row">
@@ -2871,6 +2873,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       </div>
       <div class="form-group" style="max-width:150px;"><label>보건증 만료일</label><input id="emp-health" type="date"></div>
       <div class="form-group" style="max-width:160px;"><label>월 급여 (원)</label><input id="emp-salary" type="number" min="0" step="10000" placeholder="3500000"></div>
+      <div class="form-group" style="max-width:150px"><label>통상시급 (원)</label><input type="number" id="emp-hourly" step="any" min="0" placeholder="미등록"></div>
+      <div class="form-group" style="max-width:125px"><label>1일 소정시간</label><input type="number" id="emp-hours" step="any" value="8" min="0" max="8"></div>
+      <div class="form-group" style="max-width:155px"><label>시급 적용일</label><input type="date" id="emp-effective"></div>
       <div class="form-group" style="flex:0;">
         <label>&nbsp;</label>
         <div style="display:flex;gap:6px;">
@@ -2889,8 +2894,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <th onclick="empSort('position')" style="cursor:pointer;" id="emp-th-position">직책 ↕</th>
           <th onclick="empSort('hireDate')" style="cursor:pointer;" id="emp-th-hireDate">입사일 ↕</th>
           <th>연락처</th>
-          <th style="text-align:center;">당해발생연차</th>
-          <th style="text-align:center;">잔여연차</th>
+          <th style="text-align:center;">당해 발생 / 예정</th>
+          <th style="text-align:center;">잔여 (예약 제외)</th>
           <th>주소</th>
           <th style="text-align:center;">생일</th>
           <th style="text-align:center;">보건증 만료일</th>
@@ -2954,6 +2959,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <option value="지각">지각</option>
           <option value="조퇴">조퇴</option>
           <option value="예비군/민방위">예비군/민방위</option>
+          <option value="결근">결근 (개근 제외)</option>
         </select>
       </div>
       <div class="form-group"><label>사유</label><input id="lv-reason" placeholder="개인사정, 병원 등"></div>
@@ -2974,12 +2980,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="form-group" style="max-width:120px;"><label>공제일수</label><input id="ld-days" type="number" min="0" step="0.5" placeholder="2" oninput="updateLeaveDeductionAmount()"></div>
       <div class="form-group" style="max-width:150px;"><label>1일 공제액</label><input id="ld-daily" type="number" min="0" step="1" placeholder="월급÷30" oninput="updateLeaveDeductionAmount()"></div>
       <div class="form-group" style="max-width:160px;"><label>총 공제액</label><input id="ld-total" readonly style="background:#f8f9fa;font-weight:700;color:#c0392b;"></div>
+      <label style="font-size:12px"><input id="ld-unpaid" type="checkbox"> 무급 처리 · 연차 복원</label>
       <div class="form-group"><label>비고</label><input id="ld-note" placeholder="예) 6월 급여에서 초과연차 2일 공제"></div>
       <div class="form-group" style="flex:0;"><label>&nbsp;</label>
         <button class="btn btn-danger btn-sm" id="ld-save-btn" onclick="saveLeaveDeduction()">💾 저장</button>
         <button class="btn btn-secondary btn-sm" id="ld-cancel-btn" onclick="cancelLeaveDeductionEdit()" style="display:none;margin-left:4px;">취소</button>
       </div>
     </div>
+    <div id="ld-links" hidden></div>
   </div>
   <div class="card">
     <div class="card-title"><div class="ct-bar" style="background:#8e44ad;"></div>주말출근 입력</div>
@@ -3077,9 +3085,13 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 
   <div class="card">
     <div class="card-title"><div class="ct-bar" style="background:#27ae60;"></div>직원별 근태 현황</div>
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
-      <label style="font-size:13px;font-weight:600;">연도</label>
-      <select id="lv-year-select" style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);font-size:13px;" onchange="renderLeaves()"></select>
+    <div class="lp-dates">
+      <label for="lv-year-select">연도</label>
+      <select id="lv-year-select" style="width:auto" onchange="LeaveUI.pickYear()"></select>
+      <label for="lv-asof">기준일</label>
+      <input id="lv-asof" type="date" required style="width:auto" onchange="LeaveUI.pickDate()">
+      <button class="btn btn-sm" onclick="LeaveUI.preview()">내년 1월 1일 예상</button>
+      <button class="btn btn-sm" onclick="document.getElementById('lv-year-select').value=localDateString().slice(0,4);LeaveUI.pickYear()">오늘</button>
     </div>
     <div class="tbl-wrap" id="lv-summary-wrap">
       <table id="lv-summary-table">
@@ -3087,6 +3099,17 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <tbody id="lv-summary-tbody"></tbody>
       </table>
     </div>
+  </div>
+  <div class="card" id="leave-pay" hidden>
+    <div class="section-header"><div class="card-title"><div class="ct-bar" style="background:#666"></div>연차수당 정산</div><span id="lp-when"></span></div>
+    <div id="lp-total"></div>
+    <div class="tbl-wrap">
+      <table><thead><tr><th>직원</th><th>발생분</th><th>사용기한</th><th>미사용</th><th>통상시급 × 소정시간</th>
+        <th>환산액</th><th>기지급</th><th>차액</th><th>상태</th><th>관리</th></tr></thead>
+        <tbody id="leave-pay-body"></tbody>
+      </table>
+    </div>
+    <dialog id="lp-dialog" aria-label="연차수당 상세"><div id="lp-detail"></div></dialog>
   </div>
 
 </div>
@@ -19829,56 +19852,11 @@ function empSort(key){
 }
 
 
-// ── 연차 자동계산 ─────────────────────────────────────────────
-/**
- * calcTotalLeave(hireDateStr, baseYear)
- * 회사 방침: 회계연도(1/1~12/31) 기준 부여
- *   - 입사 당해(hy === baseYear): 월차(월 1개, 최대 11개)
- *   - 입사 다음해(hy+1 === baseYear): 일할계산(15 × 근무일/365) + 월차, 소수점 올림
- *   - 입사 2년차 이상(baseYear > hy+1): 15 + floor((근속연수-1)/2) (3년 이상부터 가산)
- *   ※ 12/31 수당처리로 0으로 만들고 1/1 신규부여
- */
 function calcTotalLeave(hireDateStr, baseYear) {
-  if (!hireDateStr) return 0;
-  const hire = new Date(hireDateStr);
-  if (isNaN(hire)) return 0;
-  const hy = hire.getFullYear();
-  const hm = hire.getMonth(); // 0-based
-  const hd = hire.getDate();
-
-  if (baseYear < hy) return 0; // 입사 전
-
-  if (baseYear === hy) {
-    // 입사 당해: 오늘 날짜 기준으로 완성된 개월 수만큼 연차 부여 (월 1개, 최대 11개)
-    const today = new Date();
-    let months = (today.getFullYear() - hy) * 12 + (today.getMonth() - hm);
-    if (today.getDate() < hd) months--; // 이번 달 기념일 미도달 시 -1
-    return Math.max(0, Math.min(months, 11));
-  }
-
-  if (baseYear === hy + 1) {
-    // 입사 다음해: 일할계산 + 월차(1주년 이전 baseYear에 속하는 달)
-    // 근무일수: 입사일 ~ 당해 12월 31일 (포함)
-    const dec31 = new Date(hy, 11, 31); // hy년 12월 31일
-    const diffMs = dec31 - hire;
-    const daysWorked = Math.floor(diffMs / (1000 * 60 * 60 * 24)) + 1;
-    const prorated = 15 * daysWorked / 365;
-
-    // 1주년: hy+1년 hm월 hd일 → baseYear에서 1주년 전(hm월 hd일 미만) 달의 월차
-    // 즉 1월~(hm-1)월까지 (1주년이 1월 1일이면 월차 0개)
-    const monthlyCount = hm; // 0-based hm = 1주년 이전에 baseYear에 속하는 월 수 (1월~hm월 제외)
-    // hm이 0이면 1월에 1주년 → 월차 0
-    // hm이 3이면 4월에 1주년 → 1,2,3월 = 3개
-    const total = prorated + monthlyCount;
-    return Math.ceil(total);
-  }
-
-  // 입사 2년차 이상: baseYear 1월 1일 기준 근속연수
-  // 근속연수 = (baseYear - 1) - hy (전년 말 기준)
-  const yearsOfService = (baseYear - 1) - hy;
-  if (yearsOfService < 2) return 15; // 1~2년차
-  // 3년 이상: 2년마다 1일 가산, 최대 25일
-  return Math.min(25, 15 + Math.floor((yearsOfService - 1) / 2));
+  const today=localDateString();
+  const cutoff=baseYear < +today.slice(0,4) ? DBMTLeave.end(baseYear) :
+    baseYear > +today.slice(0,4) ? DBMTLeave.start(baseYear) : today;
+  return DBMTLeave.calculate({hireDate:hireDateStr},[],[],cutoff).earned;
 }
 
 function updateEmpLeaveDisplay() {
@@ -19895,7 +19873,7 @@ function saveHR(){
   localStorage.setItem('dbmt_leaves',     JSON.stringify(leaveRecs));
   localStorage.setItem('dbmt_weekend_work', JSON.stringify(weekendWorkRecs));
   localStorage.setItem('dbmt_leave_deductions', JSON.stringify(leaveDeductRecs));
-  gsSaveAppData();
+  return gsSaveAppData();
 }
 function hrId(){ return Date.now() + Math.random().toString(36).slice(2,6); }
 
@@ -19911,6 +19889,8 @@ function saveEmployee(){
   // 기존 객체에서 resignDate, settlement 보존
   const prev = editingId ? employees.find(e=>e.id===editingId) : null;
   const obj = {
+    ...prev,
+    leaveBook: structuredClone(prev?.leaveBook || {}),
     id:       editingId || hrId(),
     name,
     position: document.getElementById('emp-pos').value.trim(),
@@ -19926,6 +19906,10 @@ function saveEmployee(){
     resignDate:  prev?.resignDate || '',
     settlement:  prev?.settlement || null,
   };
+  if(prev && prev.hireDate!==obj.hireDate && (prev.leaveBook?.payments?.length || !LeaveUI.unlocked(prev.id,'0000'))){
+    toast('정산·마감 이력이 있는 입사일은 먼저 정산 기록을 확인하세요.');return;
+  }
+  if(!LeaveUI.editTerms(obj,prev))return;
   if(editingId){
     const idx = employees.findIndex(e=>e.id===editingId);
     if(idx>=0) employees[idx]=obj;
@@ -19952,11 +19936,12 @@ function editEmployee(id){
   document.getElementById('emp-addr').value   = e.addr||'';
   // 연차는 입사일 기반 자동계산
   const dispEl = document.getElementById('emp-leave-display');
-  if(dispEl && e.hireDate) dispEl.value = calcTotalLeave(e.hireDate, new Date().getFullYear()) + '일';
+  if(dispEl && e.hireDate) dispEl.value = LeaveUI.ledger(e,localDateString()).earned + '일';
   document.getElementById('emp-birth').value  = e.birthDate||'';
   document.getElementById('emp-birth-lunar').checked = (e.birthCal==='음력');
   document.getElementById('emp-health').value = e.healthExpiry||'';
   document.getElementById('emp-salary').value = e.monthlySalary || '';
+  LeaveUI.setTerms(e);
 
   document.getElementById('emp-save-btn').textContent = '✏️ 수정 저장';
   document.getElementById('emp-cancel-btn').style.display = '';
@@ -19964,6 +19949,9 @@ function editEmployee(id){
 }
 function deleteEmployee(id){
   const e = employees.find(x=>x.id===id);
+  if(e?.leaveBook?.payments?.length || Object.keys(e?.leaveBook?.closed||{}).length){
+    toast('지급 또는 마감 이력이 있어 영구 삭제할 수 없습니다.');return;
+  }
   const isRetired = e && e.resignDate;
   const msg = isRetired
     ? `퇴사자 "${e.name}" 의 모든 기록을 영구 삭제할까요?\n(정산내역, 연차 기록 모두 삭제됩니다)`
@@ -19982,6 +19970,7 @@ function deleteEmployee(id){
   saveHR(); renderEmployees(); renderRetiredEmployees(); toast('삭제됐습니다.');
 }
 function cancelEmpEdit(){
+  LeaveUI.setTerms(null);
   _empEditId = null;
   ['emp-name','emp-pos','emp-hire','emp-phone','emp-addr','emp-salary'].forEach(i=>{
     const el = document.getElementById(i); if(el) el.value='';
@@ -19994,12 +19983,7 @@ function cancelEmpEdit(){
   document.getElementById('emp-save-btn').textContent='➕ 등록';
   document.getElementById('emp-cancel-btn').style.display='none';
 }
-function usedLeave(empId, year){
-  const y = year||new Date().getFullYear();
-  return leaveRecs
-    .filter(r=>r.empId===empId && (r.date||'').startsWith(String(y)))
-    .reduce((s,r)=>s+(parseFloat(r.days)||0), 0);
-}
+
 function renderEmployees(){
   const tbody = document.getElementById('emp-tbody'); if(!tbody) return;
   // 재직자(퇴사일 없는 직원)만 표시
@@ -20018,7 +20002,7 @@ function renderEmployees(){
     });
     return;
   }
-  const y = new Date().getFullYear();
+  const asOf = localDateString();
   // 정렬
   const sorted = [...active].sort((a,b)=>{
     let av = a[_empSortKey]||'', bv = b[_empSortKey]||'';
@@ -20031,16 +20015,16 @@ function renderEmployees(){
     if(th) th.textContent = (k==='name'?'이름':k==='position'?'직책':'입사일') + (_empSortKey===k?(_empSortDir==='asc'?' ▲':' ▼'):' ↕');
   });
   tbody.innerHTML = sorted.map(e=>{
-    const total = calcTotalLeave(e.hireDate, y);
-    const used = usedLeave(e.id, y);
-    const rem  = total - used;
+    const view=LeaveUI.ledger(e,asOf);
+    const rem=view.available;
     return `<tr>
       <td><strong>${e.name}</strong></td>
       <td>${e.position||'-'}</td>
       <td style="font-size:11px;">${e.hireDate||'-'}</td>
       <td style="font-size:11px;">${e.phone||'-'}</td>
-      <td style="text-align:center;">${total}일</td>
-      <td style="text-align:center;"><span style="color:${rem<3?'var(--red)':'var(--green)'};">${rem}일</span></td>
+      <td style="text-align:center;">${view.earned}일<small>예정 ${view.planned}일</small></td>
+      <td style="text-align:center;"><span style="color:${rem<3?'var(--red)':'var(--green)'};">${rem}일</span>
+        <small>이월 ${view.opening} · 예약 ${view.reserved}</small></td>
       <td style="font-size:11px;">${e.addr||'-'}</td>
       <td style="text-align:center;font-size:11px;">${e.birthDate ? e.birthDate + '<br><span style=\"font-size:10px;color:#888;\">' + (e.birthCal||'양력') + '</span>' : '-'}</td>
       <td style="text-align:center;font-size:11px;color:${e.healthExpiry&&e.healthExpiry<localDateString()?'var(--red)':e.healthExpiry&&e.healthExpiry<localDateString(new Date(Date.now()+30*24*3600000))?'var(--orange)':'#333'};">${e.healthExpiry||'-'}${e.healthExpiry&&e.healthExpiry<localDateString()?' ⚠️':''}</td>
@@ -20150,14 +20134,10 @@ function recalcSettlement(overwrite){
     severance = Math.round(avgWageDay * 30 * tenure.totalDays / 365);
   }
 
-  // 미사용 연차수당
-  const y = new Date(resign||new Date()).getFullYear();
-  const total = calcTotalLeave(hire, y);
-  const used  = usedLeave(e.id, y);
-  const remain = Math.max(0, total - used);
-  // 1일 통상임금 ≈ 월급 / 209시간 × 8시간 (월 209시간 기준)
-  const dailyOrdWage = salary / 209 * 8;
-  const leavePay = Math.round(remain * dailyOrdWage);
+  const lv = DBMTLeave.retirement(e,leaveRecs,leaveDeductRecs,resign||localDateString());
+  const leavePay = lv.amount;
+  const manualPay=document.getElementById('rs-leavepay');
+  if(!e.resignDate || resign!==e.resignDate) manualPay.dataset.manual='0';
 
   // 마지막 달 일할 급여
   const lastMonth = calcLastMonthSalary(hire, resign, salary);
@@ -20173,7 +20153,8 @@ function recalcSettlement(overwrite){
     }
   };
   setIfNeed('rs-severance',  severance);
-  setIfNeed('rs-leavepay',   leavePay);
+  setIfNeed('rs-leavepay', leavePay ?? '');
+  manualPay.placeholder=leavePay===null?'시급 미등록':'';
   setIfNeed('rs-lastsalary', lastSalary);
   const lastSalaryInput = document.getElementById('rs-lastsalary');
   const appliedLastSalary = parseFloat(lastSalaryInput?.value) || 0;
@@ -20187,9 +20168,13 @@ function recalcSettlement(overwrite){
       <strong>📐 자동계산 근거</strong><br>
       • 근속기간: ${tenure.label}<br>
       • 1일 평균임금: ${avgWageDay.toLocaleString('ko-KR',{maximumFractionDigits:0})} 원 (월급 ÷ 30)<br>
-      • 1일 통상임금: ${dailyOrdWage.toLocaleString('ko-KR',{maximumFractionDigits:0})} 원 (월급 ÷ 209 × 8)<br>
+      • 연차 단가: ${LeaveUI.rateText(lv.terms)}<br>
       • 퇴직금: ${tenure.totalDays>=365 ? `1일평균 × 30일 × ${tenure.totalDays}/365 = <strong>${severance.toLocaleString('ko-KR')}원</strong>` : '<span style="color:#888;">근속 1년 미만 → 0원</span>'}<br>
-      • 미사용 연차수당: 잔여 ${remain}일 × 1일통상임금 = <strong>${leavePay.toLocaleString('ko-KR')}원</strong> <span style="color:#888;">(${y}년 발생 ${total}일 − 사용 ${used}일)</span><br>
+      • 누적 발생: 입사일 기준 ${lv.view.legal}일 / 회계연도 ${lv.view.fiscal}일 · 사용 ${lv.view.lifetimeUsed}일<br>
+      • 정산 대상 ${lv.days}일 (입사일 기준 추가 ${lv.extra}일 포함) · 기지급 ${lv.paid.toLocaleString('ko-KR')}원<br>
+      • 미사용 연차수당: <strong>${leavePay===null?'시급 확인 필요':leavePay.toLocaleString('ko-KR')+'원'}</strong>
+      ${lv.review?' · 선지급 차액 '+lv.review.toLocaleString('ko-KR')+'원 별도 확인':''}
+      ${hire<'2026-01-01'?' · 2026년 이전 만료분 별도 확인':''}<br>
       • 마지막 달 일할 급여: <strong>${lastSalary.toLocaleString('ko-KR')}원</strong> ${resign?`(${lastMonth.startDay}~${lastMonth.endDay}일, ${lastMonth.days}일/${lastMonth.monthDays}일)`:''}${lastSalaryOverride?`<br>• 적용 금액: <strong>${appliedLastSalary.toLocaleString('ko-KR')}원</strong> (수동 입력 또는 기존 정산값)`:''}
     `;
   }
@@ -20203,6 +20188,9 @@ function markSettlementManual(field){
 }
 
 function updateSettlementTotal(){
+  if(!document.getElementById('rs-leavepay').value){
+    document.getElementById('rs-total').textContent='통상시급 확인 필요';return;
+  }
   const sev  = parseFloat(document.getElementById('rs-severance').value)||0;
   const lvp  = parseFloat(document.getElementById('rs-leavepay').value)||0;
   const ls   = parseFloat(document.getElementById('rs-lastsalary').value)||0;
@@ -20217,9 +20205,12 @@ function saveResignation(){
   const resign = document.getElementById('rs-resign').value;
   if(!resign){ toast('퇴사일을 입력하세요.'); return; }
   if(e.hireDate && resign < e.hireDate){ toast('퇴사일이 입사일보다 빠를 수 없습니다.'); return; }
+  if(resign!==e.resignDate && !LeaveUI.unlocked(e.id,resign))return;
 
   const sev  = parseFloat(document.getElementById('rs-severance').value)||0;
-  const lvp  = parseFloat(document.getElementById('rs-leavepay').value)||0;
+  const leaveField = document.getElementById('rs-leavepay');
+  if(!leaveField.value){toast('직원정보에서 통상시급과 적용일을 먼저 확인하세요.');return;}
+  const lvp  = Number(leaveField.value);
   const ls   = parseFloat(document.getElementById('rs-lastsalary').value)||0;
   const ins  = parseFloat(document.getElementById('rs-insurance').value)||0;
   const note = document.getElementById('rs-note').value.trim();
@@ -20449,7 +20440,8 @@ function renderLeaveCalendar(){
   leaveRecs.filter(r=>(r.date||'').startsWith(ym)).forEach(r=>{
     if(!recMap[r.date]) recMap[r.date] = [];
     const emp = employees.find(e=>e.id===r.empId);
-    recMap[r.date].push({ name: emp ? emp.name : '?', type: r.type||'연차' });
+    const unpaid=leaveDeductRecs.some(d=>d.unpaid&&d.leaveIds?.includes(r.id));
+    recMap[r.date].push({ name: emp ? emp.name : '?', type: unpaid?'무급':r.type||'연차' });
   });
   weekendWorkRecs.filter(r=>(r.date||'').startsWith(ym)).forEach(r=>{
     if(!recMap[r.date]) recMap[r.date] = [];
@@ -20505,7 +20497,7 @@ function renderLeaveCalendar(){
 }
 
 function leaveDaysForType(type){
-  const daysMap = {'연차':1,'오전반차':0.5,'오후반차':0.5,'지각':0,'조퇴':0,'예비군/민방위':0};
+  const daysMap = {'연차':1,'오전반차':0.5,'오후반차':0.5,'지각':0,'조퇴':0,'예비군/민방위':0,'결근':0};
   return daysMap[type] !== undefined ? daysMap[type] : 1;
 }
 
@@ -20517,18 +20509,12 @@ function saveLeave(){
   const editId = document.getElementById('lv-edit-id')?.value || '';
   if(!empId||!date){ toast('직원과 날짜를 선택하세요.'); return; }
   const days = leaveDaysForType(type);
-  if(editId){
-    const rec = leaveRecs.find(r=>r.id===editId);
-    if(rec){
-      rec.empId = empId;
-      rec.date = date;
-      rec.type = type;
-      rec.days = days;
-      rec.reason = reason;
-    }
-  } else {
-    leaveRecs.push({ id:hrId(), empId, date, type, days, reason });
-  }
+  const rec=editId?leaveRecs.find(r=>r.id===editId):null;
+  if(editId&&!rec)return;
+  const row={...rec,id:editId||hrId(),empId,date,type,days,reason};
+  if(!LeaveUI.checkRecord(rec,row))return;
+  if(rec)Object.assign(rec,row);
+  else leaveRecs.push(row);
   saveHR();
   cancelLeaveEdit(false);
   renderLeaves();
@@ -20538,6 +20524,8 @@ function saveLeave(){
 }
 function deleteLeave(id){
   if(!confirm('근태 기록을 삭제할까요?')) return;
+  const rec=leaveRecs.find(r=>r.id===id);
+  if(!rec||!LeaveUI.checkRecord(rec,null))return;
   leaveRecs = leaveRecs.filter(r=>r.id!==id);
   if(document.getElementById('lv-edit-id')?.value === id) cancelLeaveEdit(false);
   saveHR(); renderLeaves(); renderLeaveCalendar(); renderLeaveRecords(); toast('삭제됐습니다.');
@@ -20586,8 +20574,8 @@ function renderLeaveRecords(){
     return `<tr>
       <td style="white-space:nowrap;">${htmlEscape(r.date || '')}</td>
       <td><strong>${htmlEscape(emp?.name || '-')}</strong></td>
-      <td>${htmlEscape(r.type || '')}</td>
-      <td style="text-align:right;">${parseAppNumber(r.days).toLocaleString('ko-KR')}</td>
+      <td>${htmlEscape(r.type || '')}${LeaveUI.correctionLabel(r)}</td>
+      <td style="text-align:right;">${leaveDeductRecs.some(d=>d.unpaid&&d.leaveIds?.includes(r.id))?0:parseAppNumber(r.days).toLocaleString('ko-KR')}</td>
       <td>${htmlEscape(r.reason || '-')}</td>
       <td style="text-align:center;white-space:nowrap;">
         <button class="btn btn-sm" style="background:#2980b9;color:#fff;margin-right:4px;" onclick="editLeave('${r.id}')">수정</button>
@@ -20633,6 +20621,8 @@ function resetLeaveDeductionForm(){
   ['ld-days','ld-daily','ld-total','ld-note'].forEach(id=>{
     const el = document.getElementById(id); if(el) el.value = '';
   });
+  document.getElementById('ld-unpaid').checked=false;
+  LeaveUI.links();
   const saveBtn = document.getElementById('ld-save-btn'); if(saveBtn) saveBtn.textContent = '💾 저장';
   const cancelBtn = document.getElementById('ld-cancel-btn'); if(cancelBtn) cancelBtn.style.display = 'none';
 }
@@ -20660,6 +20650,7 @@ function saveLeaveDeduction(){
     days, dailyAmount, amount, note,
     updatedAt: new Date().toISOString()
   };
+  if(!LeaveUI.deduction(obj,leaveDeductRecs.find(r=>r.id===editId)))return;
   if(editId){
     const idx = leaveDeductRecs.findIndex(r=>r.id===editId);
     if(idx >= 0) leaveDeductRecs[idx] = {...leaveDeductRecs[idx], ...obj};
@@ -20670,6 +20661,8 @@ function saveLeaveDeduction(){
   saveHR();
   cancelLeaveDeductionEdit(false);
   renderLeaves();
+  renderLeaveRecords();
+  renderLeaveCalendar();
   renderLeaveDeductions();
   toast(editId ? '연차초과 공제 기록이 수정됐습니다.' : '연차초과 공제 기록이 저장됐습니다.');
 }
@@ -20683,6 +20676,8 @@ function editLeaveDeduction(id){
   const daysEl = document.getElementById('ld-days'); if(daysEl) daysEl.value = rec.days || '';
   const dailyEl = document.getElementById('ld-daily'); if(dailyEl) dailyEl.value = rec.dailyAmount || '';
   const noteEl = document.getElementById('ld-note'); if(noteEl) noteEl.value = rec.note || '';
+  document.getElementById('ld-unpaid').checked=!!rec.unpaid;
+  LeaveUI.links(rec);
   updateLeaveDeductionAmount();
   const saveBtn = document.getElementById('ld-save-btn'); if(saveBtn) saveBtn.textContent = '수정 저장';
   const cancelBtn = document.getElementById('ld-cancel-btn'); if(cancelBtn) cancelBtn.style.display = '';
@@ -20691,10 +20686,15 @@ function editLeaveDeduction(id){
 
 function deleteLeaveDeduction(id){
   if(!confirm('연차초과 급여공제 기록을 삭제할까요?')) return;
+  const old=leaveDeductRecs.find(r=>r.id===id);
+  if(!old || !LeaveUI.unlocked(old.empId,old.month))return;
+  LeaveUI.changedRecord('leaveDeductRecs',old,null);
   leaveDeductRecs = leaveDeductRecs.filter(r=>r.id!==id);
   if(document.getElementById('ld-edit-id')?.value === id) resetLeaveDeductionForm();
   saveHR();
   renderLeaves();
+  renderLeaveRecords();
+  renderLeaveCalendar();
   renderLeaveDeductions();
   toast('삭제됐습니다.');
 }
@@ -20738,7 +20738,7 @@ function renderLeaveDeductions(){
       <td style="text-align:right;">${formatLeaveDeductionDays(r.days)}일</td>
       <td style="text-align:right;">${parseAppNumber(r.dailyAmount).toLocaleString('ko-KR')}원</td>
       <td style="text-align:right;font-weight:700;color:#c0392b;">${parseAppNumber(r.amount).toLocaleString('ko-KR')}원</td>
-      <td>${htmlEscape(r.note || '-')}</td>
+      <td>${r.unpaid?'[무급 · 연차 복원] ':''}${htmlEscape(r.note || '-')}</td>
       <td style="text-align:center;white-space:nowrap;">
         <button class="btn btn-sm" style="background:#2980b9;color:#fff;margin-right:4px;" onclick="editLeaveDeduction('${r.id}')">수정</button>
         <button class="btn btn-sm btn-danger" onclick="deleteLeaveDeduction('${r.id}')">삭제</button>
@@ -20889,18 +20889,9 @@ function renderLeaves(){
   const tbody = document.getElementById('lv-summary-tbody'); if(!tbody) return;
   const thead = document.getElementById('lv-summary-thead'); if(!thead) return;
 
-  // 연도 셀렉트 초기화 (처음 한 번만)
-  const ySel = document.getElementById('lv-year-select');
-  if(ySel && !ySel.options.length){
-    const curY = new Date().getFullYear();
-    for(let y = curY; y >= curY - 4; y--){
-      const opt = document.createElement('option');
-      opt.value = y; opt.textContent = y + '년';
-      if(y === curY) opt.selected = true;
-      ySel.appendChild(opt);
-    }
-  }
-  const selY = parseInt(ySel?.value || new Date().getFullYear());
+  const selY=LeaveUI.yearOptions(false);
+  const asOf=LeaveUI.selectedDate();
+  LeaveUI.renderPay();
 
   if(!employees.length){
     thead.innerHTML = '';
@@ -20925,9 +20916,8 @@ function renderLeaves(){
   };
   thead.innerHTML = `<tr>
     <th>직원</th>
-    <th style="text-align:right;">총 연차</th>
-    <th style="text-align:right;">사용 연차</th>
-    <th style="text-align:right;">잔여/초과</th>
+    <th>이월</th><th>발생</th><th>예정</th><th>사용</th><th>예약</th><th>만료</th>
+    <th>잔여 (예약 제외)</th>
     <th style="text-align:right;">공제처리</th>
     <th style="text-align:right;">미처리</th>
     <th style="text-align:right;">주말출근</th>
@@ -20947,6 +20937,7 @@ function renderLeaves(){
     const reserve = mRecs.filter(r=>r.type==='예비군/민방위').length;
     const weekend = summarizeWeekendWork(mWeekendRecs);
     const deductDays = mDeductRecs.reduce((s,r)=>s+parseAppNumber(r.days), 0);
+    const unpaid=mDeductRecs.reduce((s,r)=>s+(r.unpaid?Number(r.days):0),0);
     const badges = [];
     if(leave) badges.push(`<span style="background:#27ae60;color:#fff;border-radius:3px;padding:1px 5px;font-size:11px;">연${leave}일</span>`);
     if(half)  badges.push(`<span style="background:#f39c12;color:#fff;border-radius:3px;padding:1px 5px;font-size:11px;">반${half}일</span>`);
@@ -20955,6 +20946,7 @@ function renderLeaves(){
     if(reserve) badges.push(`<span style="background:#3498db;color:#fff;border-radius:3px;padding:1px 5px;font-size:11px;">예${reserve}</span>`);
     if(weekend.visits) badges.push(`<span style="background:#8e44ad;color:#fff;border-radius:3px;padding:1px 5px;font-size:11px;">주${weekend.visits}회/${formatWorkHours(weekend.hours)}h</span>`);
     if(weekend.inboundCount) badges.push(`<span style="background:#5e666e;color:#fff;border-radius:3px;padding:1px 5px;font-size:11px;">입고알바 ${weekend.inboundCount}회</span>`);
+    if(unpaid) badges.push('<span>무급 제외 '+formatLeaveDeductionDays(unpaid)+'일</span>');
     if(deductDays) badges.push(`<span style="background:#c0392b;color:#fff;border-radius:3px;padding:1px 5px;font-size:11px;">공제${formatLeaveDeductionDays(deductDays)}일</span>`);
     return `<td style="text-align:center;white-space:nowrap;"><div style="display:flex;flex-wrap:wrap;gap:3px;justify-content:center;">${badges.join('')}</div></td>`;
   }
@@ -20964,15 +20956,11 @@ function renderLeaves(){
     const recs  = yearRecs.filter(r=>r.empId===emp.id);
     const wwRecs = yearWeekendRecs.filter(r=>r.empId===emp.id);
     const deductRecs = yearDeductRecs.filter(r=>r.empId===emp.id);
-    const total = calcTotalLeave(emp.hireDate, selY);
-    const usedLeave = recs.filter(r=>r.type==='연차').reduce((s,r)=>s+(parseFloat(r.days)||0),0);
-    const usedHalf  = recs.filter(r=>r.type==='오전반차'||r.type==='오후반차').reduce((s,r)=>s+(parseFloat(r.days)||0),0);
-    const usedDays = usedLeave + usedHalf;
-    const rem = total - usedDays;
-    const overDays = Math.max(0, -rem);
-    const deductedDays = deductRecs.reduce((s,r)=>s+parseAppNumber(r.days), 0);
-    const deductedAmount = deductRecs.reduce((s,r)=>s+parseAppNumber(r.amount), 0);
-    const pendingDays = Math.max(0, overDays - deductedDays);
+    const view=LeaveUI.ledger(emp,asOf);
+    const rem=view.available;
+    const deductedDays=deductRecs.reduce((s,r)=>s+parseAppNumber(r.days),0);
+    const deductedAmount=deductRecs.reduce((s,r)=>s+parseAppNumber(r.amount),0);
+    const pendingDays=Math.max(0,view.over-(deductedDays-view.unpaid));
     const weekend = summarizeWeekendWork(wwRecs);
 
     const monthCells = activeMMs.length
@@ -20985,8 +20973,7 @@ function renderLeaves(){
 
     return `<tr>
       <td style="font-weight:700;">${emp.name}<br><span style="font-size:11px;color:#888;font-weight:400;">${emp.position||''}</span></td>
-      <td style="text-align:right;">${total}일</td>
-      <td style="text-align:right;">${formatLeaveDeductionDays(usedDays)}일</td>
+      ${[view.opening,view.earned,view.planned,view.used,view.reserved,view.expired].map(n=>'<td style="text-align:right">'+formatLeaveDeductionDays(n)+'일</td>').join('')}
       <td style="text-align:right;font-weight:700;color:${rem<0?'var(--red)':rem<3?'var(--orange)':'var(--green)'};">${rem<0?'-':''}${formatLeaveDeductionDays(Math.abs(rem))}일</td>
       <td style="text-align:right;color:${deductedDays?'#c0392b':'#888'};">${deductedDays ? formatLeaveDeductionDays(deductedDays) + '일' : '-'}${deductedAmount ? `<br><span style="font-size:10px;color:#777;">${deductedAmount.toLocaleString('ko-KR')}원</span>` : ''}</td>
       <td style="text-align:right;font-weight:700;color:${pendingDays?'#c0392b':'#888'};">${pendingDays ? formatLeaveDeductionDays(pendingDays) + '일' : '-'}</td>
@@ -25702,7 +25689,8 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
 <script src="pda-transfer-note.js?v=20261230movenote1"></script>
 <script src="transaction-inline-trader.js?v=20261230trader1"></script>
-<script src="m02-auth.js?v=20261223txndocs1"></script>
+<script src="leave-pay.js?v=20261230a"></script>
+<script src="m02-auth.js?v=20261230leave1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-production.css?v=20261222sheet1">

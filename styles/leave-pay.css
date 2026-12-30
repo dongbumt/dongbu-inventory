@@ -1,0 +1,33 @@
+#p-leaves .lp-dates,.lp-fields,#ld-links:not([hidden]){
+  display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px;margin:10px 0;
+}
+#ld-links label,.lp-dates label,.lp-fields label {font-size:12px;color:#424b56}
+.lp-fields input,.lp-fields select,.lp-dates input,.lp-dates select{
+  display:block;font:inherit;color:var(--text);padding:7px 9px;border-radius:5px;
+  border:1px solid var(--border);width:100%;background:white;
+}
+.lp-fields label{flex:1 1 120px;min-width:0}
+.lp-fields label:has(select){flex-basis:240px}
+#leave-pay[hidden],#ld-links[hidden]{display:none}
+#lp-dialog{
+  border:none;border-radius:8px;padding:22px;color:var(--text);margin:auto;
+  width:min(850px,96vw);max-height:88dvh;overflow-y:auto;box-shadow:0 8px 32px #0002
+}
+#lp-dialog::backdrop{background:#1118}
+#lp-dialog h4,#lp-dialog details{margin:16px 0 8px;font-size:13px}
+#lp-dialog summary{cursor:pointer}
+#lp-dialog ul{padding-left:17px;font-size:12px;line-height:1.9}
+#lp-dialog ul button{margin-left:10px}
+#lp-dialog small{margin-left:12px;color:#53606a}
+#lp-dialog table,#leave-pay table,#lv-summary-table{white-space:nowrap;font-variant-numeric:tabular-nums}
+#leave-pay :is(td,th):not(:first-child),#lp-dialog :is(td,th):not(:first-child){text-align:right}
+#lp-total,.lp-info{font-size:13px;font-weight:600;line-height:1.7;margin:10px 0}
+#leave-pay .lp-due{color:#ac2d20;font-weight:700}
+#lp-when,#emp-tbody small{font-size:11px;color:#5b6670}
+#emp-tbody small{display:block;white-space:nowrap;margin-top:2px}
+#lv-summary-wrap th,#lv-summary-wrap td{padding:8px}
+#lv-summary-wrap tr>:first-child,#leave-pay tr>:first-child{position:sticky;left:0;background:white;z-index:1}
+#lv-summary-wrap thead tr>:first-child,#leave-pay thead tr>:first-child{background:#f8f9fa;z-index:11}
+#emp-tbody td:nth-child(5),#emp-tbody td:nth-child(6){white-space:nowrap}
+#p-leaves .lp-dates{align-items:center}
+#lp-dialog .btn:focus-visible{outline:2px solid #666}
