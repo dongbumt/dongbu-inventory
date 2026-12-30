@@ -1,12 +1,14 @@
 import type postgres from "npm:postgres@3.4.7";
 import {
   isDispatchDate,
+  type ShipmentCandidate,
   weightCenters,
   WeightError,
   type WeightInput,
   type WeightStatus,
 } from "./weight-adjustment.ts";
 import { hasWeightMasterLocation, type WeightMaster } from "./weight-master.ts";
+import { loadShipments, verifyShipments } from "./dispatch-shipments.ts";
 
 type Tx = postgres.TransactionSql;
 type Line = Record<string, unknown>;
@@ -25,6 +27,7 @@ type Row = {
   ordered: number;
   source: string;
   previous: Prior | null;
+  candidates?: ShipmentCandidate[];
 };
 
 const text = (v: unknown) =>
@@ -214,6 +217,22 @@ export async function readDispatch(
   const lines: Line[] = snapshot?.order_lines ?? [];
   const { rows, issues } = matchDispatch(shipDate, lines, masters);
   await markPrevious(sql, rows, masters);
+  if (!lock && rows.length) {
+    const ids = new Set(rows.map((row) => row.masterId));
+    const targets = masters.filter((m) => ids.has(m.id));
+    const shipments = await loadShipments(sql, shipDate, targets);
+    // An unregistered store can still have ordered the same SKU at this center.
+    // A lone shipment is then not proof it belongs to the registered store.
+    for (const row of rows) {
+      const m = targets.find((target) => target.id === row.masterId)!;
+      const shared = lines.some((line) => centerOf(line) === m.centerCode &&
+        norm(line.itemCode) === norm(m.itemCode) && (norm(line.siteCode)
+          ? norm(line.siteCode) !== norm(m.siteCode)
+          : norm(line.store) !== norm(m.siteName)));
+      row.candidates = shipments.get(row.masterId) || [];
+      if (shared && row.candidates.length === 1) row.candidates[0].manualOnly = true;
+    }
+  }
   return {
     shipDate,
     checkedAt: snapshot?.checked_at ?? null,
@@ -228,6 +247,7 @@ export async function validateDispatch(
   input: WeightInput,
   masters: WeightMaster[],
   canImport: boolean,
+  draftId?: string,
 ) {
   const linked = input.items.filter((i) => i.dispatchShipDate);
   if (!linked.length) return;
@@ -242,6 +262,11 @@ export async function validateDispatch(
     throw new WeightError("출고일이 다르거나 같은 조정 품목이 중복되었습니다.");
   }
   const { rows } = await readDispatch(sql, shipDate, masters, true);
+  const picked = linked.filter((i) => i.dispatchTxIds?.length);
+  const shipments = picked.length ? await loadShipments(
+    sql, shipDate!, masters.filter((m) => picked.some((i) => i.masterId === m.id)),
+    picked.flatMap((i) => i.dispatchTxIds!), draftId,
+  ) : null;
   for (const i of linked) {
     const row = rows.find((r) =>
       r.masterId === i.masterId && r.date === i.date
@@ -261,5 +286,6 @@ export async function validateDispatch(
         409,
       );
     }
+    if (i.dispatchTxIds) verifyShipments(i, shipments?.get(row.masterId) || []);
   }
 }

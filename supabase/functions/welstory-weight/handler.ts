@@ -198,10 +198,13 @@ async function processAction(db: postgres.Sql, bridge: Bridge, body: Body) {
   const id = result.attemptId || result.attempt?.id;
   if (action === "send") {
     try {
+      const input = normalizeWeightInput(result.document, true);
+      // ERP transaction references stay inside the adjustment workflow.
+      input.items = input.items.map(({ dispatchTxIds: _ids, ...item }) => item);
       status = await bridge(key, {
         action: "send",
         id,
-        input: normalizeWeightInput(result.document, true),
+        input,
       });
     } catch {
       status = { status: "unknown", error: uncertain };

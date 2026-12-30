@@ -31,6 +31,19 @@ const rows = masters.map((m, i) => ({
   previous: [null, null, "sent", "draft", "sending", "unknown", null, null][i],
 }));
 const issues = [{ center: "용인", store: "미등록", itemCode: "TEST", name: "<b>품목</b>", reason: "기준정보 미등록" }];
+const shipmentDate = "2026-12-03";
+const shipment = (weight, lot, extra = {}) => ({
+  id: randomUUID(), weight, lot, product: "가상품목", origin: "국내산", brand: "시험", note: "", boxes: 1,
+  used: false, manualOnly: false, ...extra,
+});
+const unique = shipment(9.21, "QA01");
+const shared = [shipment(14.22, "QA02"), shipment(15.83, "QA03")];
+const parts = [shipment(6.91, "QA04"), shipment(7.72, "QA05"), shipment(1.23, "QA06", { used: true })];
+const review = shipment(13.56, "QA07", { manualOnly: true });
+const contested = shipment(7.17, "QA08");
+const shipmentRows = [[unique], [], shared, shared, parts, [review], [contested], [contested]].map((candidates, i) => ({
+  ...rows[i], date: "2026-12-04", previous: null, candidates,
+}));
 
 async function test() {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || undefined });
@@ -60,6 +73,8 @@ async function test() {
     if (body.action === "dispatch") {
       const shipDate = body.shipDate;
       const result = { shipDate, checkedAt: now, lineCount: rows.length + 1, rows, masters, issues };
+      if (shipDate === shipmentDate)
+        return { ...result, lineCount: shipmentRows.length, rows: shipmentRows, issues: [] };
       if (shipDate === "2026-12-01")
         return new Promise((resolve) => {
           stale = () => resolve(result);
@@ -254,9 +269,62 @@ async function test() {
     assert(await button("초안 저장").isDisabled());
     await click("새 요청");
     assert(await actual.isEnabled());
+
+    await mount(true, true);
+    await click(launch);
+    await group.waitFor();
+    await input("출고일").fill(shipmentDate);
+    await click("조회", dialog);
+    const openShipments = (n) => click(`출고 선택 ${masters[n].siteName}`, dialog);
+    const pick = (n, c) => dialog.getByRole("checkbox", {
+      name: `출고 선택 ${masters[n].siteName} ${c.weight.toFixed(2)}kg ${c.lot}`, exact: true,
+    });
+    await button("선택한 7건 불러오기", dialog).waitFor();
+    // Even a single candidate must not be assigned automatically if two mail groups share it.
+    await group.selectOption("1");
+    await openShipments(6);
+    assert(!(await pick(6, contested).isChecked()));
+    await pick(6, contested).check();
+    await group.selectOption("0");
+    await openShipments(7);
+    assert(await pick(7, contested).isDisabled());
+    await group.selectOption("1");
+    await click("전체 해제", dialog);
+    await group.selectOption("0");
+    assert(await pick(7, contested).isEnabled());
+    await check(6).uncheck();
+    await openShipments(0);
+    assert(await pick(0, unique).isChecked());
+    await openShipments(2);
+    for (const c of shared) assert(!(await pick(2, c).isChecked()));
+    await pick(2, shared[0]).check();
+    await openShipments(3);
+    assert(await pick(3, shared[0]).isDisabled());
+    await pick(3, shared[1]).check();
+    await openShipments(4);
+    assert(await pick(4, parts[2]).isDisabled());
+    await pick(4, parts[0]).check();
+    await pick(4, parts[1]).check();
+    await layout("shipment-selection");
+    await click("선택한 6건 불러오기", dialog);
+    await dialog.waitFor({ state: "hidden" });
+    const weights = page.locator(".weight-imported .weight-batch-table input[type=number]");
+    await weights.first().waitFor();
+    assert.deepEqual(await weights.evaluateAll((els) => els.map((el) => el.value)),
+      ["9.21", "", "14.22", "15.83", "14.63", ""]);
+    await input("2번 품목 실중량").fill("10.68");
+    await input("4번 품목 실중량").fill("15.33");
+    await input("6번 품목 실중량").fill("13.09");
+    await click("초안 저장");
+    await page.getByText("초안을 저장했습니다.").waitFor();
+    const linked = drafts.at(-1).items;
+    assert.deepEqual(linked.map((i) => i.actual), [9.21, 10.68, 14.22, 15.33, 14.63, 13.09]);
+    assert.deepEqual(linked.map((i) => i.dispatchTxIds ?? []),
+      [[unique.id], [], [shared[0].id], [], [parts[0].id, parts[1].id], []]);
+    assert(calls.every((c) => ["list", "dispatch", "save"].includes(c.action)));
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: dispatch access, KST dates and stale responses, grouping, previous requests, locked fields, automatic KG preview, draft protection, manual copy, responsive layouts, no network/send",
+      "PASS: dispatch access, KST dates and stale responses, grouping, previous requests, locked fields, automatic KG preview, draft protection, manual copy, shipment matching, duplicate prevention, manual overrides, responsive layouts, no network/send",
     );
   } finally {
     await browser.close();

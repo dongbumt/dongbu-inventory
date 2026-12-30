@@ -17,6 +17,18 @@ export const weightCenters: Record<string, string> = {
   E700: "오산",
 };
 export type WeightStatus = "draft" | "sending" | "sent" | "failed" | "unknown";
+export type ShipmentCandidate = {
+  id: string;
+  product: string;
+  origin: string;
+  brand: string;
+  lot: string;
+  note: string;
+  weight: number;
+  boxes: number | null;
+  used: boolean;
+  manualOnly: boolean;
+};
 export type WeightItem = {
   key: string;
   centerCode: string;
@@ -32,6 +44,7 @@ export type WeightItem = {
   masterId?: string;
   masterVersion?: number;
   dispatchShipDate?: string;
+  dispatchTxIds?: string[];
 };
 export type WeightCcRecipient = { name: string; address: string };
 export type WeightCcFields = { ccName?: string; cc?: string; ccRecipients?: WeightCcRecipient[] };
@@ -132,6 +145,7 @@ export function normalizeWeightInput(raw: unknown, forSend = false): WeightInput
   if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 100) {
     throw new WeightError("조정 품목은 1~100건까지 입력해주세요.");
   }
+  const selectedTx = new Set<string>();
   const items: WeightItem[] = input.items.map((value: unknown, index: number) => {
     if (!value || typeof value !== "object") throw new WeightError(`${index + 1}번째 품목을 확인해주세요.`);
     const r = value as Record<string, unknown>;
@@ -159,6 +173,18 @@ export function normalizeWeightInput(raw: unknown, forSend = false): WeightInput
     if (r.dispatchShipDate !== undefined && !isDispatchDate(r.dispatchShipDate)) {
       throw new WeightError("출고요청서의 출고일을 확인해주세요.");
     }
+    const txIds = r.dispatchTxIds;
+    if (txIds !== undefined) {
+      if (!r.dispatchShipDate || !r.masterId || !Array.isArray(txIds) || !txIds.length || txIds.length > 500) {
+        throw new WeightError("출고요청서의 선택 내역을 확인해주세요.");
+      }
+      for (const id of txIds) {
+        if (typeof id !== "string" || !id.trim() || id.length > 200 || hasControl(id) || selectedTx.has(id)) {
+          throw new WeightError("출고 선택이 중복되었거나 올바르지 않습니다.");
+        }
+        selectedTx.add(id);
+      }
+    }
     const row: WeightItem = {
       key: text(r.key ?? String(index), 80),
       centerCode,
@@ -173,6 +199,7 @@ export function normalizeWeightInput(raw: unknown, forSend = false): WeightInput
       unit,
       ...(r.masterId ? { masterId: r.masterId as string, masterVersion: Number(r.masterVersion) } : {}),
       ...(r.dispatchShipDate ? { dispatchShipDate: r.dispatchShipDate } : {}),
+      ...(txIds ? { dispatchTxIds: txIds } : {}),
     };
     if (
       forSend &&

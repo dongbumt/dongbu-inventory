@@ -167,6 +167,7 @@ export function WeightBatchEditor({
         {imported ? <>
           <strong>출고일 {imported.dispatchShipDate} · 입고일 {date}</strong>
           <span>실중량 입력 {input.items.filter((i) => i.actual !== null).length} / {input.items.length}건 · Enter로 다음 품목 이동</span>
+          {input.items.some((i) => i.dispatchTxIds) && <small>실중량을 직접 수정하면 해당 품목의 출고 연결이 해제됩니다.</small>}
         </> : <>
           <strong>한 메일에 담긴 품목 · {input.items.filter((i) => i.masterId).length}건</strong>
           <span>품목별 중량을 입력한 뒤 아래 메일 미리보기를 확인하세요.</span>
@@ -226,8 +227,9 @@ export function WeightBatchEditor({
                   <WeightKgInput
                     label={`${n + 1}번 품목 실중량`}
                     value={i.actual}
-                    onChange={(actual) => changeItem(n, { actual })}
+                    onChange={(actual) => changeItem(n, { actual, dispatchTxIds: undefined })}
                   />
+                  {i.dispatchTxIds && <small className="weight-muted">출고 {i.dispatchTxIds.length}건 연결</small>}
                 </td>
                 <td>
                   {imported ? weightUnit(i) : <input

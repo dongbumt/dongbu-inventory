@@ -19,7 +19,7 @@ import { applyWeightMasters, sameWeightRecipients, type WeightMaster } from "../
 import { weightOpenLabel } from "../lib/weight-open-tracking";
 import { WeightMasterSettings } from "./weight-master-settings";
 import { WeightBatchEditor } from "./weight-batch-editor";
-import { WeightDispatchDialog, type DispatchRow } from "./weight-dispatch-dialog";
+import { WeightDispatchDialog, type ImportedRow } from "./weight-dispatch-dialog";
 import { WeightKgInput } from "./weight-kg-input";
 import { WeightMasterPicker } from "./weight-master-picker";
 import { commonWeightDate } from "../lib/weight-batch";
@@ -256,7 +256,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
       cc: attempt.cc || "",
       ccRecipients: attempt.ccRecipients?.map((r) => ({ ...r })),
       subject: suggestedWeightSubject(attempt.items),
-      items: attempt.items.map(({ dispatchShipDate, ...i }) => ({ ...i, key: crypto.randomUUID() })),
+      items: attempt.items.map(({ dispatchShipDate, dispatchTxIds, ...i }) => ({ ...i, key: crypto.randomUUID() })),
     });
     setSelected(0);
     setDirty(true);
@@ -292,15 +292,15 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
   function canReplace() {
     return !dirty || window.confirm("저장하지 않은 작성 내용을 버리시겠습니까?");
   }
-  function applyDispatch(shipDate: string, rows: DispatchRow[], currentMasters: WeightMaster[]) {
+  function applyDispatch(shipDate: string, rows: ImportedRow[], currentMasters: WeightMaster[]) {
     if (!canImport || !canEdit || !input) return;
     const previous = dirty ? input.items : [];
     const retained = new Set<WeightItem>();
-    const items = rows.map(({ masterId, masterVersion, date, ordered }) => {
+    const items = rows.map(({ masterId, masterVersion, date, ordered, actual, dispatchTxIds }) => {
       const old = previous.find((i) => i.dispatchShipDate === shipDate && i.date === date &&
         i.masterId === masterId && i.masterVersion === masterVersion && i.ordered === ordered);
       if (old) retained.add(old);
-      return { ...newItem(), masterId, masterVersion, date, ordered, dispatchShipDate: shipDate, actual: old?.actual ?? null };
+      return { ...newItem(), masterId, masterVersion, date, ordered, dispatchShipDate: shipDate, actual, dispatchTxIds };
     });
     const next = applyWeightMasters({ ...newInput(), items }, currentMasters);
     if (previous.some((i) => !retained.has(i)) && !canReplace()) return;
@@ -424,7 +424,8 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
             </button>
           </div>
           {importing && canEdit && canImport && (
-            <WeightDispatchDialog request={post} onClose={() => setImporting(false)} onApply={applyDispatch} />
+            <WeightDispatchDialog request={post} previous={dirty ? input.items : []}
+              onClose={() => setImporting(false)} onApply={applyDispatch} />
           )}
           <fieldset disabled={!!busy || locked || !canEdit} className="weight-fieldset">
             <section className="card">

@@ -323,7 +323,7 @@ async function saveDraft(sql: Tx, body: Body, canImport: boolean) {
   // server-side master determines contacts, locations, items and subject.
   const catalog = await masters(sql);
   const input = applyWeightMasters(normalizeWeightInput(body.input), catalog);
-  await validateDispatch(sql, input, catalog, canImport);
+  await validateDispatch(sql, input, catalog, canImport, body.id == null ? undefined : versioned(body).id);
   const values = { ...contactValues(input), subject: input.subject, items: JSON.stringify(input.items) };
   if (body.id == null) {
     const [row] = await sql<DraftRow[]>`insert into welstory_private.weight_adjustments
@@ -346,7 +346,7 @@ async function begin(sql: Tx, body: Body, canImport: boolean) {
   const snapshot = normalizeWeightInput(draft(before), true);
   const catalog = await masters(sql);
   const current = applyWeightMasters(snapshot, catalog);
-  await validateDispatch(sql, current, catalog, canImport);
+  await validateDispatch(sql, current, catalog, canImport, id);
   const keys = ["centerCode", "siteCode", "siteName", "itemCode", "itemName", "request"] as const;
   if (
     !sameWeightRecipients(current, snapshot) || current.subject !== snapshot.subject ||

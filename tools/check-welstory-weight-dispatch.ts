@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import postgres from "npm:postgres@3.4.7";
 import { createHandler } from "../supabase/functions/welstory-weight/handler.ts";
+import { matchShipment } from "../supabase/functions/welstory-weight/dispatch-shipments.ts";
 import type { WeightMaster } from "../supabase/functions/welstory-weight/weight-master.ts";
 
 const host = Deno.env.get("PGHOST"), port = Number(Deno.env.get("PGPORT")), database = Deno.env.get("PGDATABASE");
@@ -40,6 +41,17 @@ function random() {
 }
 type Body = Record<string, unknown>;
 async function test(db: postgres.Sql) {
+  const target = { centerCode: "E700", itemCode: "QA", itemName: "(시험)수입우곱창/냉동소창자,호주산,KG" };
+  const shipment = { id: "qa", trader: "삼성(오산센터)", productId: "", product: "곱창", weight: 15.4, boxes: 1,
+    brand: "", origin: "호주산", note: "", lot: "QA" };
+  assert.equal(matchShipment(target, [], shipment, false)?.weight, 15.4);
+  assert.equal(matchShipment(target, [], { ...shipment, origin: "국내산" }, false), null);
+  assert.equal(matchShipment(target, [], { ...shipment, origin: "" }, false)?.manualOnly, true);
+  assert.equal(matchShipment({ ...target, itemName: "(시험)돈후지,국내산" }, [],
+    { ...shipment, origin: "국내산", product: "미후지(작업)" }, false), null);
+  assert.equal(matchShipment({ ...target, itemName: "(시험)냉장우살치살,미국산" },
+    [{ product_id: "raw", product_name: "냉장살치살" }],
+    { ...shipment, origin: "미국산", productId: "processed", product: "냉장살치살(작업)" }, false)?.manualOnly, false);
   const auth = random(), mailKey = random();
   const role = crypto.randomUUID(), user = crypto.randomUUID();
   const recipient = "qa-crm@example.invalid";
@@ -291,4 +303,71 @@ async function test(db: postgres.Sql) {
   console.log(
     "PASS: permissions & current orders checked on save and send, drafts, mock delivery, history and manual entry",
   );
+
+  // Two sites at the same center order the same SKU. Both must see both transactions,
+  // including a manual posting, without inferring a site from the ordered weight.
+  await seeOrders(true);
+  const sku = "1000800129";
+  const siteA = await register(sku, { siteName: "시험 A", itemName: "(시험)삼겹살,독일산,KG" });
+  const siteB = await register(sku, { siteName: "시험 B", siteCode: "00123458", itemName: siteA.itemName });
+  await snapshot(shipDate, [...orders, ...[siteA, siteB].map((m) => line(m, { ...codes, siteCode: m.siteCode, qty: 15 }))]);
+  await db`insert into welstory_private.catalog_items(code,name,spec,unit,links)
+    values (${sku},${siteA.itemName},'시험','KG','[{"product_id":"qa-sku","product_name":"삼겹살","memos":["시험"]}]')`;
+  await db`insert into public.transactions(id,date,type,product,trader,lot,origin,weight,amount,raw)
+    select id, ${shipDate}::date + day_offset, kind, product, trader, 'QA-LOT', origin, kg, 99999,
+      '{"boxCount":1,"stockNote":"시험"}'::jsonb || extra
+    from (values
+      ('qa-a',0,'출고','삼겹살','삼성(용인센터)','독일',14.76,'{"_pdaAction":"ship","labelProductId":"qa-sku"}'::jsonb),
+      ('qa-b',0,'출고','삼겹살','삼성(용인센터)','독일산',15.02,'{}'),
+      ('qa-center',0,'출고','삼겹살','삼성(김해센터)','독일',15,'{}'),
+      ('qa-date',1,'출고','삼겹살','삼성(용인센터)','독일',15,'{}'),
+      ('qa-product',0,'출고','미박삼겹살','삼성(용인센터)','독일',15,'{}'),
+      ('qa-origin',0,'출고','삼겹살','삼성(용인센터)','미국',15,'{}'),
+      ('qa-in',0,'입고','삼겹살','삼성(용인센터)','독일',15,'{}'),
+      ('qa-pending',0,'출고','삼겹살','삼성(용인센터)','독일',15,'{"_pdaProvisional":true}'),
+      ('qa-memo',0,'출고','삼겹살','삼성(용인센터)','독일',15,'{"stockNote":"다른 규격"}')
+    ) as f(id,day_offset,kind,product,trader,origin,kg,extra)`;
+  const candidates = async (site: WeightMaster) => findRow(await lookup(), site).candidates as Body[];
+  const available = await candidates(siteA);
+  assert.deepEqual(available.map((c) => [c.id, c.weight, c.lot, c.used, c.manualOnly]), [
+    ["qa-a", 14.76, "QA-LOT", false, false],
+    ["qa-b", 15.02, "QA-LOT", false, false],
+  ]);
+  assert(available.every((c) => !("amount" in c) && !("price" in c)));
+  assert.deepEqual(await candidates(siteB), available);
+  const picked = (m: WeightMaster, actual: number, ...dispatchTxIds: string[]) => ({
+    ...item, masterId: m.id, masterVersion: m.version, ordered: 15, actual, dispatchTxIds,
+  });
+  const a = picked(siteA, 14.76, "qa-a"), b = picked(siteB, 15.02, "qa-b");
+  const linked = (...items: Body[]) => ({ input: { items } });
+  await denied("save", linked({ ...a, dispatchShipDate: undefined }));
+  await denied("save", linked(a, picked(siteB, 14.76, "qa-a")));
+  assert.equal(await denied("save", linked(picked(siteA, 15, "qa-center"))), 409);
+  assert.equal(await denied("save", linked(picked(siteA, 15, "qa-a"))), 409);
+  const initial = (await ok("save", linked(a))).document;
+  assert.deepEqual(initial.items[0].dispatchTxIds, ["qa-a"]);
+  assert.deepEqual((await candidates(siteB)).map((c) => c.used), [true, false]);
+  assert.equal(await denied("save", linked(picked(siteB, 14.76, "qa-a"))), 409);
+  // A draft can keep its own selections or combine multiple boxes into one site.
+  const combined = (await ok("save", { ...ref(initial), ...linked(picked(siteA, 29.78, "qa-a", "qa-b")) })).document;
+  assert.deepEqual(combined.items[0].dispatchTxIds, ["qa-a", "qa-b"]);
+  const revised = (await ok("save", { ...ref(combined), ...linked(a, b) })).document;
+  const ready = await state();
+  await db`update public.transactions set weight=15.01 where id='qa-b'`;
+  assert.equal(await denied("send", ref(revised)), 409);
+  await db`update public.transactions set weight=15.02, deleted_at=now() where id='qa-b'`;
+  assert.deepEqual((await candidates(siteB)).map((c) => c.id), ["qa-a"]);
+  assert.equal(await denied("send", ref(revised)), 409);
+  assert.deepEqual(await state(), ready);
+  assert.equal(sends().length, 1);
+  await db`update public.transactions set deleted_at=null where id='qa-b'`;
+  const posted = await ok("send", ref(revised));
+  assert.equal(posted.document.status, "sent");
+  assert.deepEqual(posted.attempt.items.map((i: Body) => i.dispatchTxIds), [["qa-a"], ["qa-b"]]);
+  assert.equal(sends().length, 2);
+  const outgoing = sends()[1].input as { items: Body[] };
+  assert.deepEqual(outgoing.items.map((i) => i.actual), [14.76, 15.02]);
+  assert(outgoing.items.every((i) => !("dispatchTxIds" in i)));
+  assert.equal(await denied("save", linked(a)), 409);
+  console.log("PASS: shipment filtering, selections, duplicate protection, stale sends and private transaction links");
 }

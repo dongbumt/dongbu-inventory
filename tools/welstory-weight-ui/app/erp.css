@@ -79,6 +79,15 @@ button:hover:enabled {filter: brightness(.965)}
 .weight-dispatch .table-wrap {max-height: 39dvh}
 .weight-dispatch .table-wrap table {min-width: 600px}
 .weight-dispatch .table-wrap .num {min-width: 112px}
+.weight-dispatch .weight-shipment-cell .btn {white-space: nowrap; min-width: 110px; color: var(--primary)}
+.weight-shipment-cell small {display: inline-block; color: var(--muted); margin-left: 6px}
+.weight-dispatch .weight-shipment-detail td {text-align: left; background: #f6f7f9; padding: 10px 16px}
+.weight-shipment-heading {display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: center}
+.weight-shipment-option {display: grid; grid-template-columns: auto 85px 1fr auto; gap: 8px; align-items: center; padding: 8px 0; cursor: pointer}
+.weight-shipment-option + .weight-shipment-option {border-top: 1px solid var(--border)}
+.weight-shipment-option[aria-disabled=true] {color: var(--muted); cursor: default}
+.weight-shipment-option small {color: var(--muted)}
+.weight-dispatch-rows .weight-shipment-option input {margin: 0}
 .weight-dispatch input[type=checkbox] {width: 17px; height: 17px; accent-color: var(--primary)}
 .weight-dispatch details {margin-top: 14px}
 .weight-dispatch summary {cursor: pointer; font-weight: 600; margin-bottom: 8px}
@@ -87,6 +96,7 @@ button:hover:enabled {filter: brightness(.965)}
 .weight-dispatch-footer .alert {padding: 4px 0; background: none; border: 0}
 .weight-imported .weight-batch-summary {margin-top: 0; flex-wrap: wrap}
 .weight-imported .weight-batch-table table {min-width: 740px}
+.weight-imported .weight-batch-table td > small {display: block; margin-top: 3px}
 .weight-imported .weight-batch-table input[type=number] {border-color: var(--primary); font-size: 14px; font-weight: 600}
 @media (max-width: 860px) {
   .weight-dispatch-footer .btn {width: 100%}
@@ -107,7 +117,7 @@ button:hover:enabled {filter: brightness(.965)}
 .alert {display: flex; gap: 10px; align-items: baseline; padding: 12px 14px; border-radius: 6px}
 .alert strong {flex-shrink: 0}
 .alert.error {border:1px solid #dfc8c5; background:#fffafa; color:#933529}
-@media (max-width: 630px) {
+@media (max-width: 760px) {
   .weight-dispatch .weight-history-dialog-header {display: grid; grid-template-columns: 1fr auto; padding: 10px}
   .weight-dispatch .weight-history-dialog-content, .weight-dispatch .weight-dispatch-footer {padding: 10px}
   .weight-dispatch .weight-dispatch-search {gap: 5px}
@@ -121,6 +131,13 @@ button:hover:enabled {filter: brightness(.965)}
   .weight-dispatch-rows tr td:nth-child(3) {grid-column: 2}
   .weight-dispatch .weight-dispatch-rows tr td:nth-child(4) {grid-column: 3; grid-row: 1; min-width: 0}
   .weight-dispatch-rows tr td:last-child {text-align: right; font-size: 12px}
+  .weight-dispatch-rows tr td.weight-shipment-cell {grid-column: 2/-1; grid-row: 3; text-align: left; padding-top: 5px}
+  .weight-dispatch-rows tr.weight-shipment-detail {display: block; background: #f6f7f9}
+  .weight-dispatch .weight-shipment-detail td {display: block; padding: 2px}
+  .weight-shipment-option {grid-template-columns: auto 1fr auto; gap: 3px 8px}
+  .weight-shipment-option span {grid-row: 2; grid-column: 2/-1}
+}
+@media (max-width: 630px) {
   .weight-view-tabs h2 {width: 100%}
   .weight-menu .weight-view-tabs button {flex: 1; font-size: 12px; white-space: nowrap; padding: 9px 4px}
   .card {padding: 12px}
