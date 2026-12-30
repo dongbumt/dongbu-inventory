@@ -6060,6 +6060,14 @@ function renderPageById(id, reason='menu'){
     else if(id==='p-welstory-weight') asyncTask=DBMTWelstoryWeight.open();
     else if(id==='p-operating-profit'||id==='p-cost-allocation') asyncTask=DBMTManagementAllocation.open(id,reason);
     else if(id?.startsWith('p-profit-')) asyncTask=DBMTManagementProfit.open(id,reason);
+    else if(id==='p-employees'){
+      if(reason==='menu'||reason==='resume'){
+        _empSortKey='position';
+        _empSortDir='asc';
+      }
+      renderEmployees();
+      renderRetiredEmployees();
+    }
     else if(reason==='resume') asyncTask=resumeWorkspacePage(id);
     else switch(id){
       case 'p-schedule':
@@ -6185,10 +6193,6 @@ function renderPageById(id, reason='menu'){
         break;
       case 'p-doccheck':
         openDocCheckPage();
-        break;
-      case 'p-employees':
-        renderEmployees();
-        renderRetiredEmployees();
         break;
       case 'p-leaves':
         initializePageOnce(id, ()=>{
@@ -19872,7 +19876,7 @@ let weekendWorkRecs = JSON.parse(localStorage.getItem('dbmt_weekend_work')||'[]'
 let leaveDeductRecs = JSON.parse(localStorage.getItem('dbmt_leave_deductions')||'[]');
 let _empEditId  = null;
 const EMP_POSITION_ORDER = ['대표','실장','본부장','과장','대리','주임','팀장','사원','알바'];
-let _empSortKey = 'name';
+let _empSortKey = 'position';
 let _empSortDir = 'asc';
 
 function empSort(key){
@@ -20020,6 +20024,10 @@ function renderEmployees(){
   const active = employees.filter(e=>!e.resignDate);
   const cntEl = document.getElementById('emp-active-count');
   if(cntEl) cntEl.textContent = active.length ? `(재직 ${active.length}명)` : '';
+  ['name','position','hireDate'].forEach(k=>{
+    const th = document.getElementById('emp-th-'+k);
+    if(th) th.textContent = (k==='name'?'이름':k==='position'?'직책':'입사일') + (_empSortKey===k?(_empSortDir==='asc'?' ▲':' ▼'):' ↕');
+  });
   if(!active.length){
     tbody.innerHTML='<tr><td colspan="11" style="text-align:center;padding:20px;color:#888">등록된 재직 직원이 없습니다.</td></tr>';
     // 셀렉트도 비워주기
@@ -20039,6 +20047,12 @@ function renderEmployees(){
     if(_empSortKey==='position'){
       av=String(av).trim();
       bv=String(bv).trim();
+      if(av===bv){
+        // 직책 정렬 방향과 관계없이 같은 직책은 먼저 입사한 순서로 표시합니다.
+        const ad=String(a.hireDate||'').trim(), bd=String(b.hireDate||'').trim();
+        if(!ad||!bd) return Number(!ad)-Number(!bd);
+        return ad<bd?-1:ad>bd?1:0;
+      }
       const ai=EMP_POSITION_ORDER.indexOf(av), bi=EMP_POSITION_ORDER.indexOf(bv);
       if(ai>=0&&bi>=0) return _empSortDir==='asc'?ai-bi:bi-ai;
       // 정렬 방향과 관계없이 지정 외 직책은 뒤에, 공란은 맨 끝에 둡니다.
@@ -20047,11 +20061,6 @@ function renderEmployees(){
     }
     if(_empSortDir==='asc') return av<bv?-1:av>bv?1:0;
     return av>bv?-1:av<bv?1:0;
-  });
-  // 정렬 표시 업데이트
-  ['name','position','hireDate'].forEach(k=>{
-    const th = document.getElementById('emp-th-'+k);
-    if(th) th.textContent = (k==='name'?'이름':k==='position'?'직책':'입사일') + (_empSortKey===k?(_empSortDir==='asc'?' ▲':' ▼'):' ↕');
   });
   tbody.innerHTML = sorted.map(e=>{
     const view=LeaveUI.ledger(e,asOf);
