@@ -236,7 +236,7 @@ window.LeaveUI = (function(L){
         input('통상시급 (원)','rate','number',terms?.rate||'','min="0" step="any"')+
         input('1일 소정시간','hours','number',terms?.hours||8,'step="any" min="0" max="8"')+btn('시급 저장','rate')+'</div>':'')+
       (edit&&y>Number(e.hireDate.slice(0,4))?'<details><summary>'+y+'년 출근율 등 예외 조정</summary><div class="lp-fields">'+
-        input('회계연도 부여 (월별 제외)','grant','number',book.grants?.[y]??L.fiscalGrant(e.hireDate,y))+
+        input('회계연도 부여 (월별 제외)','grant','number',book.grants?.[y]??L.fiscalGrant(e.hireDate,y),'min="0" max="25" step="0.5"')+
         input('입사 기념일 부여 (퇴직 비교)','legal','number',book.anniversaries?.[y]??Math.min(25,15+Math.floor((y-Number(e.hireDate.slice(0,4))-1)/2)))+
         btn('일수 저장','grant')+'</div></details>':'')+
       '<details><summary>변경 이력</summary><ul>'+(audit||'<li>변경 내역 없음</li>')+'</ul></details>'+close;

@@ -24,8 +24,10 @@
     if(diff<1) return 0;
     if(hire.endsWith('-01-01')) return annual(diff);
     if(diff>1) return annual(diff-1);
-    const days = Date.parse(start(y))-Date.parse(hire);
-    return Math.ceil(15*days/(Date.parse(start(y))-Date.parse(start(y-1))));
+    const boundary = Date.parse(start(y));
+    const prorated = 15*(boundary-Date.parse(hire))/(boundary-Date.parse(start(y-1)));
+    // Preserve full-day rounding on grants already issued before 2027.
+    return y<2027 ? Math.ceil(prorated) : Math.ceil(prorated*2)/2;
   }
   function termsAt(emp,date){
     return (emp.leaveBook?.rates || []).reduce((best,r)=>
