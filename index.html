@@ -1336,8 +1336,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
     <div id="prod-label-notice" hidden style="padding:12px;margin-bottom:12px;border:1px solid #ccc;border-radius:8px;background:#f5f5f5;color:#444;">
       라벨 생산완료로 등록된 일보입니다. 투입 원료를 바꿔도 생산품의 원산지는 유지됩니다. 이력번호는 수정 후 저장할 때 확인하여 정정할 수 있습니다.<br>
-      <strong>라벨 분할한 생산품은 해당 행의 라벨이 모두 미사용일 때만 품목을 변경할 수 있습니다.</strong>
-      사용한 라벨이 섞여 있으면 먼저 [라벨 분할]에서 미사용분을 분리하세요. 품목과 해당 생산품 비고만 함께 수정할 수 있으며 중량·박스수는 유지됩니다.<br>
+      <strong>라벨을 분할한 생산품은 해당 행의 모든 박스가 미사용이거나 출고 취소 후 원래 재고로 복원된 경우에 품목을 변경할 수 있습니다.</strong>
+      이동·반품·중량분할 이력이 있는 박스는 변경할 수 없습니다. 미사용분만 변경하려면 [라벨 분할]에서 먼저 분리하세요.
+      품목과 해당 생산품 비고만 함께 수정할 수 있으며 중량·박스수는 유지됩니다.<br>
       품목 변경 후 외포장 라벨을 재출력하면 기존 바코드에 변경된 품목명과 품목보고번호가 표시됩니다.
       이력번호를 정정하면 재출력 시 상단 고유바코드는 유지되고 하단 이력번호와 이력번호 바코드가 바뀝니다.
     </div>
@@ -13494,7 +13495,8 @@ async function saveAssignedProductChanges(previous,next,changes,inventoryRevisio
         throw new Error(result?.message || '라벨 연결 상태를 확인할 수 없습니다. 최신 내역을 다시 불러와 주세요.');
       if(!result.isAssigned)continue;
       if(result.productChangeReason)throw new Error(result.productChangeReason);
-      if(!result.labels?.length || result.labels.some(label=>label.selectable!==true))
+      // Restored shipments can change product but cannot be selected for another split.
+      if(!result.labels?.length || result.labels.some(label=>(label.productChangeAllowed ?? label.selectable)!==true))
         throw new Error(`${change.fromProduct}에 사용 이력이 있는 라벨이 있습니다. [라벨 분할]에서 미사용 라벨만 분리한 후 품목을 변경해 주세요.`);
       versions.push({...change,version:result.version});
     }
@@ -13522,7 +13524,7 @@ async function saveAssignedProductChanges(previous,next,changes,inventoryRevisio
         productCode:target.productCode,note:target.note});
       return `${before} → ${row.product} [${row.productCode || change.toProductId}]\n${row.qty} kg · ${row.boxCount}박스 · LOT ${row.lot || '-'}`;
     }).join('\n\n');
-    if(!confirm(`미사용 라벨의 생산품을 변경하시겠습니까?\n\n${summary}\n\n기존 바코드로 변경된 품목을 조회합니다. 중량·박스수·원산지·포장단위·등급은 유지됩니다.\n외포장 출력이력에서 재출력하면 변경한 품목명과 품목보고번호가 표시됩니다. 출고 전 기존 실물 라벨을 교체해 주세요.`))return true;
+    if(!confirm(`선택한 생산품의 품목을 변경하시겠습니까?\n\n${summary}\n\n기존 바코드로 변경된 품목을 조회합니다. 중량·박스수·원산지·포장단위·등급은 유지됩니다.\n외포장 출력이력에서 재출력하면 변경한 품목명과 품목보고번호가 표시됩니다. 출고 전 기존 실물 라벨을 교체해 주세요.`))return true;
     corrected._labelProductChanges=versions;
     // The server updates the original receipts atomically. Never replace these
     // rows locally with speculative journal postings before it confirms success.

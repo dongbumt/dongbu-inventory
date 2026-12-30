@@ -1,6 +1,6 @@
 """Exercise ERP SKU and LOT changes, reprints and PDA in a disposable local database only.
 
-Run after the ERP migrations through label_product_reprint, or on the earlier
+Run after the ERP migrations through label_product_restored_shipments, or on the earlier
 QA fixture through welstory_dispatch_baseline. All changes are rolled back.
 """
 import os
@@ -307,7 +307,7 @@ def check(db):
         assert balance(source) == (Decimal('20.44'), 5) and balance(target) == (2, 2)
         assert preserved() == before
 
-    def verify_change():
+    def verify_change(*, can_split=True):
         value = change()
         result = save(value)
         assert result['ok'], result
@@ -331,7 +331,7 @@ def check(db):
             assert item['stockRowId'] == target and item['product'] == product['name']
         assert lookup(2)['stockRowId'] == source and lookup(2)['product'] == old_name
         status = get(target)
-        assert status['canSplit'] and status['isAssigned'] and status['product'] == product['name']
+        assert status['canSplit'] is can_split and status['isAssigned'] and status['product'] == product['name']
         picks = one('select work_pick_private.search_boxes(%s)', product['name'])
         assert sorted(row['code'] for row in picks) == [logs[5]['code'], logs[6]['code']]
         assert all(row['product'] == product['name'] for row in picks)
@@ -354,6 +354,75 @@ def check(db):
         assert balance(source) == (Decimal('15.44'), 5)
         assert movements == data("select * from public.transactions where type<>'생산입고'")
     print('PASS: receive-only package remains scannable; shipments and splits in other groups remain untouched')
+
+    with db.transaction(force_rollback=True):
+        # A never-shipped label and one with multiple verified cancellations can share a row.
+        for _ in range(2):
+            shipped = ship([scan(5)])['items'][0]
+            assert f['cancel']([shipped['transactionId']])['ok']
+        mixed = get(target)
+        assert all(l['productChangeAllowed'] for l in mixed['labels'])
+        assert sum(l['selectable'] for l in mixed['labels']) == 1
+        verify_change()
+
+    with db.transaction(force_rollback=True):
+        # Both 1 kg boxes were shipped. Cancelling only one must not unlock the output.
+        ids = [item['transactionId'] for item in ship([scan(5), scan(6)])['items']]
+        assert f['cancel'](ids[:1])['ok']
+        partial = get(target)
+        assert partial['productChangeReason'] and balance(target) == (1, 1)
+        assert sum(label['productChangeAllowed'] for label in partial['labels']) == 1
+        reject(lambda: save(change()))
+        assert f['cancel'](ids[1:])['ok']
+        restored = get(target)
+        assert restored['productChangeReason'] == '' and not restored['canSplit']
+        assert all(label['productChangeAllowed'] and not label['selectable'] for label in restored['labels'])
+        assert balance(target) == (2, 2)
+        assert one("""select count(*) from public.pda_packages where production_id=%s and original_stock_row_id=%s
+                      and source_stock_row_id=%s and state='in_stock' and location=%s""",
+                   pid, target, target, FACTORY) == 2
+        reject(lambda: regroup(target, 5))
+        reject(lambda: save(candidate))  # confirmation predates shipment and cancellation
+        with db.transaction(force_rollback=True):
+            order = dict(id=f['uid']('reserved'), sourceInputs=[dict(sourceStock=dict(stockRowId=target), inputWeight=1)])
+            db.execute("update public.app_data set payload=payload||%s where key='workOrders'", (Jsonb([order]),))
+            assert get(target)['productChangeReason']
+            reject(lambda: save(change()))
+        with db.transaction(force_rollback=True):
+            ship([scan(5)])
+            rpc('dbmt_pda_commit', token, uuid.uuid4(), 'inbound', FACTORY, None, today, [scan(5)], 'QA')
+            assert get(target)['productChangeReason']
+            reject(lambda: save(change()))
+        with db.transaction(force_rollback=True):
+            # A round trip leaves the same quantity at the factory but is still a transfer.
+            transfer([scan(5)])
+            transfer([scan(5)], WAREHOUSE, FACTORY)
+            assert balance(target) == (2, 2) and get(target)['productChangeReason']
+            reject(lambda: save(change()))
+        with db.transaction(force_rollback=True):
+            # Missing proof of cancellation must fail closed, even if the box is back in stock.
+            db.execute("delete from pda_private.product_shipment_cancellations where transaction_id=%s", (ids[0],))
+            assert get(target)['productChangeReason']
+            reject(lambda: save(change()))
+        prior = scan(5)
+        cancelled = data("select * from public.transactions where id=any(%s) and deleted_at is not null", ids)
+        assert len(cancelled) == 2
+        verify_change(can_split=False)
+        verify_reprints(history())
+        reject(lambda: ship([prior]))
+        reship = ship([scan(5), scan(6)])
+        new_ids = [item['transactionId'] for item in reship['items']]
+        assert balance(target) == (0, 0)
+        assert one("""select count(*) from public.transactions where id=any(%s) and deleted_at is null
+                      and product=%s and raw->>'stockRowId'=%s""", new_ids, product['name'], target) == 2
+        assert data("select * from public.transactions where id=any(%s)", ids) == cancelled
+        locked = get(target)
+        assert locked['productChangeReason'] and not any(label['productChangeAllowed'] for label in locked['labels'])
+        replacement = dict(product, id=f['uid']('other'), name='QA 다른 제품', productCode='QA-OTHER')
+        db.execute("update public.app_data set payload=payload||%s where key='labelProducts'", (Jsonb([replacement]),))
+        reject(lambda: save(change(selected=replacement)))
+        assert audits() == 1 and preserved() == before
+    print('PASS: fully cancelled shipments unlock only SKU correction; original codes reship under new SKU and lock again')
 
     prior = scan(5)
     verify_change()
@@ -536,6 +605,9 @@ def main():
                 migrate(db, 'label_product_reprint')
             if not db.execute("select to_regprocedure('label_print_private.reprint_lots(text)')").fetchone()[0]:
                 migrate(db, 'label_lot_reprint')
+            if not db.execute("""select strpos(pg_get_functiondef('label_stock_private.snapshot(text,text)'::regprocedure),
+                                           'productChangeAllowed') > 0""").fetchone()[0]:
+                migrate(db, 'label_product_restored_shipments')
             db.execute("insert into public.app_data(key,payload) values('workOrders','[]') on conflict do nothing")
             with db.transaction(force_rollback=True):
                 check(db)
