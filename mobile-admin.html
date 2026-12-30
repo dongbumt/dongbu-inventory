@@ -84,7 +84,6 @@
       <button type="button" data-view="stock" onclick="showView('stock')"><span class="mark">▦</span>재고현황</button>
       <button type="button" data-view="driver" onclick="showView('driver')"><span class="mark">◉</span>기사근태</button>
       <button type="button" data-view="employees" onclick="showView('employees')"><span class="mark">●</span>직원정보</button>
-      <button type="button" data-view="expenses" onclick="showView('expenses')"><span class="mark">₩</span>지출관리</button>
       <button type="button" data-view="welstory-stock" onclick="showView('welstory-stock')"><span class="mark">▦</span>삼성웰스토리 재고</button>
       <button type="button" data-view="welstory-dispatch" onclick="showView('welstory-dispatch')"><span class="mark">▤</span>출고요청서</button>
     </nav>
@@ -205,15 +204,6 @@
       </div></div>
       <div id="employee-list" class="list"></div>
     </section>
-
-    <section id="view-expenses" class="view">
-      <div class="section-head"><h1>지출관리</h1><span id="expense-count" class="count"></span></div>
-      <div class="controls"><div class="control-row">
-        <input id="expense-month" type="month" onchange="renderExpenses()"><select id="expense-category" onchange="renderExpenses()"><option value="">전체 카테고리</option></select>
-        <input id="expense-search" class="wide" type="search" placeholder="거래처·품목·메모 검색" oninput="renderExpenses()">
-      </div></div>
-      <div id="expense-summary" class="summary"></div><div id="expense-list" class="list"></div>
-    </section>
   </main>
 
   <script src="stock-locations.js?v=20261201"></script>
@@ -228,7 +218,7 @@
   <script src="ledger-model.js?v=20261223merge1"></script>
   <script src="welstory-model.js?v=20261228specactive1"></script>
   <script src="mobile-welstory.js?v=20261221dispatch1"></script>
-  <script src="mobile-admin-loader.js?v=20261229login1"></script>
+  <script src="mobile-admin-loader.js?v=20261230privacy1"></script>
   <script>
     const SUPABASE_URL='https://hdwjwtmbsxfjrlvicgnn.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY='sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg';
@@ -324,7 +314,7 @@
     async function refreshAll(){await loadSnapshot()}
     async function retryMobileData(){if(snapshot)await showView(currentView);else await loadSnapshot()}
     async function showView(name){
-      const valid=['schedule','production-plan','transactions','production','workorders','stock','driver','employees','expenses','welstory-stock','welstory-dispatch'];if(!valid.includes(name))name='schedule';
+      const valid=['schedule','production-plan','transactions','production','workorders','stock','driver','employees','welstory-stock','welstory-dispatch'];if(!valid.includes(name))name='schedule';
       if(!adminToken||!snapshot)return;
       currentView=name;localStorage.setItem(VIEW_KEY,name);
       const token=adminToken,request=++viewRequest,active=()=>token===adminToken&&request===viewRequest&&!!snapshot;
@@ -338,7 +328,7 @@
           if(!active())return;
           if(section==='transactions')snapshot.transactions=data;
           else if(section==='production')snapshot.prod=data;
-          else snapshot.appData[{schedule:'scheduleEvents',employees:'employees',expenses:'expenseList'}[section]]=data;
+          else snapshot.appData[{schedule:'scheduleEvents',employees:'employees'}[section]]=data;
           loadedSections.add(section);
         }
         if(!active())return;
@@ -348,7 +338,7 @@
         if(name.startsWith('welstory-'))await mobileWelstory.show(name);
         else if(name==='production-plan'||name==='workorders')await DBMTMobileProduction.show(name);
         else if(name==='driver')await loadDriverWeek(true);
-        else ({schedule:renderSchedule,transactions:renderTransactions,production:renderProduction,stock:renderStock,employees:renderEmployees,expenses:renderExpenses}[name])();
+        else ({schedule:renderSchedule,transactions:renderTransactions,production:renderProduction,stock:renderStock,employees:renderEmployees}[name])();
         if(active())window.scrollTo({top:0,behavior:'instant'});
       }catch(err){
         if(!active())return;
@@ -358,9 +348,9 @@
     }
     function prepareFilters(){
       const now=localDate(),from=monthStart();['tx-from','prod-from'].forEach(id=>{if(!document.getElementById(id).value)document.getElementById(id).value=from});['tx-to','prod-to'].forEach(id=>{if(!document.getElementById(id).value)document.getElementById(id).value=now});
-      if(!document.getElementById('schedule-month').value)document.getElementById('schedule-month').value=now.slice(0,7);if(!document.getElementById('expense-month').value)document.getElementById('expense-month').value=now.slice(0,7);if(!document.getElementById('driver-week').value)document.getElementById('driver-week').value=monday(now);
+      if(!document.getElementById('schedule-month').value)document.getElementById('schedule-month').value=now.slice(0,7);
+      if(!document.getElementById('driver-week').value)document.getElementById('driver-week').value=monday(now);
       const locationFilter=document.getElementById('stock-location'),selectedLocation=locationFilter.value;const locations=[...new Set(stockRows.map(row=>row.stockLocation).filter(Boolean))].sort();locationFilter.innerHTML='<option value="">전체 지점</option>'+locations.map(v=>`<option value="${text(v)}">${text(DBMTStockLocations.label(v))}</option>`).join('');if(locations.includes(selectedLocation))locationFilter.value=selectedLocation;
-      const categoryFilter=document.getElementById('expense-category'),selectedCategory=categoryFilter.value;const categories=[...new Set(getAppData('expenseList').map(row=>String(row.category||'').trim()).filter(Boolean))].sort();categoryFilter.innerHTML='<option value="">전체 카테고리</option>'+categories.map(v=>`<option>${text(v)}</option>`).join('');if(categories.includes(selectedCategory))categoryFilter.value=selectedCategory;
     }
 
     function scheduleDateKey(year,month,day){return `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`}
@@ -470,14 +460,25 @@
       const rows=driverData?.attendance||[];const total=rows.reduce((s,row)=>s+number(row.recognized_minutes),0),bonus=rows.reduce((s,row)=>s+number(row.bonus_minutes),0);document.getElementById('driver-count').textContent=`${rows.length}건`;document.getElementById('driver-summary').innerHTML=`<span>인정근로 <strong>${minutes(total)}</strong></span><span>인천가산 <strong>${minutes(bonus)}</strong></span>`;
       document.getElementById('driver-list').innerHTML=rows.length?limitedRows(rows,row=>`<div class="row"><div class="row-top"><div class="row-title">${text(row.employee_name||'-')}</div><div class="row-value">${row.recognized_minutes==null?'근무 중':minutes(row.recognized_minutes)}</div></div><div class="meta"><span>${text(row.work_date||'-')}</span><span>${kstTime(row.start_at)} → ${kstTime(row.end_at)}</span><span>휴게 ${minutes(row.break_minutes)}</span><span>가산 ${minutes(row.bonus_minutes)}</span></div><div class="meta"><span>${text(row.start_location_name||row.start_region||'-')} → ${text(row.end_location_name||row.end_region||'-')}</span></div></div>`):empty('선택한 주의 근태기록');
     }
-    function renderEmployees(){
-      const state=document.getElementById('employee-state').value,q=document.getElementById('employee-search').value.trim().toLowerCase();const rows=getAppData('employees').filter(row=>{const retired=!!row.resignDate,hay=[row.name,row.position,row.phone].join(' ').toLowerCase();return(state==='all'||(state==='active'&&!retired)||(state==='retired'&&retired))&&(!q||hay.includes(q))}).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ko'));
-      document.getElementById('employee-count').textContent=`${rows.length}명`;document.getElementById('employee-list').innerHTML=rows.length?rows.map(row=>`<div class="row"><div class="row-top"><div class="row-title">${text(row.name||'-')} <span class="tag">${text(row.position||'직책 없음')}</span></div><div class="row-value">${row.resignDate?'퇴직':'재직'}</div></div><div class="meta"><span>입사 ${text(dateValue(row.hireDate)||'-')}</span>${row.resignDate?`<span>퇴사 ${text(dateValue(row.resignDate))}</span>`:''}${row.healthExpiry?`<span>보건증 ${text(dateValue(row.healthExpiry))}</span>`:''}</div><div class="meta">${row.phone?`<a class="phone" href="tel:${text(row.phone)}">${text(row.phone)}</a>`:''}<span>${text(row.addr||'')}</span>${number(row.monthlySalary)?`<span>월급 ${money(row.monthlySalary)}원</span>`:''}</div></div>`).join(''):empty('직원정보');
+    const employeePositions=['대표','실장','본부장','과장','대리','주임','팀장','사원','기사','알바'];
+    function compareEmployeePosition(a,b){
+      const left=String(a.position||'').trim(),right=String(b.position||'').trim();
+      if(left!==right){
+        const i=employeePositions.indexOf(left),j=employeePositions.indexOf(right);
+        if(i!==j)return i<0?1:j<0?-1:i-j;
+        return Number(!left)-Number(!right)||left.localeCompare(right,'ko');
+      }
+      const hiredA=dateValue(a.hireDate),hiredB=dateValue(b.hireDate);
+      return Number(!hiredA)-Number(!hiredB)||hiredA.localeCompare(hiredB)||
+        String(a.name||'').localeCompare(String(b.name||''),'ko');
     }
-    function renderExpenses(){
-      const month=document.getElementById('expense-month').value||localDate().slice(0,7),category=document.getElementById('expense-category').value,q=document.getElementById('expense-search').value.trim().toLowerCase();const rows=getAppData('expenseList').filter(row=>{const hay=[row.store,row.item,row.note,row.paytype].join(' ').toLowerCase();return dateValue(row.date).startsWith(month)&&(!category||row.category===category)&&(!q||hay.includes(q))}).sort((a,b)=>dateValue(b.date).localeCompare(dateValue(a.date)));
-      const total=rows.reduce((s,row)=>s+number(row.amount),0);document.getElementById('expense-count').textContent=`${rows.length}건`;document.getElementById('expense-summary').innerHTML=`<span>${text(month)}</span><span>합계 <strong>${money(total)}원</strong></span>`;
-      document.getElementById('expense-list').innerHTML=rows.length?limitedRows(rows,row=>`<div class="row"><div class="row-top"><div class="row-title">${text(row.store||row.item||'-')}</div><div class="row-value">${money(row.amount)}원</div></div><div class="meta"><span>${text(dateValue(row.date))}</span><span class="tag">${text(row.category||'미분류')}</span><span>${text(row.paytype||'-')}</span>${row.item?`<span>${text(row.item)}</span>`:''}${row.note?`<span>${text(row.note)}</span>`:''}</div></div>`):empty('지출내역');
+    function renderEmployees(){
+      const state=document.getElementById('employee-state').value,q=document.getElementById('employee-search').value.trim().toLowerCase();
+      const rows=getAppData('employees').filter(row=>{
+        const retired=!!row.resignDate,hay=[row.name,row.position,row.phone].join(' ').toLowerCase();
+        return (state==='all'||(state==='active'&&!retired)||(state==='retired'&&retired))&&(!q||hay.includes(q));
+      }).sort(compareEmployeePosition);
+      document.getElementById('employee-count').textContent=`${rows.length}명`;document.getElementById('employee-list').innerHTML=rows.length?rows.map(row=>`<div class="row"><div class="row-top"><div class="row-title">${text(row.name||'-')} <span class="tag">${text(row.position||'직책 없음')}</span></div><div class="row-value">${row.resignDate?'퇴직':'재직'}</div></div><div class="meta"><span>입사 ${text(dateValue(row.hireDate)||'-')}</span>${row.resignDate?`<span>퇴사 ${text(dateValue(row.resignDate))}</span>`:''}${row.healthExpiry?`<span>보건증 ${text(dateValue(row.healthExpiry))}</span>`:''}</div><div class="meta">${row.phone?`<a class="phone" href="tel:${text(row.phone)}">${text(row.phone)}</a>`:''}<span>${text(row.addr||'')}</span></div></div>`).join(''):empty('직원정보');
     }
 
     if(adminToken)loadSnapshot();

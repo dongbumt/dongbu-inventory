@@ -6,7 +6,7 @@
   'use strict';
   const sections = {
     schedule:['schedule'], transactions:['transactions'], production:['transactions','production'],
-    stock:['transactions'], workorders:['transactions'], employees:['employees'], expenses:['expenses'],
+    stock:['transactions'], workorders:['transactions'], employees:['employees'],
     'production-plan':[], driver:[], 'welstory-stock':[], 'welstory-dispatch':[]
   };
   const needs = view => [...(sections[view] || [])];

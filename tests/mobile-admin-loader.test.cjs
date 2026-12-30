@@ -11,11 +11,13 @@ function fixture(handler){
     constructor(id){this.id=id;this.value='';this.innerHTML='';this.textContent='';this.dataset={};this.tags=new Set();this.classList={add:(v)=>this.tags.add(v),remove:(v)=>this.tags.delete(v),contains:(v)=>this.tags.has(v),toggle:(v,b)=>b===undefined?(this.tags.has(v)?this.tags.delete(v):this.tags.add(v)):b?this.tags.add(v):this.tags.delete(v)}; }
   }
   function el(id){if(!nodes.has(id))nodes.set(id,new Element(id));return nodes.get(id)}
-  const views=['schedule','transactions','production','stock','workorders','employees','expenses','driver','production-plan','welstory-stock','welstory-dispatch'];
+  const views=Array.from(html.matchAll(/<button\b[^>]*\bdata-view="([^"]+)"/g),m=>m[1]);
   const doc={getElementById:el,querySelectorAll(sel){if(sel==='.view')return views.map(x=>el('view-'+x));if(sel==='.menu button')return views.map(v=>{let e=el('menu-'+v);e.dataset.view=v;return e});return []}};
   const context=vm.createContext({console,document:doc,window:{addEventListener(){},scrollTo(){}},localStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},DBMTMobileAdminLoader:{...loader,request:(rpc,t,s,x,a)=>loader.request(rpc,t,s,x,a,async()=>{}),read:(rpc,t,s,a)=>loader.read(rpc,t,s,a,async()=>{})},DBMTMobileProduction:{reset(){},show:async name=>renders.push(name)},DBMTMobileWelstory:{create:()=>({reset(){},show:async name=>renders.push(name)})},DBMTStockLocations:{label:x=>x},fetch:async(url,options)=>{const name=url.split('/').at(-1),body=JSON.parse(options.body);calls.push({name,...body});try{let r=await handler(name,body);return {ok:true,status:200,text:async()=>JSON.stringify(r)}}catch(e){return{ok:false,status:e.status||500,text:async()=>JSON.stringify({message:e.message,code:e.code})}}},renders});
   vm.runInContext(source,context);
-  vm.runInContext("renderSchedule=()=>renders.push('schedule');renderTransactions=()=>renders.push('transactions');renderProduction=()=>renders.push('production');renderStock=()=>renders.push('stock');renderEmployees=()=>renders.push('employees');renderExpenses=()=>renders.push('expenses');renderDriver=()=>renders.push('driver');buildStockRows=rows=>{renders.push('stock-ledger:'+rows.map(r=>r.id).join(','));return []};",context);
+  vm.runInContext("renderSchedule=()=>renders.push('schedule');renderTransactions=()=>renders.push('transactions');renderProduction=()=>renders.push('production');renderStock=()=>renders.push('stock');renderDriver=()=>renders.push('driver');buildStockRows=rows=>{renders.push('stock-ledger:'+rows.map(r=>r.id).join(','));return []};",context);
+  const renderEmployees=context.renderEmployees;
+  context.renderEmployees=()=>{renders.push('employees');renderEmployees()};
   function run(code){return vm.runInContext(code,context)}
   function start(view='schedule'){return run(`adminToken='${token}';localStorage.setItem(TOKEN_KEY,adminToken);currentView='${view}';loadSnapshot()`)}
   return {calls,values,el,run,start,renders};
@@ -30,6 +32,33 @@ test('normal login fetches only session and selected schedule, no driver or ledg
 });
 test('saved Welstory dispatch or stock view does not load unrelated full snapshot or driver',async()=>{
  for(const view of ['welstory-dispatch','welstory-stock']){const f=fixture(async()=>account);await f.start(view);assert.deepEqual(f.calls.map(x=>x.p_section),['session']);assert.deepEqual(f.renders,[view]);}
+});
+test('a saved expenses view falls back to schedule without requesting expenses',async()=>{
+  assert.equal(/data-view="expenses"|id="view-expenses"|지출관리/.test(html),false);
+  assert.deepEqual(loader.needs('expenses'),[]);
+  const f=fixture(async(name,b)=>b.p_section==='session'?account:{section:b.p_section,data:[]});
+  await f.start('expenses');
+  assert.deepEqual(f.calls.map(x=>x.p_section),['session','schedule']);
+  assert.deepEqual(f.renders,['schedule']);
+  assert.equal(f.values.get('dbmt_mobile_admin_view'),'schedule');
+});
+test('employees hide pay and keep desktop position and hire order when filtering',async()=>{
+  const rows=['대표','실장','본부장','과장','대리','주임','팀장','사원','기사','알바','기타',''].map((position,i)=>({name:'직원'+(12-i),position}));
+  rows[7].hireDate='2024-01-01';
+  rows.push({name:'직원77',position:'사원',hireDate:'2023-01-01',resignDate:'2025-01-01',settlement:{monthlySalary:9876543}});
+  rows.reverse().push({name:'직원99',position:'사원',hireDate:'2022-01-01',monthlySalary:9876543});
+  const f=fixture(async(name,b)=>b.p_section==='session'?account:{section:b.p_section,data:rows});
+  const list=()=>f.el('employee-list').innerHTML;
+  const names=()=>list().match(/직원\d+/g);
+  f.el('employee-state').value='active';
+  await f.start('employees');
+  assert.deepEqual(names(),['직원12','직원11','직원10','직원9','직원8','직원7','직원6','직원99','직원5','직원4','직원3','직원2','직원1']);
+  assert.doesNotMatch(list(),/월급|급여|9876543|9,876,543/);
+  f.el('employee-state').value='all';f.el('employee-search').value='사원';f.run('renderEmployees()');
+  assert.deepEqual(names(),['직원99','직원77','직원5']);
+  assert.doesNotMatch(list(),/월급|급여|9876543|9,876,543/);
+  f.el('employee-state').value='retired';f.el('employee-search').value='';f.run('renderEmployees()');
+  assert.deepEqual(names(),['직원77']);
 });
 test('menu timeout retains authenticated session and offers retry; another menu is usable',async()=>{
   let fail=true;const f=fixture(async(name,b)=>{if(b.p_section==='session')return account;if(b.p_section==='schedule'&&fail)throw timeout();return {section:b.p_section,data:[]}});
