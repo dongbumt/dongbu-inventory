@@ -311,11 +311,12 @@
     for(const key of selected)if(!valid.has(key))selected.delete(key);
     byId('history-count').textContent=`${logs.length}건`;
     byId('history-title').textContent=row?`${row.product||row.title} · 외포장 ${logs.length}건`:'외포장 출력이력';
-    byId('history-meta').textContent=row?`${row.date||''} · LOT ${row.lot||row.sourceStock?.lot||'-'} · 정상 ${active.length}장 · 삭제 ${logs.length-active.length}장 · 과거 라벨 내용으로 재출력`:'';
+    byId('history-meta').textContent=row?`${row.date||''} · LOT ${row.lot||row.sourceStock?.lot||'-'} · 정상 ${active.length}장 · 삭제 ${logs.length-active.length}장 · 품목 변경분은 새 품목명·품목보고번호로 재출력`:'';
     byId('history-delete-all').disabled=state.loading||!row||!orderLogsReady()||!active.length||!!completionFor(row.id);
     byId('history-body').innerHTML=logs.slice(historyPage*historyPageSize,(historyPage+1)*historyPageSize).map(log=>{
       const id=String(log.id),voided=log.status==='void';
-      return `<div class="touch-history-row"><label class="history-choice"><input type="checkbox" data-log="${html(id)}" aria-label="${html(log.code||id)} 선택" ${selected.has(id)?'checked':''} ${voided||state.loading?'disabled':''}><span><strong>${html(log.workOrderSnapshot?.product||log.product||'품목 없음')}${log.workOrderSnapshot?.packunit?' / '+html(log.workOrderSnapshot.packunit):''}</strong><small>${html(log.code||id)} · ${html(formatTime(log.printedAt))} · ${voided?'삭제됨':`재출력 ${toNumber(log.reprintCount)}회`}</small></span><b>${kg(log.labelWeight)}</b></label><div class="history-actions">${button('미리보기',`data-act="preview" data-id="${html(id)}"`)}${button('재출력',`data-act="reprint" data-id="${html(id)}" ${voided||state.loading?'disabled':''}`)}${button('삭제',`data-act="void" data-id="${html(id)}" ${voided||state.loading||completionFor(row.id)?'disabled':''}`)}</div></div>`;
+      const changed=reprintProduct(log);
+      return `<div class="touch-history-row"><label class="history-choice"><input type="checkbox" data-log="${html(id)}" aria-label="${html(log.code||id)} 선택" ${selected.has(id)?'checked':''} ${voided||state.loading?'disabled':''}><span><strong>${html(changed?.product||log.workOrderSnapshot?.product||log.product||'품목 없음')}${log.workOrderSnapshot?.packunit?' / '+html(log.workOrderSnapshot.packunit):''}</strong>${changed?'<small>품목보고번호 '+html(changed.itemno||'미등록')+'</small>':''}<small>${html(log.code||id)} · ${html(formatTime(log.printedAt))} · ${voided?'삭제됨':`재출력 ${toNumber(log.reprintCount)}회`}</small></span><b>${kg(log.labelWeight)}</b></label><div class="history-actions">${button('미리보기',`data-act="preview" data-id="${html(id)}"`)}${button('재출력',`data-act="reprint" data-id="${html(id)}" ${voided||state.loading?'disabled':''}`)}${button('삭제',`data-act="void" data-id="${html(id)}" ${voided||state.loading||completionFor(row.id)?'disabled':''}`)}</div></div>`;
     }).join('')||'<p class="empty">이 작업의 외포장 출력이력이 없습니다.</p>';
     byId('history-page').textContent=`${historyPage+1} / ${pages}`;
     byId('history-prev').disabled=historyPage===0||state.loading;
@@ -332,7 +333,7 @@
     // Hide printer instructions/watermark only on-screen; retain every label field.
     byId('label-preview-frame').srcdoc=doc.replace(/<script>[\s\S]*?<\/script>/g,'').replace('</style>','.print-tools,.preview-watermark{display:none!important} html,body{background:white} body{padding:0} .print-label{margin:0} </style>');
     byId('label-preview-frame').style.width=(size==='10x10'?100:70)+'mm';
-    byId('label-preview-title').textContent=back?`당시 출력 라벨 · ${log.code||''}`:'실제 라벨 미리보기';
+    byId('label-preview-title').textContent=back?`재출력 미리보기 · ${log.code||''}`:'실제 라벨 미리보기';
     byId('label-preview-close').textContent=back?'목록으로':'닫기';
     openDialog('label-preview-dialog');
   }

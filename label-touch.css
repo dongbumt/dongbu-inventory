@@ -170,6 +170,10 @@ body.touch-label{--bg:#eff0f2;--line:#bec4ca;--text:#282d32;--muted:#535b63;--bl
 .touch-label #number-keys button{min-height:64px;font-size:26px}
 .touch-label #number-error{font-size:16px;color:#b42318}
 @media(max-width:1150px){body.touch-label{grid-template-rows:auto minmax(0,1fr) auto}.touch-label .brand{font-size:20px}.touch-label .connect button,.touch-label .connect a{font-size:16px}.touch-label .topbar{flex-wrap:wrap}.touch-label .touch-pack{grid-template-columns:minmax(0,1fr) 29%}.touch-label .pack-heading strong{font-size:22px}.touch-label .pack-actions button:first-child{font-size:21px}.touch-label .pack-actions button:first-child small{font-size:14px}.touch-label .touch-weight strong{font-size:34px}.touch-label .touch-bottom{grid-template-columns:1fr}.touch-label .touch-history-open{justify-content:flex-start}.touch-label #completion-status{grid-column:1}.touch-label .scale-readout>strong{font-size:44px}.touch-label .filters{grid-template-columns:1fr 48px 48px}.touch-label .order-title{font-size:18px}}
+/* When the reprint and completion controls stack, keep the weight hint inside its panel. */
+@media(min-width:901px) and (max-width:1150px) and (min-height:951px){
+  .touch-label .touch-pack-area:has(.output-spec:not([hidden])){grid-template-rows:minmax(0,1fr) minmax(0,1.1fr)}
+}
 /* 1280 x 1024 monitors have less page height with Edge's tabs/taskbar visible. */
 @media(min-width:901px) and (max-height:950px){
   body.touch-label{grid-template-rows:auto minmax(0,1fr) auto}

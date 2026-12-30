@@ -393,7 +393,7 @@
       .topbar, .shell { display: none; }
     }
   </style>
-  <link rel="stylesheet" href="label-touch.css?v=20261228cancel1">
+  <link rel="stylesheet" href="label-touch.css?v=20261230reprint1">
   <link rel="stylesheet" href="label-lot-ui.css?v=20261029lots1">
 </head>
 <body>
@@ -533,6 +533,7 @@
       workOrders: [],
       labelProducts: [],
       logs: [],
+      reprintProducts: null,
       logSummaries: [],
       scopedLogs: false,
       logsOrderId: '',
@@ -727,8 +728,34 @@
       }
     }
 
+    // Product corrections are separate from the immutable print logs sent
+    // back to the server. Each scoped response replaces this complete map.
+    function readReprintProducts(data,logs,orderId){
+      const products=data?.reprintProducts;
+      if(products===undefined && state.reprintProducts===null)return null;
+      const invalid=()=>new Error('재출력할 품목 정보를 확인하지 못했습니다. 작업지시를 다시 불러와 주세요.');
+      if(!Array.isArray(products) || !Array.isArray(logs))throw invalid();
+      const byId=new Map(logs.map(log=>[String(log.id),log]));
+      const map=new Map();
+      for(const item of products){
+        const id=String(item?.id||''),log=byId.get(id);
+        if(!id || !log || map.has(id) || String(log.workOrderId)!==String(orderId) ||
+           !log.code || log.code!==item.code || log.status==='void' || log.untrackedLabel ||
+           typeof item.product!=='string' || !item.product.trim() || typeof item.itemno!=='string')throw invalid();
+        map.set(id,{orderId:String(orderId),code:log.code,product:item.product,itemno:item.itemno});
+      }
+      return map;
+    }
+
+    function reprintProduct(log){
+      if(!log || log.untrackedLabel || log.status==='void')return null;
+      const item=state.reprintProducts?.get(String(log.id));
+      return item && item.orderId===String(log.workOrderId) && item.code===log.code ? item : null;
+    }
+
     function applyLogData(data,logs,expectedId){
       if(state.scopedLogs && !data?.logScope) throw new Error('출력이력 조회 범위를 확인하지 못했습니다. 새로고침해주세요.');
+      const products=readReprintProducts(data,logs,expectedId);
       if(data?.logScope){
         const scope=String(data.logScope.workOrderId||'');
         if(scope!==String(expectedId||'') || !Array.isArray(logs) || !Array.isArray(data.logSummaries) || logs.some(log=>String(log.workOrderId)!==scope)){
@@ -745,6 +772,7 @@
       state.logsRevision=data?.logScope && Object.hasOwn(data.logScope,'revision')?
         parseLogRevision(data.logScope.revision):undefined;
       state.logs=normalizeArray(logs);
+      state.reprintProducts=products;
       state.logsPin=state.pin;
     }
 
@@ -829,7 +857,10 @@
       const rows = isDelta ? result.changedLogs : result.logs;
       if(!Array.isArray(rows)) throw new Error('저장된 출력이력을 확인하지 못했습니다. 새로고침해주세요.');
       const savedById = new Map(rows.map(row=>[String(row.id),row]));
-      if(changedLogs.some(row=>String(savedById.get(String(row.id))?.workOrderId)!==orderId)){
+      if(savedById.size!==rows.length || changedLogs.some(row=>{
+        const saved=savedById.get(String(row.id));
+        return !saved || String(saved.workOrderId)!==orderId || saved.code!==row.code;
+      })){
         throw new Error('저장한 라벨의 출력이력을 확인하지 못했습니다. 새로고침해주세요.');
       }
       if(isDelta){
@@ -1014,6 +1045,7 @@
           throw new Error(result?.message || '서버의 전송 취소 상태를 확인하지 못했습니다.');
         }
         state.completions=result.completions;
+        state.reprintProducts?.clear();
         renderAll();
         setStatus('전송 취소 완료. 생산일보와 연결된 원료·생산품 재고 및 부자재 사용을 취소했습니다. 출력이력은 유지되며 수정 후 재전송할 수 있습니다.', 'ok');
         return true;
@@ -1079,6 +1111,7 @@
       if(!state.scopedLogs){renderAll();return;}
       state.logsOrderId='';
       state.logs=[];
+      state.reprintProducts?.clear();
       setLoading(true);
       renderAll();
       setStatus('선택 작업의 출력이력을 불러오는 중...', 'warn');
@@ -1166,10 +1199,11 @@
       }
       body.innerHTML = rows.map(log => {
         const isVoid = log.status === 'void';
+        const changed = reprintProduct(log);
         return `
           <tr>
             <td title="${html(log.code)}">${html(log.code || '-')}</td>
-            <td>${html(log.product || log.workOrderSnapshot?.product || '-')}</td>
+            <td>${html(changed?.product || log.product || log.workOrderSnapshot?.product || '-')}${changed ? '<br><small>품목보고번호 '+html(changed.itemno || '미등록')+'</small>' : ''}</td>
             <td>${kg(log.labelWeight)}</td>
             <td><span class="tag ${isVoid ? 'void' : 'active'}">${isVoid ? '삭제됨' : '정상'}</span></td>
             <td>${html(formatTime(log.printedAt))}</td>
@@ -1380,6 +1414,10 @@
       try {
         const saved = await saveLogs(records);
         logsSaved = true;
+        if(!orderLogsReady()){
+          setStatus('재출력 정보를 다시 확인해야 합니다. 작업지시를 새로고침한 뒤 재출력해 주세요.', 'warn');
+          return;
+        }
         if(saved.some(log=>log.status==='void')){
           setStatus('삭제 처리된 라벨은 재출력할 수 없습니다. 출력이력을 확인해주세요.', 'warn');
           return;
@@ -1614,10 +1652,11 @@
 
     function labelDataFromLog(log){
       const row = log.workOrderSnapshot || {};
+      const changed = reprintProduct(log);
       return {
         innerLabel: !!log.untrackedLabel,
         productBarcode: log.untrackedLabel ? '' : DBMTLabelLayout.encodePrintCode(log.code),
-        product: row.product || log.product || '',
+        product: changed?.product ?? (row.product || log.product || ''),
         ...(log.untrackedLabel?{}:{useSpec:row.useSpec || ''}),
         origin: row.origin || '',
         grade: row.grade || '',
@@ -1626,7 +1665,7 @@
         expdate: formatDate(row.expdate || ''),
         weight: log.weightOmitted ? '' : toNumber(log.labelWeight || row.weight).toFixed(2),
         weightOmitted: !!log.weightOmitted,
-        itemno: row.itemno || '',
+        itemno: changed?.itemno ?? (row.itemno || ''),
         lot: row.lot || log.lot || '',
         ingredients: row.ingredients || `${inferMeatType(row.product || log.product || '', '')} 100%`,
         storage: row.temptype === '냉장' ? '-2℃ ~ 5℃이하 냉장보관' : DEFAULTS.storage,
@@ -1699,7 +1738,7 @@
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>
-  <script src="label-touch.js?v=20261228cancel1"></script>
+  <script src="label-touch.js?v=20261230reprint1"></script>
   <link rel="stylesheet" href="styles/label-weight-split.css?v=20261223merge1">
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-merge.js?v=20261223merge1"></script>

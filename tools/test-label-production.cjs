@@ -131,7 +131,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(repo,new URL(
     `});
     assert(await erp.locator('#prod-label-notice').isVisible());
     assert.match(await erp.locator('#prod-label-notice').textContent(),/라벨이 모두 미사용일 때만 품목을 변경/);
-    assert.match(await erp.locator('#prod-label-notice').textContent(),/이미 인쇄된 라벨과 재출력 내용은 유지/);
+    assert.match(await erp.locator('#prod-label-notice').textContent(),/재출력하면 기존 바코드에 변경된 품목명과 품목보고번호/);
     const snapshot=structuredClone(entry);
     Object.assign(snapshot.outputs[0],{stockRowId:'qa-snapshot-a',origin:'미국산/국내산',grade:'CH',packunit:'5KG',brand:'출력 당시 브랜드',factoryNo:'QA-01',productCode:'QA-ORIGINAL',stockLocation:'가공장'});
     snapshot.outputs.push({...snapshot.outputs[0],stockRowId:'qa-snapshot-b',origin:'국내산',qty:5,boxCount:1,note:'분할 생산품'});
