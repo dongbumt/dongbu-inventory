@@ -102,7 +102,7 @@
     if(event.target.value!=='inbound'){
       const mode=event.target.value;
       state.items=[];render();
-      location.assign('pda-raw.html?mode='+mode+'&v=20261219ui1');
+      location.assign('pda-raw.html?mode='+mode+'&v=20261230box1');
       return;
     }
     state.mode='inbound';state.items=[];$('settings-panel').open=true;status('');render();focusScan();

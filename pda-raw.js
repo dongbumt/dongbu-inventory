@@ -10,6 +10,27 @@
   const direction=DBMTPdaTransferRoutes.createPicker($('transfer-direction'));
   const transferRoute=DBMTPdaTransferRoutes.format;
   const state={token:'',user:null,epoch:0,mode:'inbound',products:[],partners:[],sources:[],items:[],queue:[],busy:false,saving:false,pending:null,canSave:false,sourceRequest:0,selection:null,reselect:false,lastManual:[],history:[]};
+  // This value belongs only to the next unpaired scan. A queued box owns
+  // its own copy, even when the previous lookup is still in flight.
+  let boxLot='';
+  const boxMode=()=>state.mode==='inbound'&&$('receive-kind').value==='new'&&$('lot-mode-box').checked;
+  const inputLot=()=>boxMode()?boxLot:$('lot').value.trim();
+  const unfinishedPair=()=>boxMode()&&(!!boxLot||!!$('barcode').value.trim());
+  function resetBoxPair(){
+    boxLot='';
+    $('barcode').value='';
+  }
+  function renderLotStep(){
+    const perBox=boxMode(),waiting=perBox&&!boxLot;
+    $('lot-modes').hidden=state.mode!=='inbound'||$('receive-kind').value!=='new';
+    $('lot-field').hidden=perBox;
+    $('lot-step').hidden=!perBox||!!state.pending;
+    $('lot-prompt').textContent=boxLot?'이력번호 '+boxLot:'박스마다 이력번호 → 박스 바코드 순서로 스캔하세요.';
+    $('lot-reset').hidden=!boxLot;
+    $('scan-label').textContent=perBox?(waiting?'① 이력번호':'② 원료육 박스 바코드'):state.mode==='inbound'?'원료육 박스 바코드':'박스 바코드';
+    $('scan-submit').textContent=waiting?'다음':'조회';
+    $('barcode').placeholder=perBox?(waiting?'이력번호 스캔 또는 직접입력':'박스 바코드 스캔 또는 직접입력'):'';
+  }
   const requestedMode=new URLSearchParams(location.search).get('mode');
   if(['outbound','transfer'].includes(requestedMode))state.mode=requestedMode;
   let rulePicker=null,bindOpen=false;
@@ -55,11 +76,11 @@
   $('damaged-open').addEventListener('click',()=>{
     const transfer=state.mode==='transfer';
     if(!state.canSave||state.mode==='outbound'||state.busy||state.queue.length||state.saving||state.pending||!navigator.onLine)return;
-    if(!selectedProduct()||!$('lot').value.trim()||(transfer?!selectedSource():$('receive-kind').value==='bind'?!$('source').value:!$('partner').value)){
+    if(!selectedProduct()||!inputLot()||(transfer?!selectedSource():$('receive-kind').value==='bind'?!$('source').value:!$('partner').value)){
       $('settings-panel').open=true;
       status(transfer?`이동할 원료육 품목과 ${locationLabel(direction.from)} 재고를 먼저 선택해주세요.`:'입고 품목·거래처(또는 연결 재고)·이력번호를 먼저 선택해주세요.','error');return;
     }
-    $('damaged-meta').textContent=`${selectedProduct().name} · 이력번호 ${$('lot').value.trim()}`;
+    $('damaged-meta').textContent=`${selectedProduct().name} · 이력번호 ${inputLot()}`;
     $('damaged-weight').value='';renderManualWeight();$('damaged-dialog').showModal();$('damaged-weight').focus();
   });
   $('damaged-weight').addEventListener('input',renderManualWeight);
@@ -71,14 +92,15 @@
     const transfer=state.mode==='transfer';
     if(!$('damaged-dialog').open||!state.canSave||state.mode==='outbound'||state.busy||state.queue.length||state.saving||state.pending||!navigator.onLine)return;
     const entry=manualInput(),product=selectedProduct(),source=transfer?selectedSource():null;
-    if(!product||!$('lot').value.trim()||(transfer&&!source)){ $('damaged-error').textContent=transfer?`${locationLabel(direction.from)} 재고를 다시 선택해주세요.`:'입고 품목·이력번호를 확인해주세요.';return; }
+    if(!product||!inputLot()||(transfer&&!source)){ $('damaged-error').textContent=transfer?`${locationLabel(direction.from)} 재고를 다시 선택해주세요.`:'입고 품목·이력번호를 확인해주세요.';return; }
     if(entry.weight===null||entry.weight<=0||entry.weight>1000||Number(entry.value)>10000){$('damaged-error').textContent='박스 중량은 환산 후 0 초과~1,000KG, 소수점 6자리 이내로 입력해주세요.';return;}
     if(state.items.length>=200){$('damaged-error').textContent='200박스까지 처리할 수 있습니다. 먼저 저장해주세요.';return;}
     if(transfer){const error=transferWeightError(source,{labelWeight:entry.weight});if(error){$('damaged-error').textContent=error;return;}}
     const code=manualCode(),description=transfer?'박스 중량 직접입력':'바코드 훼손 수기입고';
     state.items.push({id:'manual:'+code,code,rule:description,ruleKey:'manual:v1',revision:0,
-      product:product.name,origin:product.origin,lot:$('lot').value.trim(),weight:entry.weight,labelWeight:entry.weight,calculatedWeight:entry.weight,
+      product:product.name,origin:product.origin,lot:inputLot(),weight:entry.weight,labelWeight:entry.weight,calculatedWeight:entry.weight,
       productId:product.id,stockRowId:source?.id,manualWeight:Number(entry.value),manualUnit:entry.unit});
+    if(boxMode())resetBoxPair();
     $('settings-panel').open=false;render();$('damaged-dialog').close();status(`${product.name} · ${transfer?'중량 직접입력':'수기입고'} ${entry.value} ${entry.unit==='LB'?'lb':'KG'} · ${kg(entry.weight)}KG`,'ok');sound('success');
   });
   function printableManual(row){return (row.result.items||[]).filter(item=>item.entryKind==='manual'&&
@@ -124,7 +146,7 @@
     rulePicker=null;$('rule-dialog').close();picker.resolve(key);
   });
   $('rule-cancel').addEventListener('click',()=>$('rule-dialog').close());
-  $('rule-dialog').addEventListener('close',()=>{const picker=rulePicker;rulePicker=null;if(picker){state.queue=[];picker.resolve(null);}});
+  $('rule-dialog').addEventListener('close',()=>{const picker=rulePicker;rulePicker=null;if(picker){if(!boxMode())state.queue=[];picker.resolve(null);}});
   $('rule-source').addEventListener('change',async()=>{
     const picker=rulePicker;if(!picker)return;const request=++picker.request;picker.rows=[];renderCandidates();$('rule-count').textContent='조회 중';
     try{const data=await rpc('dbmt_pda_raw_resolve',resolveParams(picker.code,null,true));if(rulePicker!==picker||request!==picker.request)return;picker.rows=data.candidates||[];renderCandidates();}
@@ -191,7 +213,7 @@
     $('bind-toggle').setAttribute('aria-expanded',String(bindOpen));
     $('bind-toggle').textContent=bindOpen?'미등록 재고 연결 닫기':'미등록·훼손 박스 재고 연결';
     document.querySelector('.raw-format-setting').hidden=outbound||(transfer&&!bindOpen);
-    $('scan-label').textContent=transfer||outbound?'박스 바코드':'원료육 박스 바코드';
+    renderScanControls();
     $('refresh-items').hidden=!transfer&&!outbound;
     $('refresh-items').disabled=busy||!state.items.length||state.items.some(x=>!x.registered&&!isProduct(x));
     $('groups').hidden=(!transfer&&!outbound)||state.items.length<2;
@@ -205,10 +227,9 @@
     $('save-detail').textContent=state.pending?'저장 응답 확인 필요':state.busy?'바코드 조회 중':
       transfer?direction.label:outbound&&$('partner').value?$('partner').selectedOptions[0].textContent:'';
     $('save').textContent=state.saving?'저장 확인 중':state.pending?'같은 요청 재시도':transfer?'재고이동 확인':outbound?'출고 확인':bind?'재고 연결 확인':'입고 확인';
-    $('save').disabled=!state.canSave||state.saving||(!state.pending&&(busy||!state.items.length))||!navigator.onLine;
     for(const el of document.querySelectorAll('.settings input,.settings select,.mode-tabs input'))el.disabled=busy||state.items.length>0;
     for(const id of ['barcode','scan-submit','manual-entry','note'])$(id).disabled=locked;
-    $('damaged-open').hidden=outbound||(transfer&&!bindOpen);$('damaged-open').disabled=!state.canSave||busy||!navigator.onLine;
+    $('damaged-open').hidden=outbound||(transfer&&!bindOpen);
     $('damaged-open').textContent=$('damaged-title').textContent=transfer?'박스 중량 직접입력':'바코드 훼손 수기입고';
     $('manual-labels-open').hidden=!state.lastManual.length;
     $('manual-labels-open').textContent=state.lastManual.some(item=>item.action==='transfer')?'재고이동 내부 바코드':'수기입고 바코드';
@@ -226,9 +247,20 @@
     $('transfer-source-meta').hidden=!transfer;
     $('lot').readOnly=transfer;$('lot').placeholder=transfer?'재고 선택 시 자동 입력':'별도 이력번호 바코드 스캔 또는 직접 입력';
     document.querySelector(`input[name="mode"][value="${state.mode}"]`).checked=true;
-    $('settings-summary').textContent=[$('work-date').value,transfer?direction.label:locationLabel($('location').value),transfer?'재고이동':outbound?$('partner').selectedOptions[0]?.textContent||'출고':bind?'기존 재고 연결':'신규 원료육 입고'].filter(Boolean).join(' · ');
+    $('settings-summary').textContent=[$('work-date').value,transfer?direction.label:locationLabel($('location').value),transfer?'재고이동':outbound?$('partner').selectedOptions[0]?.textContent||'출고':bind?'기존 재고 연결':boxMode()?'박스별 이력번호':'신규 원료육 입고'].filter(Boolean).join(' · ');
+  }
+  function renderSaveButton(){
+    $('save').disabled=!state.canSave||state.saving||!navigator.onLine||
+      (!state.pending&&(state.busy||!!state.queue.length||!state.items.length||unfinishedPair()));
+  }
+  function renderScanControls(){
+    renderLotStep();
+    renderSaveButton();
+    $('damaged-open').disabled=!state.canSave||state.saving||!!state.pending||state.busy||
+      !!state.queue.length||!navigator.onLine||(boxMode()&&!boxLot);
   }
   async function openWorkspace(session){
+    resetBoxPair();$('lot-mode-shared').checked=true;
     if(state.user?.id!==session.user.id){state.lastManual=[];state.history=[];$('manual-label-list').replaceChildren();$('history-list').replaceChildren();}
     const epoch=++state.epoch;state.user=session.user;state.token=storage.get(SESSION);
     const data=await rpc('dbmt_pda_raw_bootstrap',{p_token:state.token});if(epoch!==state.epoch)return;
@@ -247,6 +279,7 @@
           direction.select(from,to);
         }
         state.pending=pending.body;state.items=pending.items;state.mode=pending.body.p_mode;
+        if(state.mode==='inbound'&&state.pending.p_items?.some(item=>Object.hasOwn(item,'lot')))$('lot-mode-box').checked=true;
         bindOpen=state.mode==='transfer'&&!!pending.source;
         if(state.mode!=='transfer'){$('location').value=pending.body.p_location;$('receive-kind').value=pending.body.p_source_id?'bind':'new';}
         $('work-date').value=pending.body.p_date;
@@ -265,6 +298,7 @@
   $('logout').addEventListener('click',async()=>{
     if((state.pending||state.items.length)&&!confirm('저장 여부가 불명확한 요청은 같은 계정의 처리이력에서 확인해주세요. 로그아웃할까요?'))return;
     const token=state.token;state.epoch++;state.token='';state.user=null;state.mode='inbound';state.items=[];state.queue=[];state.pending=null;state.lastManual=[];state.history=[];$('manual-label-list').replaceChildren();$('history-list').replaceChildren();
+    resetBoxPair();$('lot').value='';$('lot-mode-shared').checked=true;
     storage.remove(SESSION);$('operations').hidden=$('workspace').hidden=$('save-bar').hidden=$('history-open').hidden=$('logout').hidden=true;
     $('login-form').hidden=false;$('user-name').textContent='';status('');
     rpc('dbmt_erp_logout',{p_token:token}).catch(()=>{});
@@ -275,10 +309,11 @@
   for(const radio of document.querySelectorAll('[name="mode"]'))radio.addEventListener('change',event=>{
     if(state.busy||state.saving||state.pending||state.items.length){render();return;}
     const previous=state.mode;
+    resetBoxPair();$('lot-mode-shared').checked=true;
     state.mode=event.target.value;bindOpen=false;state.lastManual=[];resetRule();status('');
     $('partner-search').value='';$('note').value='';$('barcode').value='';
     $('settings-panel').open=true;
-    history.replaceState(null,'','?mode='+state.mode+'&v=20261219ui1');
+    history.replaceState(null,'','?mode='+state.mode+'&v=20261230box1');
     renderPartners();render();
     if(previous==='transfer'||state.mode==='transfer'){
       $('lot').value='';loadSources();$('settings-panel').open=true;
@@ -290,10 +325,25 @@
     if(bindOpen)$('product-search').focus();else focusScan();
   });
   $('product-search').addEventListener('input',renderProducts);$('partner-search').addEventListener('input',renderPartners);
+  for(const id of ['product','partner','location','work-date'])$(id).addEventListener('change',()=>{
+    if(!unfinishedPair())return;
+    resetBoxPair();renderScanControls();status('입고 정보가 변경되었습니다. 이력번호를 다시 스캔해주세요.');
+  });
   $('product').addEventListener('change',()=>{resetRule();renderProductMeta();loadSources();});
   $('partner').addEventListener('change',()=>{resetRule();render();focusScan();});$('rule').addEventListener('change',resetRule);
   $('rule-reset').addEventListener('click',()=>{resetRule();state.reselect=true;$('rule-meta').textContent='다음 비규격 바코드의 형식 재선택';focusScan();});
-  $('receive-kind').addEventListener('change',()=>{resetRule();render();loadSources();});
+  $('receive-kind').addEventListener('change',()=>{
+    resetBoxPair();$('lot-mode-shared').checked=true;
+    resetRule();render();loadSources();
+  });
+  $('lot-modes').addEventListener('change',()=>{
+    resetBoxPair();$('lot').value='';status('');render();
+    if(boxMode()){$('barcode').focus();}else $('lot').focus();
+  });
+  $('lot-reset').addEventListener('click',()=>{
+    resetBoxPair();status('');renderScanControls();focusScan();
+  });
+  $('barcode').addEventListener('input',()=>{if(boxMode())renderSaveButton();});
   $('location').addEventListener('change',()=>{render();loadSources();});$('work-date').addEventListener('change',render);
   $('transfer-direction').addEventListener('change',()=>{resetRule();render();loadSources();});
   $('source').addEventListener('change',()=>{
@@ -341,8 +391,9 @@
   });
   async function scanLoop(){
     if(state.busy)return;state.busy=true;const epoch=state.epoch;render();
+    const failed=[];
     try{while(state.queue.length&&epoch===state.epoch){
-      const code=state.queue.shift();
+      const {code,lot}=state.queue.shift();
       try{
         const transfer=state.mode==='transfer',source=transfer&&bindOpen?selectedSource():null;
         const origin=transfer?direction.from:$('location').value;
@@ -354,7 +405,7 @@
           state.items.push(item);$('settings-panel').open=false;
           status(`${item.product} · ${kg(item.labelWeight)} KG · ${kindText(item)}`,'ok');sound('success');continue;
         }
-        if(state.mode==='inbound'&&!$('lot').value.trim())throw Error('제품 바코드와 별도로 이력번호 바코드를 읽거나 이력번호를 입력해주세요.');
+        if(state.mode==='inbound'&&!lot)throw Error('제품 바코드와 별도로 이력번호 바코드를 읽거나 이력번호를 입력해주세요.');
         const selected=state.selection?.family===codeFamily(code)?state.selection.key:null;
         const params=state.mode==='outbound'||(transfer&&!source)
           ?{p_token:state.token,p_mode:'outbound',p_code:code,p_format:'auto'}
@@ -369,7 +420,11 @@
           throw error;
         }if(epoch!==state.epoch)return;
         if(data.needsRule){
-          const rule=await chooseRule(data);if(epoch!==state.epoch)return;if(!rule){status('형식 선택을 취소했습니다.');continue;}
+          const rule=await chooseRule(data);if(epoch!==state.epoch)return;
+          if(!rule){
+            if(boxMode())throw Error('형식 선택을 취소했습니다.');
+            status('형식 선택을 취소했습니다.');continue;
+          }
           data=await rpc('dbmt_pda_raw_resolve',resolveParams(code,rule));if(epoch!==state.epoch)return;
         }
         const item=data.item;if(state.items.some(row=>row.id===item.id))throw Error('이미 목록에 있는 박스입니다.');
@@ -385,7 +440,7 @@
           if(!$('product').value&&item.productId){$('product-search').value='';renderProducts();$('product').value=item.productId;renderProductMeta();await loadSources();}
           const product=selectedProduct();if(!product)throw Error('입고할 원료육 품목을 먼저 선택해주세요.');
           if(item.productId&&String(item.productId)!==String(product.id))throw Error('GTIN에 연결된 품목과 선택한 품목이 다릅니다.');
-          item.product=product.name;item.origin=product.origin;item.lot=$('lot').value.trim();
+          item.product=product.name;item.origin=product.origin;item.lot=lot;
           if(!item.lot)throw Error('제품 바코드와 별도로 이력번호 바코드를 읽거나 이력번호를 입력해주세요.');
           if($('receive-kind').value==='bind'&&!$('source').value)throw Error('연결할 기존 입고 재고를 선택해주세요.');
         }
@@ -403,20 +458,63 @@
         }
         if(state.mode!=='outbound'&&!item.registered&&item.ruleKey.startsWith('sm2:v1:')){state.selection={family:codeFamily(item.code),key:item.ruleKey};state.reselect=false;$('rule-meta').textContent=item.rule;}
         if(epoch!==state.epoch)return;state.items.push(item);$('settings-panel').open=false;status(`${item.product} · 이력번호 ${item.lot} · ${kg(item.labelWeight)}KG`,'ok');sound('success');
-      }catch(error){if(epoch===state.epoch){status(error.message,'error');sound('error');}}
-    }}finally{state.busy=false;render();focusScan();}
+      }catch(error){
+        if(epoch!==state.epoch)return;
+        if(boxMode()){
+          // Never overwrite the next pair when a slow lookup fails.
+          if(!state.queue.length&&!boxLot&&!$('barcode').value)boxLot=lot;
+          failed.push('이력번호 '+lot+' · '+error.message);
+        }
+        status(error.message,'error');sound('error');
+      }
+    }}finally{
+      if(epoch===state.epoch&&failed.length)status('추가되지 않은 박스 '+failed.length+'건\n'+failed.join('\n'),'error');
+      state.busy=false;render();focusScan();
+    }
+  }
+  function takeBoxLot(code){
+    const lot=code.replace(/^\](C0|C1|d2|Q3|I0)/,'');
+    if(!$('partner').value){
+      $('settings-panel').open=true;$('partner').focus();
+      status('먼저 입고 거래처를 선택해주세요.','error');sound('error');return;
+    }
+    if(!lot||lot.length>100||lot.trim()!==lot||/[\x00-\x1f\x7f]/.test(lot)){
+      status('이력번호를 1~100자로 다시 입력해주세요.','error');sound('error');return;
+    }
+    if(productBarcode(lot)||/^DR1\d{26}$/.test(lot)||/^\d{24,}$/.test(lot)||
+       /^(?:01|02)\d{14}(?:310|320|11|13|15|17|21)/.test(lot)||state.items.some(item=>item.code===lot)){
+      status('박스 바코드가 먼저 읽혔습니다. 이력번호부터 스캔해주세요.','error');sound('error');return;
+    }
+    boxLot=lot;status('');sound('success');
   }
   function enqueue(value){
     if(state.pending||state.saving||document.querySelector('dialog[open]'))return;const code=String(value||'').trim();
-    if(!code){status('원료육 박스 바코드를 읽어주세요.','error');sound('error');return;}
+    if(!code){status(boxMode()&&!boxLot?'이력번호를 읽어주세요.':'원료육 박스 바코드를 읽어주세요.','error');sound('error');return;}
     if(!navigator.onLine){status('인터넷 연결 후 다시 읽어주세요.','error');sound('error');return;}
-    $('barcode').value='';state.queue.push(code);scanLoop();
+    $('barcode').value='';
+    if(boxMode()&&!boxLot){
+      if(state.items.length+state.queue.length>=200){status('200박스까지 처리할 수 있습니다. 먼저 저장해주세요.','error');sound('error');}
+      else takeBoxLot(code);
+      renderScanControls();focusScan();return;
+    }
+    const lot=inputLot();
+    if(boxMode()&&lot===code.replace(/^\](C0|C1|d2|Q3|I0)/,'')){
+      status('이력번호가 다시 읽혔습니다. 박스 바코드를 스캔해주세요.','error');sound('error');focusScan();return;
+    }
+    state.queue.push({code,lot});
+    if(boxMode()){boxLot='';renderScanControls();}
+    scanLoop();focusScan();
   }
   $('scan-form').addEventListener('submit',event=>{event.preventDefault();enqueue($('barcode').value);});
   $('barcode').addEventListener('paste',event=>{const code=event.clipboardData?.getData('text');if(code){event.preventDefault();enqueue(code);}});
-  $('barcode').addEventListener('keydown',event=>{if(event.ctrlKey&&event.key===']'){event.preventDefault();$('barcode').setRangeText('|',$('barcode').selectionStart,$('barcode').selectionEnd,'end');}});
+  $('barcode').addEventListener('keydown',event=>{
+    if(event.ctrlKey&&event.key===']'){event.preventDefault();$('barcode').setRangeText('|',$('barcode').selectionStart,$('barcode').selectionEnd,'end');}
+    if(boxMode()&&!event.isComposing&&((event.key==='Tab'&&!event.shiftKey&&$('barcode').value)||event.key==='Enter')){
+      event.preventDefault();if($('barcode').value)enqueue($('barcode').value);
+    }
+  });
   $('items').addEventListener('click',event=>{const button=event.target.closest('[data-remove]');if(button&&!button.disabled){state.items.splice(Number(button.dataset.remove),1);render();focusScan();}});
-  $('clear-items').addEventListener('click',()=>{if(confirm('저장하지 않은 스캔 목록을 비울까요?')){state.items=[];render();focusScan();}});
+  $('clear-items').addEventListener('click',()=>{if(confirm('저장하지 않은 스캔 목록을 비울까요?')){state.items=[];if(boxMode())resetBoxPair();render();focusScan();}});
   $('save').addEventListener('click',()=>{
     if(state.pending){savePending();return;}if(!state.canSave||state.saving||state.busy||state.queue.length||!state.items.length||!navigator.onLine)return;
     if(state.refreshError){status(state.refreshError,'error');return;}
@@ -425,7 +523,10 @@
     if(!$('work-date').value){status('작업일을 선택해주세요.','error');return;}
     if(transfer&&state.items.some(i=>!isProduct(i)&&(!i.productId||!i.stockRowId||!i.lot))){status('재고 연결을 확인해주세요.','error');return;}
     if(state.mode==='inbound'&&(!selectedProduct()||(bind&&!$('source').value))){status('입고 품목과 연결 재고를 선택해주세요.','error');return;}
-    if(state.mode==='inbound'&&!$('lot').value.trim()){status('제품 바코드와 별도로 이력번호 바코드를 읽거나 이력번호를 입력해주세요.','error');return;}
+    if(boxMode()&&(unfinishedPair()||state.items.some(item=>!item.lot))){
+      status('입력 중인 이력번호와 박스 바코드를 확인해주세요.','error');focusScan();return;
+    }
+    if(state.mode==='inbound'&&!boxMode()&&!inputLot()){status('제품 바코드와 별도로 이력번호 바코드를 읽거나 이력번호를 입력해주세요.','error');return;}
     if(state.mode==='inbound'){
       const price=Number($('unit-price').value);if(!Number.isFinite(price)||price<0||price>1000000000){status('입고 단가를 확인해주세요.','error');return;}
       startSave();return;
@@ -446,7 +547,7 @@
     startSave();
   });
   function startSave(){
-    if(state.saving||state.pending||state.busy||state.queue.length||!state.canSave||!state.items.length||!navigator.onLine)return;
+    if(state.saving||state.pending||state.busy||state.queue.length||!state.canSave||!state.items.length||!navigator.onLine||unfinishedPair())return;
     if(state.items.some(item=>!Number.isFinite(Number(item.labelWeight))||Number(item.labelWeight)<=0||Number(item.labelWeight)>1000)){
       status('스캔 중량을 다시 조회해주세요.','error');return;
     }
@@ -459,6 +560,7 @@
       const line={barcode:item.code,revision:item.revision};
       if(isProduct(item))return multi?{...line,kind:'product'}:line;
       return {...line,rule:item.ruleKey,labelWeight:item.labelWeight,checked:true,
+        ...(boxMode()?{lot:item.lot}:{}),
         ...(item.ruleKey==='manual:v1'&&(inbound||(transfer&&!item.registered))?{manualWeight:item.manualWeight,manualUnit:item.manualUnit}:{}),
         ...(multi?{kind:'raw'}:{}),
         ...(multi&&transfer?{sourceId:item.stockRowId,productId:String(item.productId),lot:item.lot}:{})};
@@ -470,7 +572,7 @@
       {p_location:$('location').value,p_trader_id:$('partner').value})}:multi?{...common,p_location:transfer?direction.from:$('location').value,
       p_to_location:transfer?direction.to:null,p_trader_id:transfer?null:$('partner').value}:
       {...common,p_product_id:transfer?String(source.productId):inbound?$('product').value:null,
-      p_lot:transfer?source.lot:inbound?$('lot').value.trim():'',
+      p_lot:transfer?source.lot:inbound&&!boxMode()?inputLot():'',
       p_source_id:transfer?source.stockRowId:inbound&&$('receive-kind').value==='bind'?$('source').value:null,
       ...(transfer?{p_from_location:direction.from,p_to_location:direction.to}:{p_location:$('location').value,p_trader_id:$('partner').value||null,p_price:inbound?Number($('unit-price').value)||0:0})};
     try{storage.set(PENDING+state.user.id,JSON.stringify({userId:state.user.id,body:state.pending,items:state.items,...(source&&selectedSource()?.id===source.stockRowId?{source:selectedSource()}:{})}));savePending();}
@@ -488,6 +590,16 @@
       const result=await rpc(endpoint,params);
       if(result.requestId!==state.pending.p_request_id||result.count!==state.items.length||
         (mixed&&Math.round(result.weight*100)!==state.items.reduce((n,item)=>n+cents(item),0)))throw Error('저장 응답을 확인할 수 없습니다.');
+      if(boxMode()&&!result.cancelledTransactionIds?.length){
+        const saved=result.items;
+        if(!Array.isArray(saved)||saved.length!==state.items.length||
+          Math.round(result.weight*100)!==state.items.reduce((sum,item)=>sum+cents(item),0)||
+          state.items.some((item,i)=>{
+            const row=saved[i];
+            return !row||row.lot!==item.lot||Math.round(row.weight*100)!==cents(item)||
+              (item.ruleKey==='manual:v1'?row.barcode!==item.code:row.id!==item.id);
+          }))throw Error('저장된 박스별 이력번호와 중량을 확인할 수 없습니다.');
+      }
       if(transfer&&((result.fromLocation&&result.fromLocation!==from)||(result.toLocation&&result.toLocation!==to)))throw Error('저장 응답의 이동 방향을 확인할 수 없습니다.');
       storage.remove(PENDING+state.user.id);state.pending=null;state.items=[];$('settings-panel').open=true;
       if(result.cancelledTransactionIds?.length){status(state.mode==='outbound'?'ERP에서 일부 또는 전체 출고가 취소된 요청입니다. 처리이력을 확인해주세요.':'ERP에서 일부 또는 전체 입고가 삭제된 요청입니다. 처리이력을 확인한 후 다시 스캔해주세요.','error');sound('error');}

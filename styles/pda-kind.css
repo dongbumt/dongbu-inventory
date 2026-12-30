@@ -11,6 +11,13 @@
 .pda-kind-mini button{border-width:0 0 2px;border-radius:0;min-height:0}
 .pda-kind-mini [aria-current],.pda-kind-mini [aria-pressed=true]{color:#146798;font-weight:700;border-color:var(--blue)}
 #bind-toggle{min-height:34px;padding:5px 8px;font-size:13px}
+#lot-modes{margin:0;min-width:0}
+#lot-modes span{font-size:14px;padding:9px 2px}
+#lot-modes input:disabled+span{cursor:default}
+#lot-step{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;font-size:13px}
+#lot-prompt{overflow-wrap:anywhere}
+#lot-reset{flex:none;font-size:13px;padding:4px 9px;min-height:34px}
+#lot-step:not([hidden])+#scan-label{color:#146798;font-weight:700;font-size:15px}
 .pda-summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:6px;margin:0;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px}
 .pda-summary span{font-size:12px;color:var(--muted)}
 .pda-summary strong{white-space:nowrap}
