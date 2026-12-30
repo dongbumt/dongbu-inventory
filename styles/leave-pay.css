@@ -30,4 +30,6 @@
 #lv-summary-wrap thead tr>:first-child,#leave-pay thead tr>:first-child{background:#f8f9fa;z-index:11}
 #emp-tbody td:nth-child(5),#emp-tbody td:nth-child(6){white-space:nowrap}
 #p-leaves .lp-dates{align-items:center}
+.lp-dates .lv-retired-filter{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
+#lv-include-retired{width:15px;height:15px;padding:0;margin:0;cursor:pointer}
 #lp-dialog .btn:focus-visible{outline:2px solid #666}

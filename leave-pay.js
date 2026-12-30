@@ -156,7 +156,8 @@ window.LeaveUI = (function(L){
     const date=selectedDate(), y=Number(date.slice(0,4));
     let count=0, target=0, paid=0, due=0, unknown=0,credit=0,days=0,known=0;
     const rows=[];
-    for(const emp of employees.filter(e=>e.hireDate && e.hireDate<=date && (!e.resignDate || e.resignDate>=date))){
+    const eligible=employees.filter(e=>e.hireDate && e.hireDate<=date && (!e.resignDate || e.resignDate>=date));
+    for(const emp of eligible.sort(compareEmployeePosition)){
       const view=ledger(emp,date);
       const list=balances(emp,view);
       if(!list.length)list.push(null);

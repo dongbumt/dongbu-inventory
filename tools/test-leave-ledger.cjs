@@ -52,6 +52,60 @@ assert.equal(L.retirement(sample,records,deduct,jan).view.used,0);
 assert.equal(L.retirement({id:'t',hireDate:jan},[],[],'2027-02-01').amount,null);
 console.log('Leave unit tests passed');
 
+async function checkAttendanceRoster(page){
+  const staff=[
+    ['part','알바','2020-10-01'],['junior','기사','2023-01-01'],['prior','과장','2020-02-01','2025-12-31'],
+    ['team','팀장','2019-01-01'],['recent','기사','2021-02-01','2026-04-15'],['rep','대표','2020-01-01'],
+    ['senior',' 기사 ','2020-02-01'],['staff','사원','2020-04-01'],['lead','주임','2020-07-01']
+  ].map(([id,position,hireDate,resignDate])=>({id,name:'QA-'+id,position,hireDate,resignDate}));
+  await page.evaluate(rows=>{
+    employees=rows;
+    leaveRecs=[{id:'l',empId:'recent',date:'2026-02-02',days:1,type:'연차'}];
+    weekendWorkRecs=[{id:'w',empId:'recent',date:'2026-03-07',hours:4}];
+    leaveDeductRecs=[{id:'d',empId:'recent',month:'2026-04',days:1,dailyAmount:90000,amount:90000}];
+    empSort('name');
+    renderLeaves();
+  },staff);
+  const include=page.locator('#lv-include-retired');
+  const active=['rep','lead','team','staff','senior','junior','part'];
+  const withRecent=['rep','lead','team','staff','senior','recent','junior','part'];
+  const roster=()=>page.locator('#lv-summary-tbody tr td:first-child').evaluateAll(cells=>
+    cells.map(cell=>cell.innerText.split('\n')[0].trim().slice(3)));
+  const months=async()=>(await page.locator('#lv-summary-thead th').allTextContents()).filter(text=>/^\d+월$/.test(text));
+  const payOrder=()=>page.locator('#leave-pay-body [data-emp]').evaluateAll(buttons=>
+    [...new Set(buttons.map(b=>b.dataset.emp))]);
+  await page.selectOption('#lv-year-select','2026');
+  assert.equal(await include.isChecked({timeout:4000}),false);
+  assert.deepEqual(await roster(),active);
+  assert.deepEqual(await months(),[]);
+  assert.deepEqual(await payOrder(),active);
+  await include.check();
+  assert.deepEqual(await roster(),withRecent);
+  assert.match(await page.locator('#lv-summary-tbody').innerText(),/퇴사\s*2026-04-15/);
+  assert.deepEqual(await months(),['2월','3월','4월']);
+  assert.deepEqual(await payOrder(),active,'The roster toggle must not change pay eligibility');
+  for(const id of ['lv-emp','ww-emp','ld-emp','lv-record-emp','ww-record-emp','ld-record-emp']){
+    assert.deepEqual(await page.locator('#'+id).evaluate(sel=>Array.from(sel.options,o=>o.value).filter(Boolean)),active,id);
+  }
+  await page.selectOption('#lv-year-select','2025');
+  assert.ok(await include.isChecked());
+  assert.deepEqual(await roster(),['rep','prior',...active.slice(1)]);
+  assert.deepEqual(await payOrder(),['rep','prior',...withRecent.slice(1)],'Pay eligibility still follows the as-of date');
+  await include.uncheck();
+  assert.deepEqual(await roster(),active);
+  await page.evaluate(()=>{
+    const date='2026-03-07';
+    document.getElementById('lv-cal-month').value='2026-03';
+    leaveRecs=[{id:'a',empId:'part',date,days:1,type:'연차'},{id:'b',empId:'rep',date,days:1,type:'연차'}];
+    weekendWorkRecs=['junior','senior'].map(empId=>({id:empId,date,empId,hours:3}));
+    renderLeaveCalendar();
+  });
+  const dayNames=await page.locator('#leave-calendar td div[title]').evaluateAll(tags=>tags.map(t=>t.title.split(' - ')[0]));
+  assert.deepEqual(dayNames,['QA-rep','QA-senior','QA-junior','QA-part']);
+  assert.deepEqual(await page.evaluate(()=>employees.map(e=>e.id)),staff.map(e=>e.id),'Sorting must preserve source data order');
+  console.log('Attendance roster, position and hire-date order, selected-year retirees and active-only controls passed');
+}
+
 async function browserTest(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({channel:process.env.TEST_BROWSER||'msedge',headless:true});
@@ -140,6 +194,8 @@ async function browserTest(){
     await page.evaluate(()=>openResignModal('p1'));
     assert.ok(await value('rs-leavepay'));
     assert.equal(await page.evaluate(()=>document.getElementById('rs-leavepay').readOnly),true);
+    await page.evaluate(()=>closeResignModal());
+    await checkAttendanceRoster(page);
     await page.evaluate(()=>{window.DBMTAuth.can=()=>false;LeaveUI.sessionChanged()});
     assert.equal(await page.locator('#leave-pay-body tr').count(),0);
     assert.deepEqual(errors,[]);

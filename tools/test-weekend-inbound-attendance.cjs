@@ -9,67 +9,51 @@ const root = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(match[1]);
 
-function sourceBetween(start, end){
-  const first = html.indexOf(start);
-  const last = html.indexOf(end, first + start.length);
-  assert(first >= 0 && last > first, `Missing attendance source between ${start} and ${end}`);
-  return html.slice(first, last);
-}
-
-const helpers = ['localDateString', 'localMonthString', 'htmlEscape', 'parseAppNumber', 'usedLeave', 'renderEmployees', 'leaveDeductionYearKey', 'formatLeaveDeductionDays'].map(name=>{
-  const match = html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
-  assert(match, `Missing ${name}`);
-  return match[0];
-});
-const attendanceSource = [
-  ...helpers,
-  sourceBetween('let employees   =', 'const DEFAULT_MONTHLY_SALARY'),
-  sourceBetween('const LV_TYPE_COLOR =', 'function leaveDaysForType('),
-  sourceBetween('function leaveDeductionDays(', "window.addEventListener('beforeunload'")
-].join('\n');
-
-const employees = [{id:'first',name:'테스트 직원 A'}, {id:'second',name:'테스트 직원 B'}];
+const employees = [{id:'first',name:'테스트 직원 A',position:'사원',hireDate:'2021-03-01'},
+  {id:'second',name:'테스트 직원 B',position:'과장',hireDate:'2023-02-01'}];
 const legacy = {id:'legacy',empId:'first',date:'2026-12-05',hours:6.5,reason:'기존 특근'};
 
 (async()=>{
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   try{
-    const page = await browser.newPage({viewport:{width:1280,height:1024},timezoneId:'Asia/Seoul'});
+    const page = await browser.newPage({viewport:{width:1280,height:1024},timezoneId:'Asia/Seoul',serviceWorkers:'block'});
     const errors = [];
     page.on('pageerror', error=>errors.push(error.message));
     page.on('dialog', dialog=>dialog.accept());
-    await page.route('http://attendance.test/**', route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><main></main></body></html>'}));
+    await page.clock.setFixedTime(new Date('2026-12-31T12:00:00+09:00'));
+    await page.route('**/*', route=>{
+      const url = new URL(route.request().url());
+      if(url.origin!=='http://attendance.test' || route.request().method()!=='GET')return route.abort();
+      if(url.pathname==='/m02-auth.js')return route.fulfill({contentType:'application/javascript',body:''});
+      const file = path.resolve(root, '.'+url.pathname);
+      if(!file.startsWith(root+path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())return route.abort();
+      return route.fulfill({path:file});
+    });
 
-    async function mount(){
-      await page.goto('http://attendance.test/');
-      await page.evaluate(markup=>{
-        const template = document.createElement('template');
-        template.innerHTML = markup;
-        const panel = template.content.querySelector('#p-leaves');
+    async function mount(records){
+      await page.goto('http://attendance.test/index.html',{waitUntil:'domcontentloaded'});
+      await page.evaluate(({people,records})=>{
+        // The ERP clears the browser cache at startup. Supply the saved fixture
+        // in place of the authenticated server response on every page load.
+        window.DBMTAuth={can:()=>true,isPersonal:()=>false,getSessionToken:()=>''};
+        employees=people;
+        weekendWorkRecs=records;
+        localStorage.setItem('dbmt_weekend_work', JSON.stringify(records));
+        const panel = document.getElementById('p-leaves');
+        document.body.append(panel);
         panel.classList.add('active');
-        const employeeTable = document.createElement('table');
-        employeeTable.append(template.content.querySelector('#emp-tbody'));
-        employeeTable.hidden = true;
-        document.querySelector('main').append(panel, employeeTable);
         panel.querySelector('#ww-record-month').value = '2026-12';
         panel.querySelector('#lv-cal-month').value = '2026-12';
-        panel.querySelector('#lv-year-select').add(new Option('2026년', '2026'));
         window.testSaves = [];
         window.testToasts = [];
         window.gsSaveAppData = ()=>window.testSaves.push(JSON.parse(localStorage.getItem('dbmt_weekend_work')));
         window.toast = message=>window.testToasts.push(message);
-      }, html);
-      await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles/main.css'),'utf8')});
-      await page.addScriptTag({content:attendanceSource});
-      await page.evaluate(()=>{renderEmployees();renderWeekendWorkRecords();renderLeaveCalendar();renderLeaves();});
+        renderEmployees();renderWeekendWorkRecords();renderLeaveCalendar();renderLeaves();
+      }, {people:employees,records});
+      await page.addStyleTag({content:'body> :not(#p-leaves):not(script){display:none!important}#p-leaves{display:block!important;position:relative;z-index:10}'});
     }
 
-    await page.goto('http://attendance.test/');
-    await page.evaluate(({employees,legacy})=>{
-      localStorage.setItem('dbmt_employees', JSON.stringify(employees));
-      localStorage.setItem('dbmt_weekend_work', JSON.stringify([legacy]));
-    }, {employees,legacy});
-    await mount();
+    await mount([legacy]);
 
     const hours = page.locator('#ww-hours');
     const inbound = page.locator('#ww-inbound-count');
@@ -137,7 +121,7 @@ const legacy = {id:'legacy',empId:'first',date:'2026-12-05',hours:6.5,reason:'�
     assert.equal((await saved()).find(row=>row.id===countOnly.id).inboundCount, 4);
     assert.deepEqual((await saved()).find(row=>row.id===legacy.id), legacy);
 
-    await mount();
+    await mount(await saved());
     assert.match(await record(countOnly.date).innerText(), /4회/);
     assert.match(await totals.innerText(), /입고알바\s*5회/);
     await record(both.date).getByRole('button',{name:'수정',exact:true}).click();

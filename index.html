@@ -6,7 +6,7 @@
 <title>동부엠티 ERP 시스템</title>
 <link rel="icon" type="image/x-icon" href="assets/company-erp.ico">
 <script src="leave-ledger.js?v=20261230a"></script>
-<link rel="stylesheet" href="styles/leave-pay.css?v=20261230a">
+<link rel="stylesheet" href="styles/leave-pay.css?v=20261230attendance1">
 <script src="stock-locations.js?v=20261201"></script>
 <script src="stock-ledger.js?v=20261230movenote1"></script>
 <script src="ledger-model.js?v=20261223merge1"></script>
@@ -3092,6 +3092,9 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <input id="lv-asof" type="date" required style="width:auto" onchange="LeaveUI.pickDate()">
       <button class="btn btn-sm" onclick="LeaveUI.preview()">내년 1월 1일 예상</button>
       <button class="btn btn-sm" onclick="document.getElementById('lv-year-select').value=localDateString().slice(0,4);LeaveUI.pickYear()">오늘</button>
+      <label class="lv-retired-filter" title="조회 연도에 퇴사한 직원만 추가합니다.">
+        <input type="checkbox" id="lv-include-retired" autocomplete="off" onchange="renderLeaves()">퇴사자 포함
+      </label>
     </div>
     <div class="tbl-wrap" id="lv-summary-wrap">
       <table id="lv-summary-table">
@@ -6043,6 +6046,7 @@ function resumeWorkspacePage(id){
     case 'p-welstory-deliveries': return DBMTWelstoryDeliveries.open('resume');
     case 'p-welstory-catalog': return DBMTWelstoryCatalog.open('resume');
     case 'p-labelproducts': renderLabelProducts({preserveDraft:true}); break;
+    case 'p-leaves': renderEmployees(); renderLeaves(); break;
     case 'p-schedule': renderScheduleCalendar(); break;
     case 'p-prices': renderPrices(); break;
     case 'p-invoice': initInvoiceDates(); break;
@@ -6195,6 +6199,7 @@ function renderPageById(id, reason='menu'){
         openDocCheckPage();
         break;
       case 'p-leaves':
+        if(reason==='menu') document.getElementById('lv-include-retired').checked=false;
         initializePageOnce(id, ()=>{
           const month = localMonthString();
           const calMonth = document.getElementById('lv-cal-month');
@@ -19879,6 +19884,22 @@ const EMP_POSITION_ORDER = ['대표','실장','본부장','과장','대리','주
 let _empSortKey = 'position';
 let _empSortDir = 'asc';
 
+// 직원정보와 근태관리에서 같은 직책·입사일 순서를 사용합니다.
+function compareEmployeePosition(a,b,dir='asc'){
+  const av=String(a.position||'').trim(), bv=String(b.position||'').trim();
+  if(av===bv){
+    const ad=String(a.hireDate||'').trim(), bd=String(b.hireDate||'').trim();
+    if(!ad||!bd) return Number(!ad)-Number(!bd);
+    return ad<bd?-1:ad>bd?1:0;
+  }
+  const ai=EMP_POSITION_ORDER.indexOf(av), bi=EMP_POSITION_ORDER.indexOf(bv);
+  if(ai>=0&&bi>=0) return dir==='asc'?ai-bi:bi-ai;
+  // 정렬 방향과 관계없이 지정 외 직책은 뒤에, 공란은 맨 끝에 둡니다.
+  if(ai!==bi) return ai<0?1:-1;
+  if(!av||!bv) return Number(!av)-Number(!bv);
+  return (av<bv?-1:1)*(dir==='asc'?1:-1);
+}
+
 function empSort(key){
   if(_empSortKey===key){ _empSortDir = _empSortDir==='asc'?'desc':'asc'; }
   else { _empSortKey=key; _empSortDir='asc'; }
@@ -20021,7 +20042,7 @@ function cancelEmpEdit(){
 function renderEmployees(){
   const tbody = document.getElementById('emp-tbody'); if(!tbody) return;
   // 재직자(퇴사일 없는 직원)만 표시
-  const active = employees.filter(e=>!e.resignDate);
+  const active = employees.filter(e=>!e.resignDate).sort(compareEmployeePosition);
   const cntEl = document.getElementById('emp-active-count');
   if(cntEl) cntEl.textContent = active.length ? `(재직 ${active.length}명)` : '';
   ['name','position','hireDate'].forEach(k=>{
@@ -20042,23 +20063,9 @@ function renderEmployees(){
   }
   const asOf = localDateString();
   // 정렬
-  const sorted = [...active].sort((a,b)=>{
-    let av = a[_empSortKey]||'', bv = b[_empSortKey]||'';
-    if(_empSortKey==='position'){
-      av=String(av).trim();
-      bv=String(bv).trim();
-      if(av===bv){
-        // 직책 정렬 방향과 관계없이 같은 직책은 먼저 입사한 순서로 표시합니다.
-        const ad=String(a.hireDate||'').trim(), bd=String(b.hireDate||'').trim();
-        if(!ad||!bd) return Number(!ad)-Number(!bd);
-        return ad<bd?-1:ad>bd?1:0;
-      }
-      const ai=EMP_POSITION_ORDER.indexOf(av), bi=EMP_POSITION_ORDER.indexOf(bv);
-      if(ai>=0&&bi>=0) return _empSortDir==='asc'?ai-bi:bi-ai;
-      // 정렬 방향과 관계없이 지정 외 직책은 뒤에, 공란은 맨 끝에 둡니다.
-      if(ai!==bi) return ai<0?1:-1;
-      if(!av||!bv) return Number(!av)-Number(!bv);
-    }
+  const sorted = _empSortKey==='position' && _empSortDir==='asc' ? active : [...active].sort((a,b)=>{
+    if(_empSortKey==='position') return compareEmployeePosition(a,b,_empSortDir);
+    const av = a[_empSortKey]||'', bv = b[_empSortKey]||'';
     if(_empSortDir==='asc') return av<bv?-1:av>bv?1:0;
     return av>bv?-1:av<bv?1:0;
   });
@@ -20485,22 +20492,23 @@ function renderLeaveCalendar(){
 
   // 날짜별 근태 데이터 맵
   const recMap = {}; // 'YYYY-MM-DD' → [{empName, type}, ...]
+  const byEmployeeId = new Map(employees.map(emp=>[emp.id,emp]));
   leaveRecs.filter(r=>(r.date||'').startsWith(ym)).forEach(r=>{
     if(!recMap[r.date]) recMap[r.date] = [];
-    const emp = employees.find(e=>e.id===r.empId);
+    const emp = byEmployeeId.get(r.empId);
     const unpaid=leaveDeductRecs.some(d=>d.unpaid&&d.leaveIds?.includes(r.id));
-    recMap[r.date].push({ name: emp ? emp.name : '?', type: unpaid?'무급':r.type||'연차' });
+    recMap[r.date].push({ emp, name: emp ? emp.name : '?', type: unpaid?'무급':r.type||'연차' });
   });
   weekendWorkRecs.filter(r=>(r.date||'').startsWith(ym)).forEach(r=>{
     if(!recMap[r.date]) recMap[r.date] = [];
-    const emp = employees.find(e=>e.id===r.empId);
+    const emp = byEmployeeId.get(r.empId);
     const name = emp ? emp.name : '?';
     if(parseAppNumber(r.hours) > 0){
-      recMap[r.date].push({ name, type: '주말출근', label: `${name} ${formatWorkHours(r.hours)}시간` });
+      recMap[r.date].push({ emp, name, type: '주말출근', label: `${name} ${formatWorkHours(r.hours)}시간` });
     }
     const inboundCount = weekendInboundCount(r);
     if(inboundCount){
-      recMap[r.date].push({ name, type: '입고알바', label: `${name} 입고알바 ${inboundCount}회` });
+      recMap[r.date].push({ emp, name, type: '입고알바', label: `${name} 입고알바 ${inboundCount}회` });
     }
   });
 
@@ -20526,7 +20534,7 @@ function renderLeaveCalendar(){
       } else {
         const dateStr = ym+'-'+String(day).padStart(2,'0');
         const isWeekend = col===0||col===6;
-        const recs = recMap[dateStr]||[];
+        const recs = (recMap[dateStr]||[]).sort((a,b)=>compareEmployeePosition(a.emp||{},b.emp||{}));
         const numColor = col===0?'#e74c3c':col===6?'#2980b9':'#333';
         html += `<td style="padding:4px;border:1px solid #eee;vertical-align:top;min-height:60px;background:${isWeekend?'#f8f8ff':'#fff'};">
           <div style="font-size:12px;font-weight:700;color:${numColor};margin-bottom:2px;">${day}</div>
@@ -20941,16 +20949,21 @@ function renderLeaves(){
   const asOf=LeaveUI.selectedDate();
   LeaveUI.renderPay();
 
-  if(!employees.length){
+  const includeRetired=document.getElementById('lv-include-retired').checked;
+  const visibleEmployees=employees.filter(emp=>!emp.resignDate ||
+    (includeRetired && String(emp.resignDate).startsWith(selY+'-'))).sort(compareEmployeePosition);
+  if(!visibleEmployees.length){
     thead.innerHTML = '';
-    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:20px;color:#888">직원 없음</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="14" style="text-align:center;padding:20px;color:#888">표시할 직원이 없습니다.</td></tr>';
     return;
   }
 
-  // 전체 직원 기준 기록 있는 달 파악 (활성 월 컬럼만 표시)
-  const yearRecs = leaveRecs.filter(r=>(r.date||'').startsWith(String(selY)));
-  const yearWeekendRecs = weekendWorkRecs.filter(r=>(r.date||'').startsWith(String(selY)));
-  const yearDeductRecs = leaveDeductRecs.filter(r=>leaveDeductionYearKey(r.month)===String(selY));
+  // 현황에 표시하는 직원의 기록이 있는 달만 열로 표시합니다.
+  const visibleIds=new Set(visibleEmployees.map(emp=>emp.id));
+  const inYear=r=>visibleIds.has(r.empId) && (r.date||'').startsWith(selY+'-');
+  const yearRecs = leaveRecs.filter(inYear);
+  const yearWeekendRecs = weekendWorkRecs.filter(inYear);
+  const yearDeductRecs = leaveDeductRecs.filter(r=>visibleIds.has(r.empId) && leaveDeductionYearKey(r.month)===String(selY));
   const activeMonthSet = new Set();
   yearRecs.forEach(r=>{ const m = (r.date||'').slice(5,7); if(m) activeMonthSet.add(m); });
   yearWeekendRecs.forEach(r=>{ const m = (r.date||'').slice(5,7); if(m) activeMonthSet.add(m); });
@@ -21000,7 +21013,7 @@ function renderLeaves(){
   }
 
   // 직원별 1행
-  tbody.innerHTML = employees.map(emp=>{
+  tbody.innerHTML = visibleEmployees.map(emp=>{
     const recs  = yearRecs.filter(r=>r.empId===emp.id);
     const wwRecs = yearWeekendRecs.filter(r=>r.empId===emp.id);
     const deductRecs = yearDeductRecs.filter(r=>r.empId===emp.id);
@@ -21020,7 +21033,7 @@ function renderLeaves(){
       : `<td style="text-align:center;color:#bbb;font-size:12px;">기록 없음</td>`;
 
     return `<tr>
-      <td style="font-weight:700;">${emp.name}<br><span style="font-size:11px;color:#888;font-weight:400;">${emp.position||''}</span></td>
+      <td style="font-weight:700;">${htmlEscape(emp.name)}<br><span style="font-size:11px;color:#888;font-weight:400;">${htmlEscape(emp.position||'')}${emp.resignDate?'<br>퇴사 '+htmlEscape(emp.resignDate):''}</span></td>
       ${[view.opening,view.earned,view.planned,view.used,view.reserved,view.expired].map(n=>'<td style="text-align:right">'+formatLeaveDeductionDays(n)+'일</td>').join('')}
       <td style="text-align:right;font-weight:700;color:${rem<0?'var(--red)':rem<3?'var(--orange)':'var(--green)'};">${rem<0?'-':''}${formatLeaveDeductionDays(Math.abs(rem))}일</td>
       <td style="text-align:right;color:${deductedDays?'#c0392b':'#888'};">${deductedDays ? formatLeaveDeductionDays(deductedDays) + '일' : '-'}${deductedAmount ? `<br><span style="font-size:10px;color:#777;">${deductedAmount.toLocaleString('ko-KR')}원</span>` : ''}</td>
@@ -25737,7 +25750,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
 <script src="pda-transfer-note.js?v=20261230movenote1"></script>
 <script src="transaction-inline-trader.js?v=20261230trader1"></script>
-<script src="leave-pay.js?v=20261230a"></script>
+<script src="leave-pay.js?v=20261230attendance1"></script>
 <script src="m02-auth.js?v=20261230leave1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
