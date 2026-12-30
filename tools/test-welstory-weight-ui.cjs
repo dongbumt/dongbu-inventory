@@ -79,7 +79,7 @@ async function test() {
       },
     ],
     status: "sent",
-    created_at: now,
+    created_at: "2026-12-19 02:00:00",
     updated_at: now,
     first_open_at: "2026-12-23T09:21:00Z",
     open_tracking: "enabled",
@@ -90,14 +90,28 @@ async function test() {
     loseResponse = false;
   const mock = async (body) => {
     calls.push(body);
-    if (body.action === "list")
+    if (body.action === "list") {
+      // Give matching attempts one row per page so this small fixture exercises pagination.
+      const filter = body.historyFilter;
+      const matches = filter
+        ? history.filter((a) =>
+            a.items.some(
+              (i) =>
+                (!filter.from || i.date >= filter.from) &&
+                (!filter.to || i.date <= filter.to) &&
+                i.siteName.includes(filter.company) &&
+                i.itemCode.includes(filter.item),
+            ),
+          )
+        : history;
       return {
         masters,
-        history,
-        hasMore: false,
+        history: filter ? matches.slice(body.page, body.page + 1) : matches,
+        hasMore: !!filter && matches.length > body.page + 1,
         drafts,
         mail: { configured: true, sender: "qa@example.invalid", introduction: "가상 발신자 소개" },
       };
+    }
     if (body.action === "save") {
       last = {
         ...body.input,
@@ -242,6 +256,7 @@ async function test() {
     await click("상세 보기", page.locator(".weight-history tbody tr").nth(1));
     const dialog = page.getByRole("dialog");
     assert((await dialog.innerText()).includes("과거 품목 <b>테스트</b>"));
+    assert.match(await dialog.locator(".weight-mail-body tbody td").first().innerText(), /^E100\s+용인$/);
     assert.equal(await dialog.locator(".weight-mail-body b").count(), 0);
     assert((await dialog.innerText()).includes("열람 감지"));
     await click("닫기", dialog);
@@ -312,6 +327,43 @@ async function test() {
     assert.equal(await registration.count(), 0);
     await group.locator("summary").click();
     assert.equal(await group.getByRole("button").count(), 0);
+    await click("전송이력");
+    const panel = page.locator("#weight-mail-history");
+    const field = (name) => panel.locator(`input[name="${name}"]`);
+    const historyRows = panel.locator("tbody tr");
+    await historyRows.nth(history.length - 1).waitFor();
+    assert.match(await panel.locator(".weight-history-search").innerText(), /입고일/);
+    const filters = { from: "2026-12-23", to: "2026-12-23", company: "가상점A", item: "TEST001" };
+    const beforeSearch = calls.length;
+    for (const [name, value] of Object.entries(filters)) await field(name).fill(value);
+    assert.equal(calls.length, beforeSearch, "editing filters must not send requests");
+    await field("item").press("Enter");
+    await panel.getByText("1페이지", { exact: true }).waitFor();
+    assert.deepEqual(calls.at(-1), { action: "list", page: 0, historyFilter: filters });
+    assert.equal(await historyRows.count(), 1);
+    assert((await historyRows.first().innerText()).includes(past.subject), "arrival date can differ from the sent date");
+    await click("이전 이력", panel);
+    await panel.getByText("2페이지", { exact: true }).waitFor();
+    assert.deepEqual(calls.at(-1), { action: "list", page: 1, historyFilter: filters });
+    const beforeRefresh = calls.length;
+    await click("새로고침", panel);
+    await panel.locator("button:enabled").filter({ hasText: "새로고침" }).waitFor();
+    assert.equal(calls.length, beforeRefresh + 1);
+    assert.deepEqual(calls.at(-1), { action: "list", page: 1, historyFilter: filters });
+    await field("item").fill("UNKNOWN");
+    await click("조회", panel);
+    await panel.locator(".empty-state").waitFor();
+    assert.deepEqual(calls.at(-1), { action: "list", page: 0, historyFilter: { ...filters, item: "UNKNOWN" } });
+    const beforeInvalid = calls.length;
+    await field("from").fill("2026-12-25");
+    await click("조회", panel);
+    await page.getByRole("alert").filter({ hasText: /시작일.*종료일/ }).waitFor();
+    assert.equal(calls.length, beforeInvalid);
+    await click("초기화", panel);
+    await historyRows.nth(history.length - 1).waitFor();
+    assert.deepEqual(calls.at(-1), { action: "list", page: 0 });
+    for (const name of Object.keys(filters)) assert.equal(await field(name).inputValue(), "");
+    console.log("PASS: read-only history search, date validation, Enter, pagination, refresh, empty results, reset");
     await page.evaluate(() => window.stopWeight());
     assert.equal(await page.locator(".weight-menu").count(), 0);
     assert.deepEqual(errors, []);

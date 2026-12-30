@@ -62,6 +62,16 @@ function time(value: string) {
   });
 }
 type MailState = { introduction?: string; configured: boolean; sender?: string; error?: string };
+const emptyHistoryFilter = { from: "", to: "", company: "", item: "" };
+function historyCenter(code: string) {
+  return Object.hasOwn(weightCenters, code) ? `${code} ${weightCenters[code]}` : code;
+}
+const historyFields = [
+  { name: "from", label: "입고일 시작", type: "date" },
+  { name: "to", label: "입고일 종료", type: "date" },
+  { name: "company", label: "업체", type: "search", placeholder: "업체명 또는 사업장 코드" },
+  { name: "item", label: "품목", type: "search", placeholder: "품목명 또는 품목코드" },
+] as const;
 type State = {
   drafts: WeightDocument[];
   history: WeightAttempt[];
@@ -95,6 +105,8 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
   const [dirty, setDirty] = useState(false);
   const [drafts, setDrafts] = useState<WeightDocument[]>([]);
   const [history, setHistory] = useState<WeightAttempt[]>([]);
+  const [historyFilter, setHistoryFilter] = useState(emptyHistoryFilter);
+  const [filterDraft, setFilterDraft] = useState(emptyHistoryFilter);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [mail, setMail] = useState<MailState>({ configured: false });
@@ -107,12 +119,17 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
   }, [error, message]);
   const [inspected, setInspected] = useState<WeightAttempt | null>(null);
   const [openError, setOpenError] = useState("");
-  const load = useCallback(
-    async (targetPage = 0) => {
-      const data = await post<State>({ action: "list", page: targetPage });
+  const loadList = useCallback(
+    async (targetPage = 0, filter = emptyHistoryFilter) => {
+      const data = await post<State>({
+        action: "list",
+        page: targetPage,
+        ...(Object.values(filter).some(Boolean) ? { historyFilter: filter } : {}),
+      });
       setLoaded(true);
       setDrafts(data.drafts);
       setHistory(data.history);
+      setHistoryFilter(filter);
       setHasMore(data.hasMore);
       setMail(data.mail);
       setPage(targetPage);
@@ -124,10 +141,23 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
   );
   useEffect(() => {
     setInput(newInput());
-    void load()
+    void loadList()
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [load]);
+  }, [loadList]);
+  // Refresh and pagination use the last successful query, not unsubmitted edits.
+  function load(targetPage = 0) {
+    return loadList(targetPage, historyFilter);
+  }
+  function searchHistory(filter: typeof emptyHistoryFilter) {
+    void perform("조회", async () => {
+      const { from, to, company, item } = filter;
+      if (from && to && from > to) throw new Error("시작일은 종료일보다 늦을 수 없습니다.");
+      const next = { from, to, company: company.trim(), item: item.trim() };
+      await loadList(0, next);
+      setFilterDraft(next);
+    });
+  }
   async function perform(label: string, fn: () => Promise<void>) {
     if (busy || managing || loading) return;
     setBusy(label);
@@ -324,7 +354,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
           disabled={!!busy || managing}
           onClick={() => {
             setView("history");
-            void perform("조회", () => load(0));
+            void perform("조회", () => load(page));
           }}
         >
           전송이력
@@ -741,7 +771,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
               <span className="title-bar" />
               <div>
                 <h3>전송이력</h3>
-                <p>발송 결과와 열람 감지는 별도입니다. 새로고침하면 최신 열람 정보를 조회합니다.</p>
+                <p>입고일·업체·품목 조건이 한 품목에서 모두 일치하는 메일을 조회합니다. 새로고침하면 최신 열람 정보를 조회합니다.</p>
               </div>
             </div>
             <button
@@ -752,6 +782,40 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
               새로고침
             </button>
           </div>
+          <form
+            className="form-grid weight-history-search"
+            aria-label="전송이력 검색"
+            onSubmit={(e) => {
+              e.preventDefault();
+              searchHistory(filterDraft);
+            }}
+          >
+            {historyFields.map((field) => (
+              <label key={field.name}>
+                {field.label}
+                <input
+                  type={field.type}
+                  name={field.name}
+                  placeholder={field.type === "search" ? field.placeholder : undefined}
+                  maxLength={field.type === "search" ? 100 : undefined}
+                  disabled={!!busy}
+                  value={filterDraft[field.name]}
+                  onChange={(e) => setFilterDraft({ ...filterDraft, [field.name]: e.target.value })}
+                />
+              </label>
+            ))}
+            <div className="button-row">
+              <button className="btn primary" type="submit" disabled={!!busy}>
+                조회
+              </button>
+              <button className="btn secondary" type="button" disabled={!!busy} onClick={() => searchHistory(emptyHistoryFilter)}>
+                초기화
+              </button>
+            </div>
+          </form>
+          {!busy && historyFields.some(({ name }) => historyFilter[name] !== filterDraft[name]) && (
+            <p className="weight-muted" role="status">변경한 검색 조건을 적용하려면 조회를 눌러주세요.</p>
+          )}
           <p className="weight-muted">
             열람 감지는 이미지 요청 기준이며 실제 읽음을 확정하지 않습니다. 이미지 차단 시 미감지, 자동 미리 불러오기 시
             오감지가 가능합니다. 수신인·참조인·전달받은 사람은 구분하지 않습니다. 기능 추가 전 발송분은 미적용입니다.
@@ -794,9 +858,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
                         <div className="product-cell">
                           <strong>{a.subject}</strong>
                           <small>
-                            {[...new Set(a.items.map((i) => `${i.centerCode} ${weightCenters[i.centerCode]}`))].join(
-                              " · ",
-                            )}
+                            {[...new Set(a.items.map((i) => historyCenter(i.centerCode)))].join(" · ")}
                           </small>
                         </div>
                       </td>
@@ -840,8 +902,14 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
             </div>
           ) : (
             <div className="empty-state">
-              <strong>전송이력이 없습니다.</strong>
-              <span>메일 발송 요청 후 성공·실패 결과가 여기에 기록됩니다.</span>
+              {Object.values(historyFilter).some(Boolean) ? (
+                <strong>검색 조건에 맞는 전송이력이 없습니다.</strong>
+              ) : (
+                <>
+                  <strong>전송이력이 없습니다.</strong>
+                  <span>메일 발송 요청 후 성공·실패 결과가 여기에 기록됩니다.</span>
+                </>
+              )}
             </div>
           )}
           {(page > 0 || hasMore) && (
@@ -940,7 +1008,15 @@ function WeightHistoryDialog({
         <p>{attempt.subject}</p>
         {attempt.error_message && <p className="weight-message">{attempt.error_message}</p>}
         {attempt.message_id && <p className="weight-muted">메시지 번호: {attempt.message_id}</p>}
-        <div className="weight-mail-body" dangerouslySetInnerHTML={{ __html: weightMailHtml(attempt, introduction) }} />
+        <div
+          className="weight-mail-body"
+          dangerouslySetInnerHTML={{
+            __html: weightMailHtml({
+              ...attempt,
+              items: attempt.items.map((line) => ({ ...line, centerCode: historyCenter(line.centerCode) })),
+            }, introduction),
+          }}
+        />
       </div>
     </dialog>
   );

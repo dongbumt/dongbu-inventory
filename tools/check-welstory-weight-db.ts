@@ -201,6 +201,33 @@ try {
     const old = all.find((h) => h.adjustment_id === legacy);
     assert(old && old.cc === "cc@example.invalid" && old.ccRecipients === undefined);
     console.log("PASS: legacy CC, history paging and complete non-overlapping results");
+    const search = (historyFilter: object, page = 0) => call("list", { historyFilter, page });
+    const lines = [
+      { date: "2030-01-02", siteCode: "TEST_B", siteName: "두 번째 업체", itemCode: "ZERO01", itemName: "앞다리" },
+      { date: "2030-01-03", siteCode: "TEST_C", siteName: "세 번째 업체", itemCode: "ZERO02", itemName: "뒷다리" },
+    ];
+    await tx`insert into welstory_private.weight_mail_attempts
+      (id, adjustment_id, recipient_name, recipient, subject, items, status, created_at)
+      select gen_random_uuid()::text, ${legacy}, 'QA', 'qa@example.invalid', '테스트 외 1곳',
+        ${JSON.stringify(lines)}, 'sent', '2025-12-31'::timestamptz from generate_series(1,51)`;
+    const filter = { from: "2030-01-03", to: "2030-01-03", company: "세번째", item: "zero02" };
+    const filtered = await search(filter), last = await search(filter, 1);
+    assert.equal(filtered.history?.length, 50);
+    assert.equal(filtered.hasMore, true);
+    assert.equal(last.history?.length, 1);
+    assert.equal(last.hasMore, false);
+    assert.deepEqual(last.history?.[0].items, lines, "retain the complete original mail");
+    assert.equal((await search({ company: "test_c", item: "뒷 다리" })).history?.length, 50);
+    assert.equal((await search({ company: "test_b", item: "뒷다리" })).history?.length, 0);
+    assert.equal((await search({ ...filter, from: "2030-01-02", to: "2030-01-02" })).history?.length, 0);
+    assert.equal((await search({ to: "2030-01-02", company: "test_c" })).history?.length, 0);
+    assert.equal((await search({ from: "2030-01-03", item: "ZERO01" })).history?.length, 0);
+    assert.equal((await search({ company: "TEST%" })).history?.length, 0);
+    assert.equal((await search({ item: "ZERO" }, 1)).history?.length, 1, "matching two items returns one mail");
+    for (const historyFilter of [
+      { from: "2030-02-30" }, { from: "2030-01-04", to: "2030-01-03" }, { company: 1 }, { item: "a".repeat(101) },
+    ]) await reject("list", { historyFilter }, 400);
+    console.log("PASS: inclusive arrival dates, per-line company/item filters and paging before tracking lookup");
     throw done;
   });
 } catch (e) {

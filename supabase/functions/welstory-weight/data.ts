@@ -3,6 +3,8 @@
 // No mail transport runs inside this transaction.
 import type postgres from "npm:postgres@3.4.7";
 import {
+  hasControl,
+  isDispatchDate,
   isWeightId,
   normalizeWeightCc,
   normalizeWeightInput,
@@ -264,15 +266,49 @@ async function setMasterActive(sql: Tx, body: Body) {
   return readMaster(row);
 }
 
-async function list(sql: Tx, page: unknown = 0) {
+function historyWhere(sql: Tx, filter: unknown = {}) {
+  const { from = "", to = "", company = "", item = "" } = fields(filter);
+  if ((from !== "" && !isDispatchDate(from)) || (to !== "" && !isDispatchDate(to)) || (from && to && from > to)) {
+    throw new WeightError("입고일 검색 기간을 확인해주세요.");
+  }
+  function term(value: unknown) {
+    if (typeof value !== "string" || value.length > 100 || hasControl(value)) {
+      throw new WeightError("업체와 품목 검색어는 각각 100자 이내로 입력해주세요.");
+    }
+    return value.toLowerCase().replace(/\s+/g, "");
+  }
+  const site = term(company), product = term(item);
+  if (!from && !to && !site && !product) return sql``;
+
+  // Match one saved item, even when a single mail covers several sites or arrival dates.
+  // ISO arrival dates are local dates. The mail timestamp is only used for ordering.
+  return sql`where exists (
+    select 1 from jsonb_array_elements(items::jsonb) as line
+    where true
+    ${from ? sql`and line->>'date' >= ${from}` : sql``}
+    ${to ? sql`and nullif(line->>'date','') <= ${to}` : sql``}
+    ${site ? sql`and (
+      strpos(lower(regexp_replace(line->>'siteName','[[:space:]]+','','g')), ${site}) > 0 or
+      strpos(lower(regexp_replace(line->>'siteCode','[[:space:]]+','','g')), ${site}) > 0
+    )` : sql``}
+    ${product ? sql`and (
+      strpos(lower(regexp_replace(line->>'itemName','[[:space:]]+','','g')), ${product}) > 0 or
+      strpos(lower(regexp_replace(line->>'itemCode','[[:space:]]+','','g')), ${product}) > 0
+    )` : sql``}
+  )`;
+}
+
+async function list(sql: Tx, page: unknown = 0, filter?: unknown) {
   if (typeof page !== "number" || !Number.isInteger(page) || page < 0 || page > 10000) {
     throw new WeightError("조회 페이지를 확인해주세요.");
   }
+  const historyFilter = historyWhere(sql, filter);
   const drafts = await sql<
     DraftRow[]
   >`select * from welstory_private.weight_adjustments where status in ('draft','failed')
       order by updated_at desc, id desc limit 100`;
   const history = await sql<AttemptRow[]>`select * from welstory_private.weight_mail_attempts
+      ${historyFilter}
       order by created_at desc, id desc limit 51 offset ${page * 50}`;
   return {
     drafts: drafts.map(draft),
@@ -374,7 +410,7 @@ export async function act(sql: Tx, body: Body, canImport = false): Promise<Weigh
   try {
     switch (body.action) {
       case "list":
-        return await list(sql, body.page);
+        return await list(sql, body.page, body.historyFilter);
       case "saveMasterSites":
         return { masters: await saveMasterSites(sql, body.input) };
       case "importMasterRows":
