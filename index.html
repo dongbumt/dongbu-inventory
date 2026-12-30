@@ -6923,7 +6923,10 @@ async function supabaseSaveTransactionRows(rows, deletedIds, options={}){
     ...(options.inventoryRevision?{p_revision:options.inventoryRevision}:{})
   });
   assertPersonalServerResult(result, '거래내역을 저장할 권한이 없습니다.');
-  const correctedRows=[...(result.updatedRawReceipts||[]),...(result.updatedPdaShipments||[]),...(result.updatedErpRawShipments||[])];
+  // Scanned raw shipments use the normal upsert, which only returns a count.
+  // Apply those rows after success, before saveTransactionRows caches the list.
+  const correctedRows=[...(options.pdaRawShipmentEdit?upsertRows:[]),
+    ...(result.updatedRawReceipts||[]),...(result.updatedPdaShipments||[]),...(result.updatedErpRawShipments||[])];
   const splitShipments=result.splitShipments||[];
   if(splitShipments.length){
     userTransactions=DBMTManualSplitOutbound.applySavedRows(userTransactions,splitShipments,correctedRows);
@@ -10985,21 +10988,29 @@ async function savePdaShipmentFromForm(){
   if(!ids.length||ids.some(id=>transactionPricePendingIds.has(id))){toast('출고 저장 중입니다. 잠시 후 다시 수정해주세요.');return;}
   const inventoryRevision=await globalThis.DBMTInventorySync?.beforeSave('pda-shipment');
   if(inventoryRevision===false || snapshots!==pdaShipmentEditRows)return;
+  const rawShipment=!!snapshots[0]._pdaRawRequestId;
+  // A previous raw update gets a fresh server audit stamp on the next sync.
+  // Compare all business fields, including each individual barcode and note.
+  const fingerprint=row=>DBMTInventorySync.fingerprint(rawShipment?{...row,_serverAudit:undefined}:row);
   if(globalThis.DBMTInventorySync && snapshots.some(row=>{
     const latest=userTransactions.find(item=>String(item.id)===String(row.id));
-    return !latest || DBMTInventorySync.fingerprint(row)!==DBMTInventorySync.fingerprint(latest);
+    return !latest || fingerprint(row)!==fingerprint(latest);
   })){
     toast('다른 곳에서 출고 내역이 변경됐습니다. 목록에서 다시 열어주세요.');return;
   }
-  const trader=document.getElementById('t-trader').value.trim(),price=parseTransactionUnitPrice(document.getElementById('t-price'));
+  const trader=rawShipment?snapshots[0].trader:document.getElementById('t-trader').value.trim();
+  const price=parseTransactionUnitPrice(document.getElementById('t-price'));
   if(!trader){alert('거래처를 선택해주세요.');return;}
   if(price===null||!Number.isFinite(price)||price<0){alert('출고 단가는 0 이상의 숫자로 입력해주세요.');return;}
   const note=document.getElementById('t-note').value.trim();
-  const rows=snapshots.map(row=>({...row,trader,price,amount:Math.round(price*Number(row.weight)),note}));
+  const rows=snapshots.map(row=>{
+    if(rawShipment && price===Number(row.price))return {...row,note};
+    return {...row,...(rawShipment?{}:{trader}),price,amount:Math.round(price*Number(row.weight)),note};
+  });
   const button=document.getElementById('t-add-btn');
   ids.forEach(id=>transactionPricePendingIds.add(id));if(button)button.disabled=true;
   try{
-    await saveTransactionRows(rows,null,null,{action:'수정',inventoryRevision});
+    await saveTransactionRows(rows,null,null,{action:'수정',inventoryRevision,pdaRawShipmentEdit:rawShipment});
     clearTransactionForm({resetType:true});renderTransactions();renderPdaTransactionDetails();
     showTransactionSaveStatus(`PDA 출고 수정 완료 — ${snapshots[0].product} · ${ids.length}박스 · ${trader} · ${price.toLocaleString()}원/KG`);
     toast('PDA 출고 수정 완료');
@@ -11009,20 +11020,21 @@ async function savePdaShipmentFromForm(){
   }finally{ids.forEach(id=>transactionPricePendingIds.delete(id));if(button)button.disabled=false;}
 }
 
-function setPdaRawReceiptEditControls(locked,shipment=false){
+function setPdaRawReceiptEditControls(locked,shipment=false,rawShipment=false){
   // A trace correction must not clear the locked box count or the saved receipt note.
   document.getElementById('t-lot').toggleAttribute('data-pda-receipt',locked&&!shipment);
   const selectors=['#t-date','#t-type','#t-product-input','#t-product-managed','#t-product-managed-wrap button',
     '#t-origin-managed','#t-storage-managed','#t-lot','#t-proddate','#t-box-count','#t-stock-location',
-    '#t-product-select','#t-stock-search','#t-stock-search-wrap button','#t-weight'];
+    '#t-product-select','#t-stock-search','#t-stock-search-wrap button','#t-weight','#t-trader'];
   for(const selector of selectors){
     const el=document.querySelector(selector);if(!el)continue;
     if(locked){
+      if(selector==='#t-trader'&&!rawShipment)continue;
       if(!shipment&&['#t-weight','#t-date','#t-lot'].includes(selector))continue;
       if(el.dataset.pdaRawLock!==undefined)continue;
       el.dataset.pdaRawLock=JSON.stringify({disabled:el.disabled,readOnly:el.readOnly});
       if(el.tagName==='SELECT'||el.tagName==='BUTTON')el.disabled=true;else el.readOnly=true;
-      if(shipment&&selector==='#t-stock-search')el.disabled=true;
+      if(shipment&&(selector==='#t-stock-search'||selector==='#t-trader'))el.disabled=true;
     }else if(el.dataset.pdaRawLock!==undefined){
       const previous=JSON.parse(el.dataset.pdaRawLock);el.disabled=previous.disabled;if(previous.readOnly!==undefined)el.readOnly=previous.readOnly;
       delete el.dataset.pdaRawLock;
@@ -12432,7 +12444,9 @@ function renderTransactions(){
         : isPdaMove
           ? '<span style="font-size:11px;color:#666;">PDA 이동</span>'
         : isPdaSummary
-          ? (t._pdaLabelId || t._pdaReceiptSummary ? `<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button> <button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>` : '')
+          ? (t._pdaLabelId || t._pdaReceiptSummary || DBMTPdaTransactionSummary.isOutboundBox(t)
+              ? `<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>` +
+                (t._pdaLabelId || t._pdaReceiptSummary ? ` <button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>` : '') : '')
           : t._isUser
             ? `${isStockAdjust || isBoxBaseline ? '' : `<button class="btn btn-sm" style="background:#2980b9;color:#fff;" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>`}<button class="btn btn-sm btn-danger" onclick="deleteTransaction(${jsArg(t.id)})">삭제</button>`
             : '<span style="font-size:10px;color:#aaa">원본</span>'}
@@ -12576,12 +12590,13 @@ function loadTxnToForm(id){
   const t=(String(id).startsWith('pda-summary:')?findPdaTransactionSummary(id):null)||userTransactions.find(x=>String(x.id)===String(id));
   if(!t) return;
   if(t.type==='재고이동'&&t._pdaAction==='transfer'){toast('PDA 이동은 바코드 지점과 함께 기록되어 거래내역에서 수정할 수 없습니다.');return;}
-  if(t._pdaSummaryRows&&!t._pdaLabelId&&!t._pdaReceiptSummary)return;
+  const shipment=DBMTPdaTransactionSummary.isOutboundBox(t);
+  if(t._pdaSummaryRows&&!shipment&&!t._pdaReceiptSummary)return;
   if(typeof setPdaRawReceiptEditControls==='function')setPdaRawReceiptEditControls(false);
   pdaRawReceiptEditRows=t._pdaReceiptSummary?t._pdaSummaryRows.map(row=>structuredClone(row)):[];
   pdaRawReceiptEditNote=[...new Set(pdaRawReceiptEditRows.map(row=>String(row.note||'').trim()).filter(Boolean))].join(' / ');
-  pdaShipmentEditRows=t.type==='출고'&&t._pdaRequestId&&t._pdaLabelId
-    ? (t._pdaSummaryRows||[t]).map(row=>({...row})) : [];
+  // Never send the display summary or rebuild PDA rows from the stock picker.
+  pdaShipmentEditRows=shipment?(t._pdaSummaryRows||[t]).map(row=>structuredClone(row)):[];
   if(t.stockRowId && t._prodId){ openEditProdEntry(t._prodId); return; }
   window.selectTxnEntryMode?.('single');
   _editTxnId=id;
@@ -12639,14 +12654,16 @@ function loadTxnToForm(id){
 
   if(t.type==='입고'&&t._pdaRawRequestId&&t._pdaAction==='receive'&&typeof setPdaRawReceiptEditControls==='function')setPdaRawReceiptEditControls(true);
   if(pdaShipmentEditRows.length){
-    setPdaRawReceiptEditControls(true,true);
+    setPdaRawReceiptEditControls(true,true,!!t._pdaRawRequestId);
     document.getElementById('lot-match-area').style.display='none';
   }
 
   // 수정 모드 UI
   const banner=document.getElementById('t-edit-banner');
   if(banner){
-    banner.textContent=pdaRawReceiptEditRows.length
+    banner.textContent=shipment&&t._pdaRawRequestId
+      ? `PDA 원료육 출고 수정 · ${pdaShipmentEditRows.length}박스 · 비고와 단가만 수정할 수 있습니다.`
+      : pdaRawReceiptEditRows.length
       ? `묶음 입고 수정 · 원본 ${pdaRawReceiptEditRows.length}건 · ${t.boxCount}박스 · 날짜와 이력번호는 묶음 전체에 적용됩니다.`
       : t.type==='입고'&&t._pdaRawRequestId&&t._pdaAction==='receive'
         ? 'PDA 입고 수정 · 날짜와 이력번호를 변경해도 기존 바코드는 유지됩니다.' : '수정 모드';
