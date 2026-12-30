@@ -467,7 +467,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="nav-tab" onclick="showPage('p-production',this)" id="nav-production">🏭 생산일보</div>
       <div class="nav-tab" onclick="showPage('p-workorders',this)" id="nav-workorders">📝 작업지시</div>
       <div class="nav-tab" onclick="showPage('p-label',this)" id="nav-label">🏷️ 라벨출력</div>
-      <div class="nav-tab" onclick="window.open('label-print.html?v=20261230reprint1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
+      <div class="nav-tab" onclick="window.open('label-print.html?v=20261230lotreprint1','_blank');" id="nav-label-print-standalone">🧾 라벨전용</div>
       <div class="nav-tab" onclick="showPage('p-product-specs',this)" id="nav-product-specs">📐 제품스펙</div>
       <div class="nav-tab" onclick="showPage('p-prod-loss',this)" id="nav-prod-loss">📉 생산로스율</div>
     </div>
@@ -1339,6 +1339,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <strong>라벨 분할한 생산품은 해당 행의 라벨이 모두 미사용일 때만 품목을 변경할 수 있습니다.</strong>
       사용한 라벨이 섞여 있으면 먼저 [라벨 분할]에서 미사용분을 분리하세요. 품목과 해당 생산품 비고만 함께 수정할 수 있으며 중량·박스수는 유지됩니다.<br>
       품목 변경 후 외포장 라벨을 재출력하면 기존 바코드에 변경된 품목명과 품목보고번호가 표시됩니다.
+      이력번호를 정정하면 재출력 시 상단 고유바코드는 유지되고 하단 이력번호와 이력번호 바코드가 바뀝니다.
     </div>
 
     <div class="form-row">
@@ -12839,7 +12840,7 @@ function confirmProductionLabelLotCorrections(previous, next){
     const row = next.outputs.find(row=>String(row.stockRowId || '')===change.stockRowId);
     return `${row.product}${row.note ? ' / '+row.note : ''}: ${change.fromLot || '(공란)'} → ${change.toLot}`;
   }).join('\n');
-  if(!confirm(`라벨 생산품의 이력번호를 강제 수정하시겠습니까?\n\n${summary}\n\n생산일보와 연결 재고에 반영되며 기존 고유바코드는 유지됩니다.\n이미 인쇄된 라벨과 재출력 내용은 바뀌지 않습니다.\n변경 전후 이력번호는 수정 이력에 기록됩니다.`)) return false;
+  if(!confirm(`라벨 생산품의 이력번호를 강제 수정하시겠습니까?\n\n${summary}\n\n생산일보와 연결 재고에 반영되며 기존 고유바코드는 유지됩니다.\n외포장 라벨을 재출력하면 정정된 이력번호와 이력번호 바코드가 표시됩니다. 도축장명 등 다른 표시사항을 확인하고 기존 실물 라벨을 교체해 주세요.\n변경 전후 이력번호는 수정 이력에 기록됩니다.`)) return false;
   next._labelLotCorrections = changes;
   return true;
 }
@@ -24670,7 +24671,7 @@ function refreshLabelWorkOrderSelect(){
 
 function selectLabelWorkOrder(id){
   if(window.DBMTAuth && !DBMTAuth.can('label_print','view')){toast('라벨전용 화면을 조회할 권한이 없습니다.');return;}
-  const url=new URL('label-print.html?v=20261230reprint1',document.baseURI);url.searchParams.set('workOrderId',String(id));
+  const url=new URL('label-print.html?v=20261230lotreprint1',document.baseURI);url.searchParams.set('workOrderId',String(id));
   window.open(url.href,'_blank');
 }
 

@@ -1,6 +1,6 @@
-"""Exercise the real ERP, reprint and PDA functions in a disposable local database only.
+"""Exercise ERP SKU and LOT changes, reprints and PDA in a disposable local database only.
 
-Run after the ERP migrations through label_product_change, or on the earlier
+Run after the ERP migrations through label_product_reprint, or on the earlier
 QA fixture through welstory_dispatch_baseline. All changes are rolled back.
 """
 import os
@@ -125,17 +125,29 @@ def check(db):
                    productCode=selected['productCode'], note='QA 샘플')
         return value
 
+    def correct_lots(*changes):
+        value = journal()
+        value['_labelLotCorrections'] = []
+        for index, lot in changes:
+            row = value['outputs'][index]
+            value['_labelLotCorrections'].append(dict(stockRowId=row['stockRowId'], fromLot=row['lot'], toLot=lot))
+            row['lot'] = lot
+        assert save(value)['ok']
+
     pin, order_id = f['pin'], f['order']['id']
 
     def history():
         return rpc('dbmt_label_print_get_data', pin, order_id)
 
-    def verify_reprints(response, indices=(5, 6), selected=product):
+    def verify_reprints(response, indices=(5, 6), selected=product, *, lots=None):
         # The print overlay is separate from immutable originals and is scoped to
         # this order. A delta may contain unrelated changes or no corrected IDs.
         expected = [dict(id=logs[i]['id'], code=logs[i]['code'], product=selected['name'],
                          itemno=selected.get('itemno') or '') for i in indices]
         assert sorted(response['reprintProducts'], key=lambda item: item['id']) == expected
+        expected_lots = [dict(id=logs[i]['id'], code=logs[i]['code'], lot=lot)
+                         for i, lot in sorted((lots or {}).items())]
+        assert sorted(response['reprintLots'], key=lambda item: item['id']) == expected_lots
         returned = (response['appData']['labelPrintLogs'] if 'appData' in response
                     else response.get('changedLogs', response.get('logs')))
         originals = {log['id']: log for log in logs}
@@ -147,9 +159,21 @@ def check(db):
     def reprint(index, count=1):
         return dict(logs[index], reprintCount=count, lastReprintedAt=f'2026-11-10T05:00:{count:02}Z')
 
+    def business_rows():
+        return (journal(), data('select * from public.transactions where prod_id=%s', pid),
+                data('select * from public.label_stock_assignments where production_id=%s', pid),
+                data('select * from public.pda_packages where production_id=%s', pid),
+                data('select * from public.label_production_completions where production_id=%s', pid),
+                [lookup(i) for i in range(len(logs))], balance(source), balance(target))
+
     source = lookup(0)['stockRowId']
     verify_reprints(history(), ())
     assert get(source)['isAssigned'] is False
+    with db.transaction(force_rollback=True):
+        # The first LOT correction can create bindings even without a prior regroup.
+        correct_lots((0, '001234567890'))
+        verify_reprints(history(), (), lots=dict.fromkeys(range(len(logs)), '001234567890'))
+        assert all(lookup(i)['lot'] == '001234567890' for i in range(len(logs)))
     target = regroup(source, 5, 6)
     assert get(source)['isAssigned'] and get(target)['isAssigned']
     original = journal()
@@ -158,6 +182,53 @@ def check(db):
     before = preserved()
     cached = history()
     verify_reprints(cached, ())
+
+    with db.transaction(force_rollback=True):
+        issued_lot = logs[5]['workOrderSnapshot']['lot']
+        lot = '009988776655'
+        corrected = {5: lot, 6: lot}
+        correct_lots((1, lot))
+        verify_reprints(history(), (), lots=corrected)
+        assert not rpc('dbmt_label_print_get_data', pin, None).get('reprintLots')
+        assert preserved() == before
+        for i in range(len(logs)):
+            item = lookup(i)
+            assert item['lot'] == corrected.get(i, issued_lot)
+            assert item['stockRowId'] == (target if i in corrected else source)
+        assert balance(source) == (Decimal('20.44'), 5) and balance(target) == (2, 2)
+        initial = business_rows()
+        rev = int(cached['logScope']['revision'])
+        with db.transaction(force_rollback=True):
+            # A conflicting binding must block the print, including its counter.
+            db.execute("update public.label_stock_assignments set row_identity=row_identity||%s "
+                       "where production_id=%s and label_id=%s", (Jsonb({'lot': 'QA-CONFLICT'}), pid, logs[5]['id']))
+            reject(history)
+            reject(lambda: rpc('dbmt_label_print_save_logs_delta', pin, [reprint(5)], order_id, rev))
+            assert preserved() == before
+        # Neither the log nor its nested print snapshot may store the LOT overlay.
+        for patch in (dict(lot=lot), dict(workOrderSnapshot=dict(logs[5]['workOrderSnapshot'], lot=lot))):
+            tampered = dict(reprint(5), **patch)
+            reject(lambda: rpc('dbmt_label_print_save_logs_delta', pin, [reprint(0), tampered], order_id, rev))
+        assert preserved() == before
+        for _ in range(2):
+            result = rpc('dbmt_label_print_save_logs_delta', pin, [reprint(5)], order_id, rev)
+            verify_reprints(result, (), lots=corrected)
+        verify_reprints(rpc('dbmt_label_print_save_logs', pin, [reprint(5, 2)], order_id), (), lots=corrected)
+        assert business_rows() == initial
+        # A second correction does not advance the print revision. Even a delta
+        # containing only another row must return the latest LOTs for this order.
+        rev = int(history()['logScope']['revision'])
+        correct_lots((0, 'QA-FIRST'), (1, 'QA-SECOND'))
+        result = rpc('dbmt_label_print_save_logs_delta', pin, [reprint(0)], order_id, rev)
+        assert [row['id'] for row in result['changedLogs']] == [logs[0]['id']]
+        verify_reprints(result, (), lots={i: 'QA-FIRST' if i < 5 else 'QA-SECOND' for i in range(len(logs))})
+        correct_lots((0, issued_lot))
+        verify_reprints(history(), (), lots={5: 'QA-SECOND', 6: 'QA-SECOND'})
+        correct_lots((1, issued_lot))
+        verify_reprints(history(), ())
+        assert all(lookup(i)['lot'] == issued_lot for i in range(len(logs)))
+    print('PASS: LOT-only reprints, leading zeros, independent groups, immutable originals, retry and reversal')
+
     candidate = change()
     # A direct edit, stale revision, stale confirmation or an unrelated change cannot move the labels.
     reject(lambda: save(candidate, session='expired'))
@@ -289,6 +360,7 @@ def check(db):
     verify_reprints(history())
     for role in ('anon', 'authenticated'):
         assert not one("select has_function_privilege(%s,'label_print_private.reprint_products(text)','execute')", role)
+        assert not one("select has_function_privilege(%s,'label_print_private.reprint_lots(text)','execute')", role)
     with db.transaction(force_rollback=True):
         # A damaged binding cannot fall back silently to the original SKU or
         # consume a reprint counter. Test only on the disposable QA database.
@@ -307,13 +379,6 @@ def check(db):
                         workOrderSnapshot=dict(logs[5]['workOrderSnapshot'], itemno=product['itemno']))
         reject(lambda: rpc('dbmt_label_print_save_logs_delta', pin, [reprint(0), tampered], order_id, 0))
         assert preserved() == before
-
-        def business_rows():
-            return (journal(), data('select * from public.transactions where prod_id=%s', pid),
-                    data('select * from public.label_stock_assignments where production_id=%s', pid),
-                    data('select * from public.pda_packages where production_id=%s', pid),
-                    data('select * from public.label_production_completions where production_id=%s', pid),
-                    [lookup(i) for i in range(len(logs))], balance(source), balance(target))
 
         initial = business_rows()
         batch = [reprint(5), reprint(0)]
@@ -351,6 +416,8 @@ def check(db):
             verify_reprints(history(), selected=replacement)
         assert preserved() == before
     with db.transaction(force_rollback=True):
+        correct_lots((1, 'QA-CANCELLED'))
+        verify_reprints(history(), lots={5: 'QA-CANCELLED', 6: 'QA-CANCELLED'})
         reviewed = rpc('dbmt_label_cancel_preview', pin, order_id, pid)
         assert rpc('dbmt_label_cancel_production_confirmed', pin, order_id, pid, reviewed['version'])['ok']
         verify_reprints(history(), ())
@@ -363,8 +430,12 @@ def check(db):
     reject(lambda: ship([prior]))
     reject(lambda: transfer([prior]))
     with db.transaction(force_rollback=True):
+        correct_lots((1, 'QA-REGROUP'))
         leaf = regroup(target, 6)
-        verify_reprints(history())
+        verify_reprints(history(), lots={5: 'QA-REGROUP', 6: 'QA-REGROUP'})
+        correct_lots((2, 'QA-LEAF'))
+        verify_reprints(history(), lots={5: 'QA-REGROUP', 6: 'QA-LEAF'})
+        assert lookup(5)['lot'] == 'QA-REGROUP' and lookup(6)['lot'] == 'QA-LEAF'
         assert balance(target) == balance(leaf) == (1, 1)
         assert lookup(5)['stockRowId'] == target and lookup(6)['stockRowId'] == leaf
         assert lookup(5)['product'] == lookup(6)['product'] == product['name']
@@ -383,11 +454,15 @@ def check(db):
         assert lookup(6)['stockRowId'] == leaf
         assert balance(leaf) == (1, 1) and balance(target) == (1, 2)
     with db.transaction(force_rollback=True):
+        correct_lots((1, 'QA-MERGE'))
+        verify_reprints(history(), lots={5: 'QA-MERGE', 6: 'QA-MERGE'})
         result = merge()
         assert balance(target) == (2, 1)
         verify_reprints(history(), ())
+        assert result['transaction']['lot'] == 'QA-MERGE'
         assert result['transaction']['product'] == product['name']
-        assert rpc('dbmt_pda_lookup', token, result['mergedCode'])['item']['product'] == product['name']
+        merged = rpc('dbmt_pda_lookup', token, result['mergedCode'])['item']
+        assert merged['product'] == product['name'] and merged['lot'] == 'QA-MERGE'
     print('PASS: original print logs, codes and stock retained; stale scans rejected; repeat split and repacking')
 
     with db.transaction(force_rollback=True):
@@ -402,13 +477,17 @@ def check(db):
         transfer([scan(5)], WAREHOUSE, FACTORY)
         assert lookup(5)['product'] == product['name'] and balance(returned['stockRowId']) == (1, 1)
     with db.transaction(force_rollback=True):
-        changed = journal()
-        changed['_labelLotCorrections'] = [dict(stockRowId=target, fromLot=changed['outputs'][1]['lot'], toLot='QA-NEW')]
-        changed['outputs'][1]['lot'] = 'QA-NEW'
-        assert save(changed)['ok']
+        correct_lots((1, 'QA-NEW'))
         assert lookup(5)['product'] == product['name'] and lookup(5)['lot'] == 'QA-NEW'
-        verify_reprints(history())
+        verify_reprints(history(), lots={5: 'QA-NEW', 6: 'QA-NEW'})
+        with db.transaction(force_rollback=True):
+            initial = business_rows()
+            saved = rpc('dbmt_label_print_save_logs', pin, [reprint(5)], order_id)
+            verify_reprints(saved, lots={5: 'QA-NEW', 6: 'QA-NEW'})
+            assert business_rows() == initial
         after_cut = cut(5)
+        verify_reprints(history(), (6,), lots={6: 'QA-NEW'})
+        reject(lambda: rpc('dbmt_label_print_save_logs', pin, [reprint(5)], order_id))
         assert all(child['lot'] == child['workOrderSnapshot']['lot'] == 'QA-NEW' for child in after_cut['labels'])
         assert preserved() == before
     print('PASS: single and multiple output corrections, work-order search, cancellation, return and LOT correction')
@@ -453,7 +532,10 @@ def main():
                 migrate(db, 'label_unused_split')
             if not db.execute("select to_regprocedure('label_stock_private.change_products(text,jsonb,text)')").fetchone()[0]:
                 migrate(db, 'label_product_change')
-            migrate(db, 'label_product_reprint')
+            if not db.execute("select to_regprocedure('label_print_private.reprint_products(text)')").fetchone()[0]:
+                migrate(db, 'label_product_reprint')
+            if not db.execute("select to_regprocedure('label_print_private.reprint_lots(text)')").fetchone()[0]:
+                migrate(db, 'label_lot_reprint')
             db.execute("insert into public.app_data(key,payload) values('workOrders','[]') on conflict do nothing")
             with db.transaction(force_rollback=True):
                 check(db)

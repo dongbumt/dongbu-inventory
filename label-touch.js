@@ -311,12 +311,12 @@
     for(const key of selected)if(!valid.has(key))selected.delete(key);
     byId('history-count').textContent=`${logs.length}건`;
     byId('history-title').textContent=row?`${row.product||row.title} · 외포장 ${logs.length}건`:'외포장 출력이력';
-    byId('history-meta').textContent=row?`${row.date||''} · LOT ${row.lot||row.sourceStock?.lot||'-'} · 정상 ${active.length}장 · 삭제 ${logs.length-active.length}장 · 품목 변경분은 새 품목명·품목보고번호로 재출력`:'';
+    byId('history-meta').textContent=row?`${row.date||''} · 작업지시 LOT ${row.lot||row.sourceStock?.lot||'-'} · 정상 ${active.length}장 · 삭제 ${logs.length-active.length}장 · 재출력 시 정정된 품목·품목보고번호·이력번호 적용`:'';
     byId('history-delete-all').disabled=state.loading||!row||!orderLogsReady()||!active.length||!!completionFor(row.id);
     byId('history-body').innerHTML=logs.slice(historyPage*historyPageSize,(historyPage+1)*historyPageSize).map(log=>{
       const id=String(log.id),voided=log.status==='void';
       const changed=reprintProduct(log);
-      return `<div class="touch-history-row"><label class="history-choice"><input type="checkbox" data-log="${html(id)}" aria-label="${html(log.code||id)} 선택" ${selected.has(id)?'checked':''} ${voided||state.loading?'disabled':''}><span><strong>${html(changed?.product||log.workOrderSnapshot?.product||log.product||'품목 없음')}${log.workOrderSnapshot?.packunit?' / '+html(log.workOrderSnapshot.packunit):''}</strong>${changed?'<small>품목보고번호 '+html(changed.itemno||'미등록')+'</small>':''}<small>${html(log.code||id)} · ${html(formatTime(log.printedAt))} · ${voided?'삭제됨':`재출력 ${toNumber(log.reprintCount)}회`}</small></span><b>${kg(log.labelWeight)}</b></label><div class="history-actions">${button('미리보기',`data-act="preview" data-id="${html(id)}"`)}${button('재출력',`data-act="reprint" data-id="${html(id)}" ${voided||state.loading?'disabled':''}`)}${button('삭제',`data-act="void" data-id="${html(id)}" ${voided||state.loading||completionFor(row.id)?'disabled':''}`)}</div></div>`;
+      return `<div class="touch-history-row"><label class="history-choice"><input type="checkbox" data-log="${html(id)}" aria-label="${html(log.code||id)} 선택" ${selected.has(id)?'checked':''} ${voided||state.loading?'disabled':''}><span><strong>${html(changed?.product||log.workOrderSnapshot?.product||log.product||'품목 없음')}${log.workOrderSnapshot?.packunit?' / '+html(log.workOrderSnapshot.packunit):''}</strong>${reprintDetails(log,changed)}<small>${html(log.code||id)} · ${html(formatTime(log.printedAt))} · ${voided?'삭제됨':`재출력 ${toNumber(log.reprintCount)}회`}</small></span><b>${kg(log.labelWeight)}</b></label><div class="history-actions">${button('미리보기',`data-act="preview" data-id="${html(id)}"`)}${button('재출력',`data-act="reprint" data-id="${html(id)}" ${voided||state.loading?'disabled':''}`)}${button('삭제',`data-act="void" data-id="${html(id)}" ${voided||state.loading||completionFor(row.id)?'disabled':''}`)}</div></div>`;
     }).join('')||'<p class="empty">이 작업의 외포장 출력이력이 없습니다.</p>';
     byId('history-page').textContent=`${historyPage+1} / ${pages}`;
     byId('history-prev').disabled=historyPage===0||state.loading;
@@ -471,7 +471,12 @@
       else byId('cancel-transfer-error').textContent=byId('status').textContent;
     };
     byId('inner-print-btn').onclick=()=>printSelectedLabels('inner');byId('inner-preview-btn').onclick=()=>previewSelectedLabel('inner');
-    byId('reprint-open').onclick=()=>{selected.clear();historyPage=0;historyPageSize=estimatedHistoryPageSize();byId('history-dialog').querySelector('.dialog-notice').textContent='';renderHistory();openDialog('history-dialog');};
+    byId('reprint-open').onclick=async()=>{
+      if(!await refreshReprintHistory())return;
+      selected.clear();historyPage=0;historyPageSize=estimatedHistoryPageSize();
+      byId('history-dialog').querySelector('.dialog-notice').textContent='';
+      renderHistory();openDialog('history-dialog');
+    };
     byId('history-prev').onclick=()=>{historyPage--;renderHistory();};byId('history-next').onclick=()=>{historyPage++;renderHistory();};
     window.addEventListener('resize',()=>{
       if(!byId('history-dialog')?.open)return;

@@ -549,7 +549,7 @@ async function testProductionLabelLotCorrections(page) {
   assert.equal(await page.locator('#prod-out-lot-1').inputValue(),'LOT-CORRECTED-A','Cancellation retains the draft');
   const message=await page.evaluate(()=>lotConfirmations[0]);
   assert.match(message,/강제 수정/); assert.match(message,/거래처 A/); assert.match(message,/거래처 B/);
-  assert.match(message,/고유바코드는 유지/); assert.match(message,/재출력 내용은 바뀌지/);
+  assert.match(message,/고유바코드는 유지/); assert.match(message,/재출력하면 정정된 이력번호와 이력번호 바코드/);
   await page.locator('#prod-out-lot-1').fill('');
   await page.evaluate(()=>saveProdEntry());
   assert.equal(await page.evaluate(()=>saveCalls.length),calls);

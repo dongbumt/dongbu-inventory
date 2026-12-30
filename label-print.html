@@ -534,6 +534,7 @@
       labelProducts: [],
       logs: [],
       reprintProducts: null,
+      reprintLots: null,
       logSummaries: [],
       scopedLogs: false,
       logsOrderId: '',
@@ -728,34 +729,53 @@
       }
     }
 
-    // Product corrections are separate from the immutable print logs sent
-    // back to the server. Each scoped response replaces this complete map.
-    function readReprintProducts(data,logs,orderId){
-      const products=data?.reprintProducts;
-      if(products===undefined && state.reprintProducts===null)return null;
-      const invalid=()=>new Error('재출력할 품목 정보를 확인하지 못했습니다. 작업지시를 다시 불러와 주세요.');
-      if(!Array.isArray(products) || !Array.isArray(logs))throw invalid();
-      const byId=new Map(logs.map(log=>[String(log.id),log]));
-      const map=new Map();
-      for(const item of products){
-        const id=String(item?.id||''),log=byId.get(id);
-        if(!id || !log || map.has(id) || String(log.workOrderId)!==String(orderId) ||
-           !log.code || log.code!==item.code || log.status==='void' || log.untrackedLabel ||
-           typeof item.product!=='string' || !item.product.trim() || typeof item.itemno!=='string')throw invalid();
-        map.set(id,{orderId:String(orderId),code:log.code,product:item.product,itemno:item.itemno});
+    // Corrections belong to this order's reprint view, never to the issued
+    // logs sent back to the server. Even a delta replaces both lists in full.
+    function readReprintChanges(data,logs,orderId){
+      const byId=new Map((Array.isArray(logs)?logs:[]).map(log=>[String(log.id),log]));
+      function readList(key,title,valid){
+        const rows=data?.[key];
+        // Older RPCs can omit a list only until the first supported response.
+        if(rows===undefined && state[key]===null)return null;
+        const invalid=()=>new Error('재출력할 '+title+' 정보를 확인하지 못했습니다. 작업지시를 다시 불러와 주세요.');
+        if(!Array.isArray(rows) || !Array.isArray(logs))throw invalid();
+        const map=new Map();
+        for(const item of rows){
+          const id=String(item?.id||''),log=byId.get(id);
+          if(!id || !log || map.has(id) || String(log.workOrderId)!==String(orderId) ||
+             !log.code || log.code!==item.code || log.status==='void' || log.untrackedLabel || !valid(item))throw invalid();
+          map.set(id,{...item,orderId:String(orderId)});
+        }
+        return map;
       }
-      return map;
+      return {
+        products:readList('reprintProducts','품목',item=>
+          typeof item.product==='string' && item.product.trim() && typeof item.itemno==='string'),
+        lots:readList('reprintLots','이력번호',item=>
+          typeof item.lot==='string' && item.lot.trim() && item.lot.trim()===item.lot && item.lot.length<=100)
+      };
     }
 
-    function reprintProduct(log){
+    function reprintChange(log,changes){
       if(!log || log.untrackedLabel || log.status==='void')return null;
-      const item=state.reprintProducts?.get(String(log.id));
+      const item=changes?.get(String(log.id));
       return item && item.orderId===String(log.workOrderId) && item.code===log.code ? item : null;
+    }
+
+    function reprintProduct(log){return reprintChange(log,state.reprintProducts);}
+    function reprintLot(log){return reprintChange(log,state.reprintLots)?.lot;}
+
+    function reprintDetails(log,changed){
+      const lot=reprintLot(log);
+      const parts=[];
+      if(changed)parts.push('품목보고번호 '+(changed.itemno||'미등록'));
+      if(lot)parts.push('정정 이력번호 '+lot);
+      return parts.length?'<small>'+html(parts.join(' · '))+'</small>':'';
     }
 
     function applyLogData(data,logs,expectedId){
       if(state.scopedLogs && !data?.logScope) throw new Error('출력이력 조회 범위를 확인하지 못했습니다. 새로고침해주세요.');
-      const products=readReprintProducts(data,logs,expectedId);
+      const {products,lots}=readReprintChanges(data,logs,expectedId);
       if(data?.logScope){
         const scope=String(data.logScope.workOrderId||'');
         if(scope!==String(expectedId||'') || !Array.isArray(logs) || !Array.isArray(data.logSummaries) || logs.some(log=>String(log.workOrderId)!==scope)){
@@ -773,6 +793,7 @@
         parseLogRevision(data.logScope.revision):undefined;
       state.logs=normalizeArray(logs);
       state.reprintProducts=products;
+      state.reprintLots=lots;
       state.logsPin=state.pin;
     }
 
@@ -1046,6 +1067,7 @@
         }
         state.completions=result.completions;
         state.reprintProducts?.clear();
+        state.reprintLots?.clear();
         renderAll();
         setStatus('전송 취소 완료. 생산일보와 연결된 원료·생산품 재고 및 부자재 사용을 취소했습니다. 출력이력은 유지되며 수정 후 재전송할 수 있습니다.', 'ok');
         return true;
@@ -1112,6 +1134,7 @@
       state.logsOrderId='';
       state.logs=[];
       state.reprintProducts?.clear();
+      state.reprintLots?.clear();
       setLoading(true);
       renderAll();
       setStatus('선택 작업의 출력이력을 불러오는 중...', 'warn');
@@ -1200,10 +1223,11 @@
       body.innerHTML = rows.map(log => {
         const isVoid = log.status === 'void';
         const changed = reprintProduct(log);
+        const details = reprintDetails(log,changed);
         return `
           <tr>
             <td title="${html(log.code)}">${html(log.code || '-')}</td>
-            <td>${html(changed?.product || log.product || log.workOrderSnapshot?.product || '-')}${changed ? '<br><small>품목보고번호 '+html(changed.itemno || '미등록')+'</small>' : ''}</td>
+            <td>${html(changed?.product || log.product || log.workOrderSnapshot?.product || '-')}${details ? '<br>'+details : ''}</td>
             <td>${kg(log.labelWeight)}</td>
             <td><span class="tag ${isVoid ? 'void' : 'active'}">${isVoid ? '삭제됨' : '정상'}</span></td>
             <td>${html(formatTime(log.printedAt))}</td>
@@ -1385,6 +1409,30 @@
         return;
       }
       writePrintDocument(win, [sample], size, true);
+    }
+
+    // Another terminal may have corrected a completed production row without
+    // changing the print log revision. Refresh once when opening the history.
+    async function refreshReprintHistory(){
+      if(state.loading || !selectedOrder() || !orderLogsReady())return false;
+      if(!state.scopedLogs || state.reprintLots===null)return true;
+      const id=String(state.selectedId),pin=state.pin;
+      setLoading(true);
+      setStatus('최신 재출력 정보 확인 중...', 'warn');
+      try{
+        const data=await sbRpc('dbmt_label_print_get_data',{p_pin:pin,p_work_order_id:id});
+        if(String(state.selectedId)!==id || state.pin!==pin)return false;
+        const size=$('print-size').value;
+        applyLabelData(data,id);
+        renderAll();
+        if(!selectedOrder() || !orderLogsReady())throw new Error('작업지시를 다시 선택해주세요.');
+        $('print-size').value=size;
+        setStatus('최신 재출력 정보를 확인했습니다.', 'ok');
+        return true;
+      }catch(error){
+        setStatus(`재출력 정보 조회 실패: ${error.message||error}`, 'err');
+        return false;
+      }finally{setLoading(false);}
     }
 
     async function reprintLog(id){
@@ -1666,7 +1714,7 @@
         weight: log.weightOmitted ? '' : toNumber(log.labelWeight || row.weight).toFixed(2),
         weightOmitted: !!log.weightOmitted,
         itemno: changed?.itemno ?? (row.itemno || ''),
-        lot: row.lot || log.lot || '',
+        lot: reprintLot(log) ?? (row.lot || log.lot || ''),
         ingredients: row.ingredients || `${inferMeatType(row.product || log.product || '', '')} 100%`,
         storage: row.temptype === '냉장' ? '-2℃ ~ 5℃이하 냉장보관' : DEFAULTS.storage,
         temptype: row.temptype || '냉동',
@@ -1738,7 +1786,7 @@
   <script src="label-fullscreen.js?v=20260916touch4"></script>
   <script src="label-lots.js?v=20261029lots1"></script>
   <script src="label-lot-ui.js?v=20261029lots1"></script>
-  <script src="label-touch.js?v=20261230reprint1"></script>
+  <script src="label-touch.js?v=20261230lotreprint1"></script>
   <link rel="stylesheet" href="styles/label-weight-split.css?v=20261223merge1">
   <script src="stock-locations.js?v=20261201"></script>
   <script src="label-weight-merge.js?v=20261223merge1"></script>
