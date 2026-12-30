@@ -39,6 +39,13 @@
     .agenda-add,.agenda-edit{display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:#fff;color:#394553;font-weight:900}.agenda-add{width:32px;height:30px;font-size:20px}.agenda-edit{flex:0 0 32px;width:32px;height:30px;font-size:15px}.schedule-editor{padding:10px 12px;background:#f8f9fa;border-bottom:1px solid var(--line)}.schedule-editor-grid{display:grid;grid-template-columns:118px minmax(0,1fr);gap:7px}.schedule-editor input{height:40px}.schedule-editor-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}.small-action{height:36px;border:1px solid var(--line);border-radius:6px;background:#fff;padding:0 13px;font-size:12px;font-weight:900}.small-action.save{border-color:var(--accent);background:var(--accent);color:#fff}.small-action:disabled{opacity:.55}
     .phone{color:#1769aa;text-decoration:none;font-weight:800}.warning{color:var(--warn)}
     #view-welstory-dispatch .row-title,#view-welstory-dispatch .meta{overflow-wrap:anywhere}
+    .wm-dispatch-controls{grid-template-columns:auto minmax(0,1fr) minmax(72px,.3fr) minmax(128px,.5fr);align-items:center}
+    .wm-dispatch-controls label{margin:0;white-space:nowrap}
+    .wm-dispatch-controls input,.wm-dispatch-controls button{min-width:0;height:42px}
+    @media(max-width:479px){
+      .wm-dispatch-controls{grid-template-columns:auto minmax(0,1fr) minmax(72px,.35fr)}
+      .wm-dispatch-controls [data-wm="excel"]{grid-column:1/-1}
+    }
     .wm-included{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid #9ca7b1;border-radius:4px;color:#354150;background:var(--soft);font-size:11px;vertical-align:1px;white-space:nowrap}
     .wm-history:not(:empty){border-top:12px solid #e3e7eb;background:var(--soft)}
     .wm-history-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:#26313d;color:#fff;font-size:13px;font-weight:700}
@@ -101,8 +108,9 @@
 
     <section id="view-welstory-dispatch" class="view">
       <div class="section-head"><h1>출고요청서</h1><span class="count">삼성웰스토리</span></div>
-      <div class="controls"><div class="control-row">
-        <div><label for="wm-dispatch-date">출고일</label><input id="wm-dispatch-date" data-wm="date" type="date"></div>
+      <div class="controls"><div class="control-row wm-dispatch-controls">
+        <label for="wm-dispatch-date">출고일</label>
+        <input id="wm-dispatch-date" data-wm="date" type="date">
         <button data-wm="refresh" class="small-action" type="button">조회</button>
         <button data-wm="excel" class="small-action" type="button" disabled>엑셀 다운로드</button>
       </div></div>

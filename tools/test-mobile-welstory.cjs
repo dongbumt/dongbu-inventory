@@ -25,7 +25,8 @@ const root=path.resolve(__dirname,'..');
    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers,body:''});
    const name=u.pathname.split('/').pop(),p=req.postDataJSON();calls.push({name,p});
    let data;
-   if(name==='dbmt_mobile_admin_snapshot')data={account:{displayName:'QA'},serverTime:'2026-12-19T00:31:00Z',transactions:[],prod:[],appData:{}};
+   if(name==='dbmt_mobile_admin_section'&&p.p_section==='session')data={account:{id:'qa',displayName:'QA'},serverTime:'2026-12-19T00:31:00Z'};
+   else if(name==='dbmt_mobile_admin_section'&&p.p_section==='schedule')data={section:'schedule',data:[]};
    else if(name==='dbmt_mobile_admin_driver_week')data={attendance:[]};
    else if(name==='dbmt_mobile_admin_logout')data=true;
    else{
@@ -44,7 +45,7 @@ const root=path.resolve(__dirname,'..');
   });
   await page.goto('http://mobile.test/mobile-admin.html');
   await page.locator('[data-view=welstory-stock]').click();
-  assert.equal(await page.locator('.menu button').count(),11);
+  assert.equal(await page.locator('.menu button').count(),10);
   const stock=page.locator('#view-welstory-stock'),dispatch=page.locator('#view-welstory-dispatch');
   await stock.getByText('12kg',{exact:true}).first().waitFor();
   assert.equal(await stock.locator('[data-wm=list] > .row').count(),1);
@@ -75,9 +76,22 @@ const root=path.resolve(__dirname,'..');
   assert.match(await dispatch.getByRole('status').innerText(),/총중량 18kg/);
   const pending=page.waitForEvent('download');await dispatch.getByRole('button',{name:'엑셀 다운로드'}).click();
   assert.equal((await pending).suggestedFilename(),'출고표.xlsx');
-  for(const w of [320,390,760]){
+  for(const w of [320,390,479,480,760]){
    await page.setViewportSize({width:w,height:844});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   const field=await date.boundingBox();
+   const searchButton=await dispatch.getByRole('button',{name:'조회',exact:true}).boundingBox();
+   const excel=await dispatch.getByRole('button',{name:'엑셀 다운로드'}).boundingBox();
+   assert.equal(searchButton.y,field.y,'date and lookup must line up at '+w);
+   assert.equal(searchButton.height,field.height);
+   assert.ok(searchButton.x>=field.x+field.width);
+   if(w<480){
+    assert.ok(excel.y>=field.y+field.height);
+    assert.ok(excel.x<=field.x && excel.x+excel.width===searchButton.x+searchButton.width);
+   }else{
+    assert.equal(excel.y,field.y);
+    assert.ok(excel.x>=searchButton.x+searchButton.width);
+   }
    assert.ok((await history.boundingBox()).y>=(await list.boundingBox()).y+(await list.boundingBox()).height);
   }
   const reload=()=>dispatch.getByRole('button',{name:'조회',exact:true}).click();
@@ -103,6 +117,6 @@ const root=path.resolve(__dirname,'..');
   assert.equal(await dispatch.locator('[data-wm=list] .row').count(),0);
   assert.equal(await page.evaluate(()=>localStorage.getItem('dbmt_mobile_admin_session_token')),null);
   assert.deepEqual(errs,[]);
-  console.log('Mobile Welstory: 11 menus, existing signed-in path, deny/allow, shared stock model, dispatch date, XLSX, 320–760px, logout PASS');
+  console.log('Mobile Welstory: 10 menus, existing signed-in path, deny/allow, shared stock model, dispatch date, XLSX, alignment at 320–760px, logout PASS');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

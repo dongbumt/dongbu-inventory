@@ -22,7 +22,7 @@ for(const f of ['stock-locations.js','stock-ledger.js','ledger-model.js','welsto
  vm.runInContext(fs.readFileSync(path.join(root,f),'utf8'),c,{filename:f});
 const html=fs.readFileSync(path.join(root,'mobile-admin.html'),'utf8');
 for(const x of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))if(x[1].trim())new vm.Script(x[1]);
-assert.equal((html.match(/data-view="/g)||[]).length,11);
+assert.equal((html.match(/data-view="/g)||[]).length,10);
 const raw={ok:true,specs:[{id:'s',trader:'샘플거래처',material:'우부채살',cutting_spec:'2.3cm',sales_products:[{id:'p',name:'냉동 우부채살'}]}],
  products:[{id:'p',name:'냉동 우부채살'}],ledger:[{id:'r',type:'입고',date:'2026-12-18',product:'냉동 우부채살',labelProductId:'p',weight:46.94,boxCount:2,lot:'QA-001',stockRowId:'stock-1'}]};
 const calls=[];let reply,active=true;
