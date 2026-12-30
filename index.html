@@ -19871,6 +19871,7 @@ let leaveRecs   = JSON.parse(localStorage.getItem('dbmt_leaves')||'[]');
 let weekendWorkRecs = JSON.parse(localStorage.getItem('dbmt_weekend_work')||'[]');
 let leaveDeductRecs = JSON.parse(localStorage.getItem('dbmt_leave_deductions')||'[]');
 let _empEditId  = null;
+const EMP_POSITION_ORDER = ['대표','실장','본부장','과장','대리','주임','팀장','사원','알바'];
 let _empSortKey = 'name';
 let _empSortDir = 'asc';
 
@@ -20035,6 +20036,15 @@ function renderEmployees(){
   // 정렬
   const sorted = [...active].sort((a,b)=>{
     let av = a[_empSortKey]||'', bv = b[_empSortKey]||'';
+    if(_empSortKey==='position'){
+      av=String(av).trim();
+      bv=String(bv).trim();
+      const ai=EMP_POSITION_ORDER.indexOf(av), bi=EMP_POSITION_ORDER.indexOf(bv);
+      if(ai>=0&&bi>=0) return _empSortDir==='asc'?ai-bi:bi-ai;
+      // 정렬 방향과 관계없이 지정 외 직책은 뒤에, 공란은 맨 끝에 둡니다.
+      if(ai!==bi) return ai<0?1:-1;
+      if(!av||!bv) return Number(!av)-Number(!bv);
+    }
     if(_empSortDir==='asc') return av<bv?-1:av>bv?1:0;
     return av>bv?-1:av<bv?1:0;
   });
