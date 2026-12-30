@@ -243,6 +243,13 @@
   #t-table.txn-list-has-moves .txn-col-origin{width:clamp(102px,11%,148px);}
   #t-table .badge{padding:2px 5px;white-space:normal;}
   #t-table .txn-list-price-input{width:100%;min-width:0;max-width:66px;text-align:right;font-size:11px;padding:2px 3px;border:1px solid #ddd;border-radius:4px;background:#fffff8;}
+  #t-table .txn-trader-change{width:100%;min-height:22px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;background:#fffff8;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;}
+  #t-table .txn-trader-change:is(:hover,:focus-visible,[aria-expanded=true]){border-color:#2980b9;background:#f2f8fc;}
+  #txn-trader-editor{position:fixed;inset:auto;margin:0;width:min(310px,calc(100vw - 16px));padding:9px;border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 22px #152b4526;background:white;color:inherit;font-size:12px;}
+  #txn-trader-editor:popover-open{display:flex;flex-direction:column;gap:6px;}
+  #txn-trader-editor input{width:100%;height:32px;font-size:13px;flex:none;}
+  #txn-trader-editor [role=listbox]{max-height:224px;overflow:auto;overscroll-behavior:contain;}
+  #txn-trader-editor .txn-trader-option{white-space:normal;text-align:left;}
   #t-table .txn-list-actions{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;}
   #t-table .txn-list-actions .btn{flex:none;min-height:22px;padding:3px 6px;font-size:10.5px;line-height:1.2;border-radius:5px;}
   #wo-list-wrap table{table-layout:fixed;}

@@ -41,7 +41,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261230movenote1">
+<link rel="stylesheet" href="styles/main.css?v=20261230trader1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -12418,7 +12418,7 @@ function renderTransactions(){
   const rows = transactionDisplayRows(filtered);
   const dateSelection = window.DBMTTransactionDateSelection;
   const canViewDocuments = typeof DBMTAuth === 'object' && DBMTAuth.can('transactions','view');
-  const canEditMove = canViewDocuments && DBMTAuth.can('transactions','update');
+  const canEditTransaction = canViewDocuments && DBMTAuth.can('transactions','update');
   dateSelection?.render(rows);
   const pdaBoxes = DBMTPdaTransactionSummary.countBoxes(filtered);
   document.getElementById('t-count').textContent=`(${rows.length}건${pdaBoxes ? ` · PDA ${pdaBoxes}박스` : ''})`;
@@ -12442,7 +12442,7 @@ function renderTransactions(){
     const pendingCost = t._productionCostStatus==='pending' && t.type==='입고';
     const date = htmlEscape(t.date);
     const type = htmlEscape(t._pdaProvisional && t.type==='출고' ? '가출고' : t.type);
-    const trader = htmlEscape(t.trader || '-');
+    const trader = (canEditTransaction && window.DBMTTransactionTrader?.button(t)) || htmlEscape(t.trader || '-');
     const product = htmlEscape(t.product || '-');
     const brand = htmlEscape(String(t.brand||'').trim()||productBrands.get(String(t.labelProductId||t.productId||''))||'-');
     const origin = htmlEscape(t.origin || '-');
@@ -12475,7 +12475,7 @@ function renderTransactions(){
       ${t._receiptUseRows
         ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openEditProdEntry(${jsArg(t._prodId)})">생산일보</button>`
         : isPdaMove
-          ? (canEditMove ? `<button type="button" class="btn btn-primary btn-sm" title="PDA 재고이동 비고 수정" aria-haspopup="dialog" onclick="DBMTPdaTransferNote.open(${jsArg(t.id)})">비고 수정</button>` : '<span style="font-size:11px;color:#666;">PDA 이동</span>')
+          ? (canEditTransaction ? `<button type="button" class="btn btn-primary btn-sm" title="PDA 재고이동 비고 수정" aria-haspopup="dialog" onclick="DBMTPdaTransferNote.open(${jsArg(t.id)})">비고 수정</button>` : '<span style="font-size:11px;color:#666;">PDA 이동</span>')
         : isPdaSummary
           ? (t._pdaLabelId || t._pdaReceiptSummary || DBMTPdaTransactionSummary.isOutboundBox(t)
               ? `<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>` +
@@ -25630,6 +25630,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
 <script src="pda-transfer-note.js?v=20261230movenote1"></script>
+<script src="transaction-inline-trader.js?v=20261230trader1"></script>
 <script src="m02-auth.js?v=20261223txndocs1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
