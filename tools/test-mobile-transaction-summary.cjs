@@ -13,7 +13,7 @@ const sources=Array.from({length:3},(_,i)=>({id:`qa-production-${i}`,date:'2026-
 const initial=[...sources,...boxes(42)];
 const rawReceipts=require('./pda-raw-receipt-fixture.cjs');
 const allowedFiles=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css',
-  'vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js','ledger-model.js','welstory-model.js','mobile-welstory.js'];
+  'vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js','ledger-model.js','welstory-model.js','mobile-welstory.js','mobile-admin-loader.js'];
 const base=process.env.DBMT_MOBILE_TEST_BASE||'http://mobile-summary.test/';
 const remote=!!process.env.DBMT_MOBILE_TEST_BASE;
 (async()=>{
@@ -39,7 +39,13 @@ const remote=!!process.env.DBMT_MOBILE_TEST_BASE;
         const name=url.pathname.split('/').at(-1);calls.push(name);
         let body;
         if(name==='dbmt_mobile_admin_login')body={ok:true,token:'qa-fictional-session'};
-        else if(name==='dbmt_mobile_admin_snapshot')body={account:{displayName:'테스트 관리자'},serverTime:'2026-10-21T02:00:00Z',transactions,prod:[],appData:{}};
+        else if(name==='dbmt_mobile_admin_section'){
+          const section=request.postDataJSON().p_section;
+          if(section==='session')body={section,account:{id:'qa',displayName:'테스트 관리자'},serverTime:'2026-10-21T02:00:00Z'};
+          else if(section==='schedule')body={section,data:[]};
+          else if(section==='transactions')body={section,rows:transactions,revision:'qa',next:null};
+          else{blocked.push(section);return route.abort();}
+        }
         else if(name==='dbmt_mobile_admin_driver_week')body={attendance:[]};
         else if(name==='dbmt_mobile_admin_logout')body={ok:true};
         else{blocked.push(name);return route.abort();}
@@ -50,7 +56,14 @@ const remote=!!process.env.DBMT_MOBILE_TEST_BASE;
     await page.clock.install({time:new Date('2026-10-21T02:00:00Z')});
     await page.goto(base+'mobile-admin.html');
     await page.locator('#login-id').fill('qa');await page.locator('#login-pin').fill('0123');await page.locator('#login-btn').click();
-    await page.locator('#app-view').waitFor({state:'visible'});await page.locator('[data-view="transactions"]').click();
+    await page.locator('#app-view').waitFor({state:'visible'});
+    async function openView(name){
+      await page.locator('[data-view="'+name+'"]').click();
+      await page.locator('#view-'+name+'.active').waitFor();
+    }
+    // Stock is now calculated only when its view opens.
+    await openView('stock');
+    await openView('transactions');
     await page.locator('#tx-from').fill('2026-10-20');await page.locator('#tx-to').fill('2026-10-20');await page.locator('#tx-type').selectOption('출고');
     const rows=page.locator('#transaction-list > .row');
     assert.equal(await rows.count(),1);assert.equal(await page.locator('#transaction-count').innerText(),'1건 · PDA 42박스');
@@ -112,20 +125,22 @@ const remote=!!process.env.DBMT_MOBILE_TEST_BASE;
     assert.equal(await rows.count(),1);assert.equal(await page.locator('#transaction-count').innerText(),'1건 · PDA 101박스');
     assert.match(await rows.innerText(),/2,313\.93kg/);assert.match(await rows.innerText(),/101박스/);
     assert.equal(await page.evaluate(()=>JSON.stringify(snapshot.transactions)),JSON.stringify(rawReceipts));
+    await openView('stock');
     assert.equal(await page.evaluate(()=>stockRows.length),10,'Raw receipt display must not merge distinct inventory sources');
     assert.equal(await page.evaluate(()=>Math.round(stockRows.reduce((sum,row)=>sum+row.stock,0)*100)/100),2313.93);
+    await openView('transactions');
     for(const width of [320,390,760]){
       await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       await page.screenshot({path:path.join(artifacts,`raw-receipts-${width}.png`),fullPage:true});
     }
     await page.locator('#tx-type').selectOption('출고');
     await replaceRows(boxes(250).map(({_pdaRequestId,_pdaLabelId,...row})=>({...row,_pdaRawRequestId:_pdaRequestId,_pdaRawPackageId:_pdaLabelId})));
-    await page.reload();await page.locator('#app-view').waitFor({state:'visible'});assert.equal(await rows.count(),1);assert.equal(await page.locator('#transaction-count').innerText(),'1건 · PDA 250박스');
+    await page.reload();await page.locator('#view-transactions.active').waitFor();assert.equal(await rows.count(),1);assert.equal(await page.locator('#transaction-count').innerText(),'1건 · PDA 250박스');
     assert.equal(await page.evaluate(()=>JSON.stringify(snapshot.transactions)),JSON.stringify(transactions),'Refresh preserves individual boxes');
     const storage=await page.evaluate(()=>({...localStorage}));assert(Object.keys(storage).every(key=>['dbmt_mobile_admin_session_token','dbmt_mobile_admin_view'].includes(key)),'Do not persist business data');
     await page.getByRole('button',{name:'로그아웃'}).click();assert.equal(await page.locator('#app-view').isVisible(),false);
     assert(assets.includes('pda-transaction-summary.js'));assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
-    assert(calls.every(name=>['dbmt_mobile_admin_login','dbmt_mobile_admin_snapshot','dbmt_mobile_admin_driver_week','dbmt_mobile_admin_logout'].includes(name)),'No transaction writes');
+    assert(calls.every(name=>['dbmt_mobile_admin_login','dbmt_mobile_admin_section','dbmt_mobile_admin_driver_week','dbmt_mobile_admin_logout'].includes(name)),'No transaction writes');
     console.log('PASS: full mobile login, 42 boxes -> 504kg / 3,780,000 / one row, PC shared grouping, filters and identity separation, per-box rounding, >200 boxes, original stock/transaction preservation, refresh/login, escaping and responsive 320/390/760px');
     console.log('Artifacts: '+artifacts);
   }finally{await browser.close();}

@@ -110,6 +110,8 @@ function sameStockIdentity(row, product, lot, origin='', packunit='', stockPrice
 
 function getTxnUnitPrice(t){
   const price = parseAppNumber(t?.price);
+  // Transfer notes are descriptive. Even a zero-cost scan has a recorded price.
+  if(t?.type==='재고이동' && t._pdaAction==='transfer') return price;
   if(price > 0) return price;
   const notePrice = String(t?.note||'').match(/(?:단가|입고단가)\s*[:：]?\s*([\d,]+)/);
   if(notePrice) return parseAppNumber(notePrice[1]);

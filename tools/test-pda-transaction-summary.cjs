@@ -295,13 +295,14 @@ const server=http.createServer((req,res)=>{
     assert.equal(await row.locator('.txn-col-weight').innerText(),'720.00');
     assert.equal(await row.locator('.txn-col-amount').innerText(),'3,201,840');
     assert.match(await row.locator('.txn-col-lot').innerText(),/생산 2026-10-13/);
-    assert.deepEqual(await row.locator('input,button').allTextContents(),['조회','박스별'],'Only read-only lookups are available');
+    assert.deepEqual(await row.locator('input,button').allTextContents(),['조회','비고 수정','박스별'],'Only the movement note is editable');
     const route=await row.locator('.txn-col-origin span').last().boundingBox(),lot=await row.locator('.txn-col-lot').boundingBox();
     assert(route.x+route.width<=lot.x,'The warehouse route must not cover the lot');
     await page.locator('#t-table').screenshot({path:path.join(artifacts,'move-summary.png')});
     await row.getByRole('button',{name:'박스별'}).click();
     assert.equal(await page.locator('#txn-pda-detail-body tr').count(),72);
-    assert.equal(await page.locator('#txn-pda-detail-body input,#txn-pda-detail-body button').count(),0);
+    assert.equal(await page.locator('#txn-pda-detail-body input').count(),0);
+    assert.deepEqual(await page.locator('#txn-pda-detail-body button').allTextContents(),Array(72).fill('비고 수정'));
     assert.match(await page.locator('#txn-pda-detail-title').innerText(),/재고이동/);
     assert.match(await page.locator('#txn-pda-detail-summary').innerText(),/가공장 → 물류창고.*72박스.*720\.00/);
     assert.equal(new Set(await page.locator('#txn-pda-detail-body tr td:first-child').allTextContents()).size,72);
@@ -318,7 +319,7 @@ const server=http.createServer((req,res)=>{
     assert.equal(await page.locator('#txn-pda-detail-body tr').count(),2);
     assert.match(await page.locator('#txn-pda-detail-body').innerText(),/4\.21 \/ 5\.80/);
     await page.keyboard.press('Escape');
-    console.log('PASS: grouped PDA moves, read-only original details, route layout, print and CSV.');
+    console.log('PASS: grouped PDA moves, note-only editing controls, route layout, print and CSV.');
     // Ten independent receipts become one display row without losing their 101 barcodes.
     await page.evaluate(async rows=>{
       userTransactions=structuredClone(rows);transactions=[...userTransactions];

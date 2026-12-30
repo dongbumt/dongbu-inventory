@@ -26,7 +26,7 @@ const fixture=[
       const request=route.request(),url=new URL(request.url());
       if(url.origin==='http://stock.test'){
         const file=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1);
-        if(!['mobile-admin.html','stock-locations.js','stock-ledger.js','vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js',
+        if(!['mobile-admin.html','mobile-admin-loader.js','stock-locations.js','stock-ledger.js','vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js',
           'pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js',
           'styles/mobile-production.css','ledger-model.js','welstory-model.js','mobile-welstory.js'].includes(file))return route.fulfill({status:404,body:''});
         return route.fulfill({contentType:file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'text/html',body:fs.readFileSync(path.join(root,file),'utf8')});
@@ -36,7 +36,13 @@ const fixture=[
       const name=url.pathname.split('/').at(-1);calls.push(name);
       let body;
       if(name==='dbmt_mobile_admin_login')body={ok:true,token:'fictional-stock-session'};
-      else if(name==='dbmt_mobile_admin_snapshot')body={account:{displayName:'QA'},serverTime:'2026-10-15T03:00:00Z',transactions,prod:[],appData:{}};
+      else if(name==='dbmt_mobile_admin_section'){
+        const section=request.postDataJSON().p_section;
+        if(section==='session')body={section,account:{id:'qa',displayName:'QA'},serverTime:'2026-10-15T03:00:00Z'};
+        else if(section==='schedule')body={section,data:[]};
+        else if(section==='transactions')body={section,rows:transactions.map((r,i)=>({id:'qa-'+i,...r})),revision:'qa',next:null};
+        else throw Error('Unexpected section: '+section);
+      }
       else if(name==='dbmt_mobile_admin_driver_week')body={attendance:[]};
       else if(name==='dbmt_mobile_admin_logout')body={ok:true};
       else throw Error('Unexpected RPC: '+name);
@@ -45,6 +51,7 @@ const fixture=[
     await page.goto('http://stock.test/');
     await page.locator('#login-id').fill('abc');await page.locator('#login-pin').fill('0123');await page.locator('#login-btn').click();
     await page.locator('#app-view').waitFor({state:'visible'});await page.locator('[data-view="stock"]').click();
+    await page.locator('#view-stock.active').waitFor();
     assert.equal(await page.locator('#stock-count').innerText(),'4항목');
     assert.match(await page.locator('#stock-summary').innerText(),/145kg/);
     assert.match(await page.locator('#stock-summary').innerText(),/607,500원/);
@@ -87,7 +94,7 @@ const fixture=[
     for(const width of [320,390,760]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`No bundle-detail overflow at ${width}px`);}
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(artifacts,'pda-receipt.png'),fullPage:true});
     const storage=await page.evaluate(()=>({...localStorage}));assert.ok(Object.keys(storage).every(key=>['dbmt_mobile_admin_session_token','dbmt_mobile_admin_view'].includes(key)),'Business data is never persisted in browser storage');
-    assert.ok(calls.every(name=>['dbmt_mobile_admin_login','dbmt_mobile_admin_snapshot','dbmt_mobile_admin_driver_week'].includes(name)),'Viewing stock cannot write transactions');
+    assert.ok(calls.every(name=>['dbmt_mobile_admin_login','dbmt_mobile_admin_section','dbmt_mobile_admin_driver_week'].includes(name)),'Viewing stock cannot write transactions');
     await page.getByRole('button',{name:'로그아웃'}).click();assert.equal(await page.locator('#app-view').isVisible(),false);
     assert.deepEqual(errors,[]);
     console.log('PASS: actual mobile login/render, shared balances and amount, negative/zero/location/search filters, optional boxes, snapshot refresh, read-only requests and responsive layout');

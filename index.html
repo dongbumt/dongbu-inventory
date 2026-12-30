@@ -6,7 +6,7 @@
 <title>동부엠티 ERP 시스템</title>
 <link rel="icon" type="image/x-icon" href="assets/company-erp.ico">
 <script src="stock-locations.js?v=20261201"></script>
-<script src="stock-ledger.js?v=20261223merge1"></script>
+<script src="stock-ledger.js?v=20261230movenote1"></script>
 <script src="ledger-model.js?v=20261223merge1"></script>
 <script src="vendor/gs1-parser/BarcodeParser.min.js?v=9989caa6"></script>
 <script src="receipt-expiry.js?v=20261218lotexpiry1"></script>
@@ -41,7 +41,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261227workbox1">
+<link rel="stylesheet" href="styles/main.css?v=20261230movenote1">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -4268,6 +4268,24 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <!-- ══════════════════════════════════════════
      📦 품목관리
 ══════════════════════════════════════════ -->
+<dialog id="txn-pda-move-note-dialog" class="edit-modal" aria-labelledby="txn-pda-move-title">
+  <form>
+    <h3 id="txn-pda-move-title">PDA 재고이동 비고 수정</h3>
+    <p id="txn-pda-move-context"></p>
+    <fieldset>
+      <div class="form-group">
+        <label for="txn-pda-move-note">이동 비고</label>
+        <input id="txn-pda-move-note" autocomplete="off" maxlength="500" autofocus aria-describedby="txn-pda-move-scope">
+      </div>
+      <p id="txn-pda-move-scope"></p>
+      <p id="txn-pda-move-error" role="alert"></p>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">취소</button>
+        <button type="submit" class="btn btn-primary">비고 저장</button>
+      </div>
+    </fieldset>
+  </form>
+</dialog>
 <dialog id="txn-pda-detail-dialog" style="position:fixed;inset:0;margin:auto;width:min(960px,calc(100vw - 24px));max-height:90vh;padding:16px;border:1px solid #bbb;border-radius:8px;" aria-labelledby="txn-pda-detail-title">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;">
     <h3 id="txn-pda-detail-title" style="font-size:16px;">박스별 내역</h3>
@@ -8030,6 +8048,7 @@ async function showPage(id, btn){
   btn=document.getElementById('nav-'+id.slice(2)) || btn;
   document.getElementById('stock-documents-modal')?.close();
   if(id !== 'p-stock') document.getElementById('stock-note-modal')?.close();
+  if(id !== 'p-transactions') document.getElementById('txn-pda-move-note-dialog')?.close();
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
   page.classList.add('active');
@@ -10194,6 +10213,7 @@ function sameStockIdentity(row, product, lot, origin='', packunit='', stockPrice
 
 function getTxnUnitPrice(t){
   const price = parseAppNumber(t?.price);
+  if(t?.type==='재고이동' && t._pdaAction==='transfer') return price;
   if(price > 0) return price;
   const notePrice = String(t?.note||'').match(/(?:단가|입고단가)\s*[:：]?\s*([\d,]+)/);
   if(notePrice) return parseAppNumber(notePrice[1]);
@@ -12378,6 +12398,7 @@ function getFilteredTransactions(sortDirection='desc'){
 }
 
 function renderTransactions(){
+  window.DBMTPdaTransferNote?.checkSession();
   if(!transactionListQueryActive){
     setTransactionListIdle();
     return;
@@ -12386,6 +12407,7 @@ function renderTransactions(){
   const rows = transactionDisplayRows(filtered);
   const dateSelection = window.DBMTTransactionDateSelection;
   const canViewDocuments = typeof DBMTAuth === 'object' && DBMTAuth.can('transactions','view');
+  const canEditMove = canViewDocuments && DBMTAuth.can('transactions','update');
   dateSelection?.render(rows);
   const pdaBoxes = DBMTPdaTransactionSummary.countBoxes(filtered);
   document.getElementById('t-count').textContent=`(${rows.length}건${pdaBoxes ? ` · PDA ${pdaBoxes}박스` : ''})`;
@@ -12442,7 +12464,7 @@ function renderTransactions(){
       ${t._receiptUseRows
         ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openEditProdEntry(${jsArg(t._prodId)})">생산일보</button>`
         : isPdaMove
-          ? '<span style="font-size:11px;color:#666;">PDA 이동</span>'
+          ? (canEditMove ? `<button type="button" class="btn btn-primary btn-sm" title="PDA 재고이동 비고 수정" aria-haspopup="dialog" onclick="DBMTPdaTransferNote.open(${jsArg(t.id)})">비고 수정</button>` : '<span style="font-size:11px;color:#666;">PDA 이동</span>')
         : isPdaSummary
           ? (t._pdaLabelId || t._pdaReceiptSummary || DBMTPdaTransactionSummary.isOutboundBox(t)
               ? `<button class="btn btn-sm btn-primary" onclick="loadTxnToForm(${jsArg(t.id)})">수정</button>` +
@@ -12501,17 +12523,19 @@ function renderPdaTransactionDetails(){
   const amount=rows.reduce((sum,row)=>sum+Number(row.amount||0),0);
   if(rows.every(DBMTPdaTransactionSummary.isTransfer)){
     const raw=Boolean(first._pdaRawRequestId);
+    const canEditMove=typeof DBMTAuth==='object' && DBMTAuth.can('transactions','view') && DBMTAuth.can('transactions','update');
     const production=DBMTPdaTransactionSummary.productionDate(first);
     document.getElementById('txn-pda-detail-title').textContent=raw?'원료육 재고이동 내역':'박스별 재고이동 내역';
     summary.textContent=[first.date,DBMTStockLocations.transactionLabel(first),first.product,first.lot,production&&'생산 '+production].filter(Boolean).join(' · ')+
       ` / ${DBMTPdaTransactionSummary.countBoxes(rows)}박스 · ${kg.toFixed(2)} KG · ${Math.round(amount).toLocaleString()}원`;
-    if(head)head.innerHTML='<tr><th>'+(raw?'박스별 중량(KG)':'박스 바코드')+'</th><th>박스수</th><th>이동중량(KG)</th><th>단가</th><th>금액</th><th>비고</th></tr>';
+    if(head)head.innerHTML='<tr><th>'+(raw?'박스별 중량(KG)':'박스 바코드')+'</th><th>박스수</th><th>이동중량(KG)</th><th>단가</th><th>금액</th><th>비고</th>'+(canEditMove?'<th>관리</th>':'')+'</tr>';
     body.innerHTML=rows.map(row=>{
       const detail=raw?row._pdaRawBoxes?.map(box=>Number(box.weight).toFixed(2)).join(' / '):DBMTLabelLayout.encodePrintCode(row._pdaCode||'');
       return `<tr><td style="max-width:280px;overflow-wrap:anywhere;">${htmlEscape(detail||'-')}</td>
         <td>${DBMTPdaTransactionSummary.boxCount(row)}</td><td>${Number(row.weight||0).toFixed(2)}</td>
         <td>${Number(row.price||0).toLocaleString()}</td><td>${Math.round(Number(row.amount||0)).toLocaleString()}</td>
-        <td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td></tr>`;
+        <td>${htmlEscape(DBMTPdaTransactionSummary.note(row)||'-')}</td>
+        ${canEditMove?`<td><button type="button" class="btn btn-secondary btn-sm" aria-haspopup="dialog" onclick="DBMTPdaTransferNote.open(${jsArg(row.id)})">비고 수정</button></td>`:''}</tr>`;
     }).join('');
     return;
   }
@@ -12589,7 +12613,7 @@ function saveEditTxn(){ return addTransaction(); }
 function loadTxnToForm(id){
   const t=(String(id).startsWith('pda-summary:')?findPdaTransactionSummary(id):null)||userTransactions.find(x=>String(x.id)===String(id));
   if(!t) return;
-  if(t.type==='재고이동'&&t._pdaAction==='transfer'){toast('PDA 이동은 바코드 지점과 함께 기록되어 거래내역에서 수정할 수 없습니다.');return;}
+  if(DBMTPdaTransactionSummary.isTransfer(t)){window.DBMTPdaTransferNote?.open(id);return;}
   const shipment=DBMTPdaTransactionSummary.isOutboundBox(t);
   if(t._pdaSummaryRows&&!shipment&&!t._pdaReceiptSummary)return;
   if(typeof setPdaRawReceiptEditControls==='function')setPdaRawReceiptEditControls(false);
@@ -25501,6 +25525,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="daily-production.js?v=20261219day1"></script>
 <script src="workspace-tabs.js?v=20261218tabs2"></script>
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
+<script src="pda-transfer-note.js?v=20261230movenote1"></script>
 <script src="m02-auth.js?v=20261223txndocs1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
