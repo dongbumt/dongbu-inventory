@@ -1,10 +1,12 @@
 // The ERP web client and Edge Function use identical inputs and validation.
+import { weightMailCenter } from "./weight-mail-center";
 import {
   type WeightStatus,
   type WeightItem,
   type WeightCcFields,
   type WeightInput,
   weightCcRecipients,
+  weightCenters,
 } from "../../../supabase/functions/welstory-weight/weight-adjustment";
 export {
   type WeightCcRecipient,
@@ -88,7 +90,7 @@ export function weightMailTable(input: WeightInput) {
     "요청사항",
   ];
   const style = "border:1px solid #bfc3c8;padding:8px 6px;font-size:12px;vertical-align:middle;";
-  return `<table style="width:100%;border-collapse:collapse;color:#222;font-family:Malgun Gothic,Arial,sans-serif;line-height:1.5"><thead><tr>${headers.map((h) => `<th style="${style}background:#eeeeee;text-align:center;white-space:nowrap;font-weight:500">${h}</th>`).join("")}</tr></thead><tbody>${input.items.map((i) => `<tr>${[i.centerCode, i.date.replaceAll("-", "."), i.siteCode, i.siteName, i.itemCode, i.itemName, weightKg(i.ordered), weightKg(i.actual), weightUnit(i), weightAdjustmentLabel(i), i.request].map((v, n) => `<td style="${style}background:#ffffff;text-align:${n === 5 ? "left" : "center"};${n === 5 ? "min-width:180px" : n === 9 ? "white-space:nowrap" : ""}">${escapeHtml(v) || "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  return `<table style="width:100%;border-collapse:collapse;color:#222;font-family:Malgun Gothic,Arial,sans-serif;line-height:1.5"><thead><tr>${headers.map((h) => `<th style="${style}background:#eeeeee;text-align:center;white-space:nowrap;font-weight:500">${h}</th>`).join("")}</tr></thead><tbody>${input.items.map((i) => `<tr>${[weightMailCenter(i.centerCode, weightCenters), i.date.replaceAll("-", "."), i.siteCode, i.siteName, i.itemCode, i.itemName, weightKg(i.ordered), weightKg(i.actual), weightUnit(i), weightAdjustmentLabel(i), i.request].map((v, n) => `<td style="${style}background:#ffffff;text-align:${n === 5 ? "left" : "center"};${n === 5 ? "min-width:180px" : n === 0 || n === 9 ? "white-space:nowrap" : ""}">${escapeHtml(v) || "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 export function weightMailHtml(input: WeightInput, introduction?: string) {
   return `<div style="font-family:Malgun Gothic,Arial,sans-serif;font-size:14px;line-height:1.8;color:#222;background:#fff"><p>안녕하세요, ${escapeHtml(input.recipientName || "담당자")}님.<br>${escapeHtml(introduction || "주식회사 동부엠티입니다.")}<br>아래 상품의 실중량 조정 부탁드립니다.</p>${weightMailTable(input)}<p style="font-size:12px;color:#555">${weightAdjustmentGuide}</p><p>감사합니다.<br>주식회사 동부엠티 드림</p></div>`;

@@ -49,7 +49,7 @@ async function test() {
     id: randomUUID(),
     ...(index === 2 ? { ccRecipients: [], cc: "", ccName: "" } : {}),
     version: 1,
-    centerCode: "E100",
+    centerCode: index === 1 ? "E700" : "E100",
     siteCode: "A" + index,
     siteName,
     itemCode: "TEST001",
@@ -227,6 +227,8 @@ async function test() {
     await input("2번 품목 실중량").blur();
     assert.equal(await input("2번 품목 실중량").inputValue(), "14.80");
     const preview = await page.locator(".weight-preview").innerText();
+    assert.deepEqual(await page.locator(".weight-preview tbody td:first-child").allTextContents(),
+      ["E100 용인센터", "E700 오산센터"]);
     for (const part of ["2026.12.24", "가상 발신자 소개", "추가 0.35 KG", "차감 0.20 KG", "cc2@example.invalid"])
       assert(preview.includes(part), part);
     await input("CRM 품목 그룹").selectOption(masters[2].id);
@@ -236,6 +238,7 @@ async function test() {
     await click("초안 저장");
     await page.getByText("초안을 저장했습니다.").waitFor();
     assert.equal(last.items.length, 2);
+    assert.deepEqual(last.items.map((line) => line.centerCode), ["E100", "E700"]);
     await click("새 요청");
     await input("저장된 실중량 조정 초안").selectOption(last.id);
     assert.equal(await input("1번 품목 실중량").inputValue(), "20.35");
@@ -256,7 +259,7 @@ async function test() {
     await click("상세 보기", page.locator(".weight-history tbody tr").nth(1));
     const dialog = page.getByRole("dialog");
     assert((await dialog.innerText()).includes("과거 품목 <b>테스트</b>"));
-    assert.match(await dialog.locator(".weight-mail-body tbody td").first().innerText(), /^E100\s+용인$/);
+    assert.equal(await dialog.locator(".weight-mail-body tbody td").first().innerText(), "E100 용인센터");
     assert.equal(await dialog.locator(".weight-mail-body b").count(), 0);
     assert((await dialog.innerText()).includes("열람 감지"));
     await click("닫기", dialog);

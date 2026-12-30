@@ -9,6 +9,8 @@
 3. **초안 저장**으로 나중에 이어서 작성하거나, 수신인과 본문 미리보기를 확인하고 발송합니다. 작성 중 기준정보가 바뀐 경우 다시 선택합니다.
 4. **전송이력**에서 당시 수신인·품목·중량과 접수 결과를 확인합니다. 처리 중이거나 결과가 불확실하면 **결과 확인**을 사용합니다. 새 메일로 복사해 다시 보내면 중복될 수 있습니다. 열람 감지는 이미지 요청 여부만 표시합니다.
 
+미리보기와 발송 메일의 센터 열에는 `E700 오산센터`처럼 코드와 센터명이 함께 표시됩니다. 이전 전송이력도 같은 형식으로 조회할 수 있습니다. 이미 발송한 메일의 원문은 유지됩니다.
+
 ## 전송이력 검색
 
 **입고일**은 메일에 적힌 품목별 입고일입니다. 하루만 찾으려면 시작일과 종료일에 같은 날짜를 넣으세요. 한쪽만 입력하면 그날부터 또는 그날까지 검색합니다.
@@ -39,6 +41,7 @@
 
 ## 개발 검증
 
+- `tools/welstory-weight-ui/lib/weight-mail-center.ts`는 외부 발송 함수 `send-weight-adjustment`의 `lib/weight-mail-center.ts`와 동일하게 유지합니다. 발송 함수의 `lib/weight-adjustment.ts`에서 `weightMailTable`과 `weightMailText` 첫 열을 모두 `weightMailCenter(i.centerCode, weightCenters)`로 표시합니다. 저장·검증과 중복 발송 확인에는 원래 코드를 사용합니다.
 - `tools/welstory-weight-ui`에서 `npm ci` 후 `npm run build`로 루트의 `welstory-weight-ui.js`를 다시 생성합니다. 서버와 공유하는 입력 검증 코드가 변경되면 웹 번들도 재생성합니다.
 - `node tools/test-welstory-weight-ui.cjs`, `node tools/test-welstory-weight-menu.cjs`로 가상 메일과 화면을 검증합니다. `DBMT_WEIGHT_WEB_BASE`에 배포 경로를 설정하면 메뉴 검증에서 배포된 정적 파일을 사용합니다.
 - Deno와 운영망에서 분리한 로컬 PostgreSQL에서 `tools/check-welstory-weight-db.ts`, `tools/check-welstory-weight-endpoint.ts`를 실행합니다. 두 파일 상단의 로컬 환경 설정을 따릅니다. 발송 검증은 모의 메일 서버를 사용합니다.

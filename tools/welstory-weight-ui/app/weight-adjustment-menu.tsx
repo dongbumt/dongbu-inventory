@@ -17,6 +17,7 @@ import {
 } from "../lib/weight-adjustment";
 import { applyWeightMasters, sameWeightRecipients, type WeightMaster } from "../lib/weight-master";
 import { weightOpenLabel } from "../lib/weight-open-tracking";
+import { weightMailCenter } from "../lib/weight-mail-center";
 import { WeightMasterSettings } from "./weight-master-settings";
 import { WeightBatchEditor } from "./weight-batch-editor";
 import { WeightDispatchDialog, type ImportedRow } from "./weight-dispatch-dialog";
@@ -63,9 +64,6 @@ function time(value: string) {
 }
 type MailState = { introduction?: string; configured: boolean; sender?: string; error?: string };
 const emptyHistoryFilter = { from: "", to: "", company: "", item: "" };
-function historyCenter(code: string) {
-  return Object.hasOwn(weightCenters, code) ? `${code} ${weightCenters[code]}` : code;
-}
 const historyFields = [
   { name: "from", label: "입고일 시작", type: "date" },
   { name: "to", label: "입고일 종료", type: "date" },
@@ -859,7 +857,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
                         <div className="product-cell">
                           <strong>{a.subject}</strong>
                           <small>
-                            {[...new Set(a.items.map((i) => historyCenter(i.centerCode)))].join(" · ")}
+                            {[...new Set(a.items.map((i) => weightMailCenter(i.centerCode, weightCenters)))].join(" · ")}
                           </small>
                         </div>
                       </td>
@@ -1009,15 +1007,7 @@ function WeightHistoryDialog({
         <p>{attempt.subject}</p>
         {attempt.error_message && <p className="weight-message">{attempt.error_message}</p>}
         {attempt.message_id && <p className="weight-muted">메시지 번호: {attempt.message_id}</p>}
-        <div
-          className="weight-mail-body"
-          dangerouslySetInnerHTML={{
-            __html: weightMailHtml({
-              ...attempt,
-              items: attempt.items.map((line) => ({ ...line, centerCode: historyCenter(line.centerCode) })),
-            }, introduction),
-          }}
-        />
+        <div className="weight-mail-body" dangerouslySetInnerHTML={{ __html: weightMailHtml(attempt, introduction) }} />
       </div>
     </dialog>
   );
