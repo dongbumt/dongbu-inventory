@@ -1334,7 +1334,12 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       <div class="ct-bar" style="background:var(--orange);"></div>
       새 생산일보 입력
     </div>
-    <div id="prod-label-notice" hidden style="padding:12px;margin-bottom:12px;border:1px solid #ccc;border-radius:8px;background:#f5f5f5;color:#444;">라벨 생산완료로 등록된 일보입니다. 투입 원료를 변경해도 기존 생산품의 원산지는 유지됩니다. 이력번호는 수정 후 저장할 때 변경 내용을 확인하여 정정할 수 있습니다. 기존 고유바코드는 수정된 재고에 연결되며, 이미 인쇄된 라벨과 재출력 내용은 유지됩니다. 출고·재투입·작업지시·PDA 처리 내역이 연결된 경우에는 먼저 해당 내역을 확인해주세요. 라벨 분할된 생산품의 품목·중량·박스수는 직접 변경할 수 없습니다. 추가 분할은 라벨 분할 버튼을 이용하세요.</div>
+    <div id="prod-label-notice" hidden style="padding:12px;margin-bottom:12px;border:1px solid #ccc;border-radius:8px;background:#f5f5f5;color:#444;">
+      라벨 생산완료로 등록된 일보입니다. 투입 원료를 바꿔도 생산품의 원산지는 유지됩니다. 이력번호는 수정 후 저장할 때 확인하여 정정할 수 있습니다.<br>
+      <strong>라벨 분할한 생산품은 해당 행의 라벨이 모두 미사용일 때만 품목을 변경할 수 있습니다.</strong>
+      사용한 라벨이 섞여 있으면 먼저 [라벨 분할]에서 미사용분을 분리하세요. 품목과 해당 생산품 비고만 함께 수정할 수 있으며 중량·박스수는 유지됩니다.<br>
+      기존 바코드는 변경한 재고에 연결되며 이미 인쇄된 라벨과 재출력 내용은 유지됩니다. 출고 전 실물 라벨의 품목명과 품목보고번호를 확인하세요.
+    </div>
 
     <div class="form-row">
       <div class="form-group"><label>작업일</label><input type="date" id="prod-date" onchange="autoSetJobNo()"></div>
@@ -7070,6 +7075,11 @@ async function supabaseSaveProductionRows(entry, transactionRows, deletedProdId,
     p_replace_id:deletedProdId ? String(deletedProdId) : null
   });
   assertPersonalServerResult(result, '생산일보를 저장할 권한이 없습니다.');
+  if(entry?._labelProductChanges){
+    if(result.entry?.id!==entry.id || !Array.isArray(result.transactionRows))
+      throw new Error('품목 변경 결과를 확인하지 못했습니다. 생산일보를 새로고침해 주세요.');
+    delete entry._labelProductChanges;
+  }
   if(entry) delete entry._labelLotCorrections;
   if(result.entry && Array.isArray(result.transactionRows)){
     Object.assign(entry, result.entry);
@@ -13373,6 +13383,89 @@ function productionOutputMetadata(registered, previous, stockRowId, name, packun
   return metadata;
 }
 
+// Compare the actual editor fields, including hidden source IDs. Rebuilding the
+// journal from the form can otherwise lose original grouped inputs and costs.
+function productionLabelEditorFields(){
+  const fields=document.querySelectorAll('#prod-date,#prod-job-no,#prod-note,#prod-job-type,#prod-input-rows input,#prod-output-rows input');
+  return [...fields].map(el=>[el.id,el.value,el.dataset.stockKey,el.dataset.stockArrivalDate]);
+}
+
+function productionLabelProductChanges(previous,next){
+  if(!previous?._labelCompletion)return [];
+  const originals=new Map(previous.outputs.map(row=>[row.stockRowId,row]));
+  return next.outputs.flatMap(row=>{
+    const stockRowId=row.stockRowId, before=originals.get(stockRowId);
+    if(!stockRowId || !before)return [];
+    const fromProductId=String(before.productId || '');
+    const toProductId=String(row.productId || row.labelProductId || '');
+    if(before.product===row.product && String(fromProductId || before.labelProductId || '')===toProductId)return [];
+    return [{stockRowId,fromProductId,toProductId,fromProduct:before.product,toProduct:row.product}];
+  });
+}
+
+// This path handles assigned labels only. A normal, unsplit production edit
+// continues through saveProdEntry, including the existing LOT correction flow.
+async function saveAssignedProductChanges(previous,next,changes,inventoryRevision){
+  if(localStorage.getItem(SUPABASE_ENABLED_KEY)!=='1'){
+    alert('라벨 생산품의 품목을 변경하려면 서버에 연결해 주세요.');
+    return true;
+  }
+  const editor=document.getElementById('prod-output-rows');
+  const fields=productionLabelEditorFields();
+  const token=getSupabasePassword();
+  productionWritePending++;
+  try{
+    const versions=[];
+    for(const change of changes){
+      const result=await sbRpc('dbmt_erp_get_label_split',{
+        p_token:token,p_production_id:previous.id,p_stock_row_id:change.stockRowId
+      },{signal:AbortSignal.timeout(20000)});
+      if(!result?.ok || typeof result.isAssigned!=='boolean' || !result.version)
+        throw new Error(result?.message || '라벨 연결 상태를 확인할 수 없습니다. 최신 내역을 다시 불러와 주세요.');
+      if(!result.isAssigned)continue;
+      if(result.productChangeReason)throw new Error(result.productChangeReason);
+      if(!result.labels?.length || result.labels.some(label=>label.selectable!==true))
+        throw new Error(`${change.fromProduct}에 사용 이력이 있는 라벨이 있습니다. [라벨 분할]에서 미사용 라벨만 분리한 후 품목을 변경해 주세요.`);
+      versions.push({...change,version:result.version});
+    }
+    if(_editProdId!==previous.id || token!==getSupabasePassword() || JSON.stringify(fields)!==JSON.stringify(productionLabelEditorFields()))
+      throw new Error('확인 중 입력 내용이나 로그인 상태가 변경됐습니다. 다시 확인하고 저장해 주세요.');
+    if(!versions.length)return false;
+
+    const changed=new Set(versions.map(change=>change.stockRowId));
+    const allowed=new Set();
+    editor.querySelectorAll('.production-output-row').forEach(row=>{
+      if(!changed.has(row._labelOutput?.stockRowId))return;
+      const n=row.id.slice('prod-out-'.length);
+      for(const name of ['product','product-id','packunit','note'])allowed.add(`prod-out-${name}-${n}`);
+    });
+    const otherFields=rows=>JSON.stringify(rows?.filter(([id])=>!allowed.has(id)));
+    if(versions.length!==changes.length || otherFields(fields)!==otherFields(editor._labelEditFields))
+      throw new Error('라벨 분할한 생산품은 변경할 품목과 해당 생산품 비고만 함께 저장할 수 있습니다. 투입량·단가 등 다른 수정은 따로 저장해 주세요.');
+
+    const corrected=structuredClone(previous);
+    const summary=versions.map(change=>{
+      const row=corrected.outputs.find(item=>item.stockRowId===change.stockRowId);
+      const target=next.outputs.find(item=>item.stockRowId===change.stockRowId);
+      const before=`${row.product} [${row.productCode || change.fromProductId || '코드 없음'}]`;
+      Object.assign(row,{product:target.product,productId:change.toProductId,labelProductId:change.toProductId,
+        productCode:target.productCode,note:target.note});
+      return `${before} → ${row.product} [${row.productCode || change.toProductId}]\n${row.qty} kg · ${row.boxCount}박스 · LOT ${row.lot || '-'}`;
+    }).join('\n\n');
+    if(!confirm(`미사용 라벨의 생산품을 변경하시겠습니까?\n\n${summary}\n\n기존 바코드로 변경된 품목을 조회합니다. 중량·박스수·원산지·포장단위·등급은 유지됩니다.\n이미 인쇄된 라벨과 재출력 내용은 바뀌지 않습니다. 출고 전 실물 라벨의 품목명과 품목보고번호를 확인하세요.`))return true;
+    corrected._labelProductChanges=versions;
+    // The server updates the original receipts atomically. Never replace these
+    // rows locally with speculative journal postings before it confirms success.
+    await saveProductionRows(corrected,[],previous.id,previous,inventoryRevision);
+    renderProduction();
+    clearProdForm();
+    toast('품목 변경을 저장했습니다. 기존 바코드로 변경된 품목을 조회할 수 있습니다.');
+  }catch(error){
+    alert(String(error?.message || error || '라벨 생산품 변경에 실패했습니다.'));
+  }finally{productionWritePending--;}
+  return true;
+}
+
 async function saveProdEntry(){
   if(productionWritePending) return;
   const inventoryRevision=await globalThis.DBMTInventorySync?.beforeSave('production');
@@ -13444,6 +13537,7 @@ async function saveProdEntry(){
   // 1차: raw 데이터 수집
   const rawOutputs = [];
   let invalidOutputProduct = '';
+  let ambiguousLabelProduct = '';
   document.querySelectorAll('[id^="prod-out-qty-"]').forEach(el=>{
     const id = el.id.replace('prod-out-qty-','');
     const product = document.getElementById(`prod-out-product-${id}`)?.value.trim();
@@ -13460,6 +13554,8 @@ async function saveProdEntry(){
     if(product && qty>0){
       const registered = findLabelProductForProduction(product, packunit, productId);
       if(!registered){
+        if(previousEntry?._labelCompletion && !productId &&
+          labelProducts.filter(item=>samePriceText(item.name,product)).length>1)ambiguousLabelProduct=product;
         invalidOutputProduct = product + (packunit ? ` / ${packunit}` : '');
         return;
       }
@@ -13475,6 +13571,10 @@ async function saveProdEntry(){
     }
   });
   if(invalidBoxRow){alert(`${invalidBoxRow}: 박스수는 중량·품목과 함께 0 이상의 정수로 입력해주세요.`);return;}
+  if(ambiguousLabelProduct){
+    alert(`‘${ambiguousLabelProduct}’ 이름의 품목이 여러 개입니다. 생산품목 [검색]에서 품목코드를 확인하고 선택해 주세요.`);
+    return;
+  }
   if(invalidOutputProduct){
     alert(`생산품목은 품목관리에 등록된 품목만 선택할 수 있습니다.\n\n등록되지 않은 품목: ${invalidOutputProduct}`);
     return;
@@ -13535,6 +13635,8 @@ async function saveProdEntry(){
   if(completion) entry._labelCompletion = {...completion};
   const rowError = validateProductionStockRowChanges(previousEntry, entry) || validateProductionStockInputs(inputs, previousEntry, outputs);
   if(rowError){ alert(rowError); return; }
+  const changes=productionLabelProductChanges(previousEntry,entry);
+  if(changes.length && await saveAssignedProductChanges(previousEntry,entry,changes,inventoryRevision))return;
   if(!confirmProductionLabelLotCorrections(previousEntry, entry)) return;
 
   // 수정 모드: 기존 항목과 관련 트랜잭션 삭제 후 교체
@@ -13789,6 +13891,7 @@ function openEditProdEntry(id){
     row.dataset.legacySamsung=JSON.stringify(productionLegacySamsung(out));
     if(entry._labelCompletion) row._labelOutput=out;
   });
+  if(entry._labelCompletion)document.getElementById('prod-output-rows')._labelEditFields=productionLabelEditorFields();
   updateLabelProductionNotice(entry);
   toast('수정할 내용 변경 후 ✓ 생산일보 저장을 누르세요.',4000);
 }

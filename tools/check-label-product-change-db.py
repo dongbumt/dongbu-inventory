@@ -1,0 +1,369 @@
+"""Exercise the real ERP and PDA functions in a disposable local database only.
+
+Run after the ERP migrations through label_unused_split, or on the earlier
+QA fixture through welstory_dispatch_baseline. All changes are rolled back.
+"""
+import os
+import runpy
+import uuid
+from decimal import Decimal
+from pathlib import Path
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+
+TOOLS = Path(__file__).resolve().parent
+SQL = TOOLS.parent / 'supabase/migrations'
+FACTORY, WAREHOUSE = '가공장', '물류창고'
+# Import fixture definitions only. Never run another script's DB connection code.
+pda_tests = runpy.run_path(str(TOOLS / 'check-label-pda-split-db.py'))
+module = pda_tests['module']
+previous = module('check-label-unused-split-db.py')
+previous['module'] = module
+
+
+def check(db):
+    # The second output was split from the same production line: two 1 kg labels.
+    weights = (5, 5, 5, 5, 0.44, 1, 1)
+
+    def save_labels(conn, pin, order, logs):
+        logs[:] = [dict(logs[0], id=f"{order['id']}_L{i}", code=f'DB2611101200-QAPR{i:02}',
+                        labelWeight=kg, workOrderSnapshot=dict(order, weight=kg), sizeKey='7x10',
+                        lot=order['lot'], product=order['product'], printedAt='2026-11-10T01:00:00Z')
+                   for i, kg in enumerate(weights)]
+        assert conn.execute('select public.dbmt_label_print_save_logs(%s,%s,%s)',
+                            (pin, Jsonb(logs), order['id'])).fetchone()[0]['ok']
+
+    f = module('check-pda-product-cancellations-db.py')['fixture'](db, ship=False, save_label_logs=save_labels)
+    rpc, token, logs, partner = (f[k] for k in ('rpc', 'token', 'logs', 'partner'))
+    db.execute("insert into public.erp_role_permissions(role_id,menu_code,can_view,can_create,can_update,can_delete) "
+               "values(%s,'label',true,true,true,true)", (f['role'],))
+    product = dict(id=f['uid']('replacement'), name='QA 돈전지(작업)', productCode='200045',
+                   taxType='면세', packunit='5KG', kind='제품', isActive=True,
+                   itemno='QA-NEW-REPORT', meattype='돼지고기', ingredientDetails='QA 세부 정보')
+    db.execute("update public.app_data set payload=payload||%s where key='labelProducts'", (Jsonb([product]),))
+    pid = f['complete']()['productionId']
+
+    def one(sql, *params):
+        return db.execute(sql, params).fetchone()[0]
+
+    def journal():
+        return one('select raw from public.production_entries where id=%s', pid)
+
+    def data(sql, *params):
+        return db.execute('select to_jsonb(t) from (' + sql + ') t order by 1', params).fetchall()
+
+    def preserved():
+        return (data("select * from label_print_private.outer_print_logs where work_order_id=%s", f['order']['id']),
+                data("select label_id,weight,label_snapshot from public.label_stock_assignments where production_id=%s", pid),
+                data("select * from public.label_production_completions where production_id=%s", pid))
+
+    def balance(row, site=FACTORY):
+        return db.execute('select pda_private.balance(%s,%s),pda_private.product_transfer_box_balance(%s,%s)',
+                          (row, site, row, site)).fetchone()
+
+    def get(row):
+        return rpc('dbmt_erp_get_label_split', token, pid, row)
+
+    def regroup(row, *indices):
+        result = rpc('dbmt_erp_split_label_stock', token, pid, row, [logs[i]['id'] for i in indices],
+                     get(row)['version'], uuid.uuid4())
+        return result['splitStockRowId']
+
+    def revision():
+        return str(one('select pda_private.erp_inventory_revision()'))
+
+    def save(value, session=token, version=None):
+        return rpc('dbmt_erp_save_production_checked', session, value, [], pid, version or revision())
+
+    def reject(fn):
+        try:
+            with db.transaction():
+                result = fn()
+        except psycopg.Error as error:
+            if error.sqlstate not in ('P0001', '42501', '28000'):
+                raise
+            return
+        assert isinstance(result, dict) and result.get('ok') is False, 'Unsafe request was accepted'
+
+    today = one("select (now() at time zone 'Asia/Seoul')::date")
+    codes = [one('select pda_private.print_code(%s)', l['code']) for l in logs]
+
+    def lookup(i):
+        item = rpc('dbmt_pda_lookup', token, codes[i])['item']
+        assert item['code'] == logs[i]['code'] and item['labelId'] == logs[i]['id'] and item['weight'] == weights[i]
+        return item
+
+    def scan(i):
+        return dict(barcode=codes[i], revision=lookup(i)['revision'])
+
+    def ship(items):
+        return rpc('dbmt_pda_commit', token, uuid.uuid4(), 'outbound', FACTORY, partner, today, items, 'QA')
+
+    def transfer(items, origin=FACTORY, destination=WAREHOUSE):
+        return rpc('dbmt_pda_transfer', token, uuid.uuid4(), origin, destination, today, items, 'QA')
+
+    def cut(i):
+        return rpc('dbmt_label_weight_split', None, token, uuid.uuid4(), codes[i],
+                   lookup(i)['revision'], FACTORY, [0.25, 0.75] if weights[i] == 1 else [2, 3])
+
+    def merge():
+        selected = []
+        for i in (5, 6):
+            row = rpc('dbmt_label_merge_search', None, token, codes[i], FACTORY, '', 0)['rows'][0]
+            selected.append({k: row[k] for k in ('code', 'revision', 'weight', 'mergeKey')})
+        return rpc('dbmt_label_weight_merge', None, token, uuid.uuid4(), FACTORY, selected)
+
+    def change(index=1):
+        value = journal()
+        row = value['outputs'][index]
+        value['_labelProductChanges'] = [dict(stockRowId=row['stockRowId'], fromProductId=row['productId'],
+                                               fromProduct=row['product'], toProductId=product['id'],
+                                               toProduct=product['name'], version=get(row['stockRowId'])['version'])]
+        row.update(product=product['name'], productId=product['id'], labelProductId=product['id'],
+                   productCode=product['productCode'], note='QA 샘플')
+        return value
+
+    source = lookup(0)['stockRowId']
+    assert get(source)['isAssigned'] is False
+    target = regroup(source, 5, 6)
+    assert get(source)['isAssigned'] and get(target)['isAssigned']
+    original = journal()
+    old_name = original['outputs'][0]['product']
+    assert balance(source) == (Decimal('20.44'), 5) and balance(target) == (2, 2)
+    before = preserved()
+    candidate = change()
+    # A direct edit, stale revision, stale confirmation or an unrelated change cannot move the labels.
+    reject(lambda: save(candidate, session='expired'))
+    reject(lambda: save(candidate, version='stale'))
+    with db.transaction(force_rollback=True):
+        db.execute("update public.erp_role_permissions set can_update=false where role_id=%s and menu_code='production'",
+                   (f['role'],))
+        reject(lambda: save(change()))
+    reject(lambda: db.execute('update public.production_entries set raw=%s where id=%s', (Jsonb(candidate), pid)))
+    unconfirmed = change()
+    del unconfirmed['_labelProductChanges']
+    reject(lambda: rpc('dbmt_erp_save_production', token, unconfirmed, [], pid))
+    invalid = change()
+    invalid['_labelProductChanges'] *= 2
+    reject(lambda: save(invalid))
+    for key in ('fromProduct', 'fromProductId', 'stockRowId', 'toProductId', 'toProduct', 'version'):
+        invalid = change()
+        invalid['_labelProductChanges'][0][key] = 'QA-stale'
+        reject(lambda: save(invalid))
+    for field, value in [('qty', 3), ('boxCount', 1), ('origin', 'QA'), ('lot', 'QA'),
+                         ('stockLocation', WAREHOUSE), ('proddate', '2026-11-01'), ('stockRowId', 'QA')]:
+        invalid = change()
+        invalid['outputs'][1][field] = value
+        reject(lambda: save(invalid))
+    assert journal() == original and preserved() == before
+
+    def audits():
+        return one("select count(*) from public.change_logs where entity_id=%s and action='라벨 품목 변경'", pid)
+
+    with db.transaction(force_rollback=True):
+        db.execute("""create function label_stock_private.qa_product_audit() returns trigger language plpgsql as $$
+                      begin if new.action='라벨 품목 변경' then raise exception 'QA audit failure'; end if;return new;end $$""")
+        db.execute("create trigger qa_product_audit before insert on public.change_logs "
+                   "for each row execute function label_stock_private.qa_product_audit()")
+        f['reject'](lambda: save(candidate), 'QA audit failure')
+        assert journal() == original and preserved() == before and audits() == 0
+        assert lookup(5)['product'] == old_name and balance(target) == (2, 2)
+    print('PASS: 20.44 kg/5 + 2 kg/2; missing permissions, confirmation, stale state and tamper guards')
+
+    for kind in ('출고', '사용', '재고이동', '재고조정'):
+        with db.transaction(force_rollback=True):
+            tx = dict(id=f['uid']('downstream'), stockRowId=target, product=old_name, weight=1)
+            db.execute('insert into public.transactions(id,date,type,product,weight,raw) values(%s,%s,%s,%s,1,%s)',
+                       (tx['id'], today, kind, old_name, Jsonb(tx)))
+            reject(lambda: save(change()))
+    with db.transaction(force_rollback=True):
+        order = dict(id=f['uid']('reserved'), sourceInputs=[dict(sourceStock=dict(stockRowId=target), inputWeight=1)])
+        db.execute("update public.app_data set payload=payload||%s where key='workOrders'", (Jsonb([order]),))
+        reject(lambda: save(change()))
+    with db.transaction(force_rollback=True):
+        db.execute("""insert into work_pick_private.picks(batch,actor,name,unit,code,alias,source,snapshot,original,kg,boxes)
+                      values(%s,%s,'QA',%s,%s,%s,%s,'{}',1,1,1)""",
+                   (uuid.uuid4(), f['user'], 'p:' + logs[5]['id'], logs[5]['code'], codes[5], target))
+        reject(lambda: save(change()))
+    for action in (lambda: ship([scan(5)]), lambda: transfer([scan(5)]), lambda: cut(5), merge):
+        with db.transaction(force_rollback=True):
+            action()
+            reject(lambda: save(change()))
+            assert journal() == original and preserved() == before
+    print('PASS: linked transactions, work orders, pending picks, mixed shipped/moved/split/merged labels blocked')
+
+    with db.transaction(force_rollback=True):
+        # One original label can be corrected even though it cannot be split further.
+        leaf = regroup(target, 6)
+        assert not get(leaf)['canSplit'] and get(leaf)['productChangeReason'] == ''
+        assert save(change(index=2))['ok']
+        assert lookup(6)['product'] == product['name'] and lookup(5)['product'] == old_name
+    with db.transaction(force_rollback=True):
+        multi = change()
+        first = change(index=0)
+        multi['outputs'][0] = first['outputs'][0]
+        multi['_labelProductChanges'].extend(first['_labelProductChanges'])
+        assert save(multi)['ok']
+        assert all(lookup(i)['product'] == product['name'] for i in range(7))
+        assert audits() == 1
+        assert balance(source) == (Decimal('20.44'), 5) and balance(target) == (2, 2)
+        assert preserved() == before
+
+    def verify_change():
+        value = change()
+        result = save(value)
+        assert result['ok'], result
+        current = journal()
+        assert audits() == 1
+        assert '_labelProductChanges' not in current
+        assert current['inputs'] == original['inputs'] and current['outputs'][0] == original['outputs'][0]
+        updated = current['outputs'][1]
+        for field in ('product', 'productId', 'labelProductId', 'productCode', 'note', 'stockRowId',
+                      'qty', 'boxCount', 'price', 'amount', 'proddate', 'lot', 'origin', 'packunit'):
+            assert updated[field] == value['outputs'][1][field], (field, updated[field])
+        receipt, = db.execute("""select product,raw,weight,amount from public.transactions
+                                 where type='생산입고' and deleted_at is null and raw->>'stockRowId'=%s""",
+                              (target,)).fetchall()
+        assert receipt[0] == receipt[1]['product'] == product['name']
+        assert receipt[2:] == (2, updated['amount']) and receipt[1]['boxCount'] == 2
+        assert all(receipt[1][k] == updated[k] for k in ('productId', 'labelProductId', 'productCode'))
+        assert balance(target) == (2, 2) and preserved() == before
+        for i in (5, 6):
+            item = lookup(i)
+            assert item['stockRowId'] == target and item['product'] == product['name']
+        assert lookup(2)['stockRowId'] == source and lookup(2)['product'] == old_name
+        status = get(target)
+        assert status['canSplit'] and status['isAssigned'] and status['product'] == product['name']
+        picks = one('select work_pick_private.search_boxes(%s)', product['name'])
+        assert sorted(row['code'] for row in picks) == [logs[5]['code'], logs[6]['code']]
+        assert all(row['product'] == product['name'] for row in picks)
+        prior = one('select work_pick_private.search_boxes(%s)', old_name)
+        assert all(row['code'] not in (logs[5]['code'], logs[6]['code']) for row in prior)
+
+    with db.transaction(force_rollback=True):
+        rpc('dbmt_pda_commit', token, uuid.uuid4(), 'inbound', FACTORY, None, today, [scan(5)], 'QA')
+        prior = scan(5)
+        verify_change()
+        assert scan(5)['revision'] == prior['revision'] + 1
+        reject(lambda: ship([prior]))
+        ship([scan(5)])
+        assert lookup(5)['state'] == 'shipped' and balance(target) == (1, 1)
+    with db.transaction(force_rollback=True):
+        ship([scan(0)])
+        cut(1)
+        history = data("select * from public.transactions where type<>'생산입고'")
+        verify_change()
+        assert balance(source) == (Decimal('15.44'), 5)
+        assert history == data("select * from public.transactions where type<>'생산입고'")
+    print('PASS: receive-only package remains scannable; shipments and splits in other groups remain untouched')
+
+    prior = scan(5)
+    verify_change()
+    assert balance(source) == (Decimal('20.44'), 5)
+    assert lookup(5)['revision'] != prior['revision']
+    reject(lambda: ship([prior]))
+    reject(lambda: transfer([prior]))
+    with db.transaction(force_rollback=True):
+        leaf = regroup(target, 6)
+        assert balance(target) == balance(leaf) == (1, 1)
+        assert lookup(5)['stockRowId'] == target and lookup(6)['stockRowId'] == leaf
+        assert lookup(5)['product'] == lookup(6)['product'] == product['name']
+        assert preserved() == before
+    with db.transaction(force_rollback=True):
+        result = cut(5)
+        assert result['transaction']['product'] == product['name']
+        assert balance(target) == (2, 3)
+        for child in result['labels']:
+            assert child['product'] == child['workOrderSnapshot']['product'] == product['name']
+            assert child['workOrderSnapshot']['itemno'] == product['itemno']
+            assert child['workOrderSnapshot']['ingredients'] == '돼지고기 100% (QA 세부 정보)'
+            assert rpc('dbmt_pda_lookup', token, child['code'])['item']['product'] == product['name']
+        assert get(target)['canSplit']
+        leaf = regroup(target, 6)
+        assert lookup(6)['stockRowId'] == leaf
+        assert balance(leaf) == (1, 1) and balance(target) == (1, 2)
+    with db.transaction(force_rollback=True):
+        result = merge()
+        assert balance(target) == (2, 1)
+        assert result['transaction']['product'] == product['name']
+        assert rpc('dbmt_pda_lookup', token, result['mergedCode'])['item']['product'] == product['name']
+    print('PASS: original print logs, codes and stock retained; stale scans rejected; repeat split and repacking')
+
+    with db.transaction(force_rollback=True):
+        result = ship([scan(5)])
+        f['cancel']([result['items'][0]['transactionId']])
+        assert lookup(5)['product'] == product['name'] and balance(target) == (2, 2)
+        ship([scan(5)])
+        rpc('dbmt_pda_commit', token, uuid.uuid4(), 'inbound', WAREHOUSE, None, today, [scan(5)], 'QA')
+        returned = lookup(5)
+        assert returned['stockRowId'] != target and returned['product'] == product['name']
+        assert balance(returned['stockRowId'], WAREHOUSE) == (1, 1)
+        transfer([scan(5)], WAREHOUSE, FACTORY)
+        assert lookup(5)['product'] == product['name'] and balance(returned['stockRowId']) == (1, 1)
+    with db.transaction(force_rollback=True):
+        changed = journal()
+        changed['_labelLotCorrections'] = [dict(stockRowId=target, fromLot=changed['outputs'][1]['lot'], toLot='QA-NEW')]
+        changed['outputs'][1]['lot'] = 'QA-NEW'
+        assert save(changed)['ok']
+        assert lookup(5)['product'] == product['name'] and lookup(5)['lot'] == 'QA-NEW'
+        after_cut = cut(5)
+        assert all(child['lot'] == child['workOrderSnapshot']['lot'] == 'QA-NEW' for child in after_cut['labels'])
+        assert preserved() == before
+    print('PASS: single and multiple output corrections, work-order search, cancellation, return and LOT correction')
+
+    transfer([scan(6)])
+    assert balance(target) == balance(target, WAREHOUSE) == (1, 1)
+    transfer([scan(6)], WAREHOUSE, FACTORY)
+    assert balance(target) == (2, 2) and balance(target, WAREHOUSE) == (0, 0)
+    ship([scan(5)])
+    assert balance(target) == (1, 1) and balance(source) == (Decimal('20.44'), 5)
+    assert lookup(5)['state'] == 'shipped'
+    reject(lambda: ship([scan(5)]))
+    linked = db.execute("""select product,raw from public.transactions where raw->>'stockRowId'=%s
+                            and type in ('출고','재고이동') and deleted_at is null""", (target,)).fetchall()
+    assert len(linked) == 3
+    for name, raw in linked:
+        assert name == raw['product'] == product['name']
+        assert raw['productId'] == raw['labelProductId'] == product['id']
+        assert raw['productCode'] == product['productCode']
+        assert raw['weight'] == raw['boxCount'] == 1
+    assert preserved() == before
+    db.execute('set constraints all immediate')
+    print('PASS: unchanged printed barcodes support both transfer directions and shipment under new product')
+
+
+def main():
+    if os.getenv('PGHOST') != '127.0.0.1' or not os.getenv('PGDATABASE', '').lower().endswith(('qa', 'test')):
+        raise SystemExit('A local disposable ERP QA database is required.')
+    with psycopg.connect(host='127.0.0.1', hostaddr='127.0.0.1', dbname=os.environ['PGDATABASE'],
+                         sslmode='disable', connect_timeout=5) as db:
+        with db.transaction(force_rollback=True):
+            db.execute("set local lock_timeout='4s'")
+            db.execute("set local statement_timeout='30s'")
+            migrate = previous['migrate']
+            if not db.execute("select to_regprocedure('public.dbmt_label_weight_merge(text,text,uuid,text,jsonb)')").fetchone()[0]:
+                for name in ['label_merge_box_balance', 'label_weight_merge', 'manual_pda_product_outbound',
+                             'erp_work_material_boxes', 'label_cancel_without_admin', 'work_order_append_materials',
+                             'pda_transfer_note']:
+                    migrate(db, name)
+            if not db.execute("select to_regprocedure('label_stock_private.is_weight_split_posting(public.transactions,text,text)')").fetchone()[0]:
+                migrate(db, 'label_unused_split')
+            migrate(db, 'label_product_change')
+            db.execute("insert into public.app_data(key,payload) values('workOrders','[]') on conflict do nothing")
+            with db.transaction(force_rollback=True):
+                check(db)
+            with db.transaction(force_rollback=True):
+                previous['check'](db)
+            with db.transaction(force_rollback=True):
+                result, _ = module('check-label-stock-split-db.py')['fixture_tests'](db, verify_lot_correction=True)
+                print('PASS:', result)
+            for name in ('check-pda-product-transfer-db.py', 'check-label-weight-merge-db.py'):
+                with db.transaction(force_rollback=True):
+                    module(name)['check'](db)
+    print('ROLLED BACK: local fixtures and migrations')
+
+
+if __name__ == '__main__':
+    main()
