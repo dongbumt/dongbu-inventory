@@ -9,9 +9,9 @@ declare
   actor uuid:=gen_random_uuid();
   role_key uuid:=gen_random_uuid();
   tok text:='qa_ma_'||replace(gen_random_uuid()::text,'-','');
-  src jsonb:='[{"id":"x","source":"expense","store":"qa","item":"qa-item","amount":12500,"date":"2197-02-01","fingerprint":"a","unsafe":false},
+  src jsonb:='[{"id":"x","source":"expense","store":"qa","item":"qa-item","category":"소모품","amount":12500,"date":"2197-02-01","fingerprint":"a","unsafe":false},
                {"id":"y","source":"expense","store":"qa","item":"qa-refund","amount":-300,"date":"2197-02-28","fingerprint":"b","unsafe":false}]';
-  rules jsonb:='[{"id":"x","source":"expense","kind":"delivery","basis":"kg","traderKey":"id:t","productKey":"","note":"qa-secret","fingerprint":"a"}]';
+  rules jsonb:='[{"id":"x","source":"expense","kind":"delivery","basis":"kg","traderKey":"id:t","productKey":"","note":"qa-secret","allocationCategory":"포장재","fingerprint":"a"}]';
   result jsonb;
 begin
   assert exists(select from public.erp_roles r join public.erp_role_permissions p on r.id=p.role_id
@@ -24,13 +24,15 @@ begin
   -- Changed, deleted and ambiguous source entries must not inherit old decisions.
   result:=erp_ledger_private.allocation_rows(src,rules,true);
   assert result#>>'{0,kind}'='delivery' and result#>>'{0,note}'='qa-secret'
+    and result#>>'{0,category}'='소모품' and result#>>'{0,allocationCategory}'='포장재'
     and result#>>'{1,kind}'='review' and result#>>'{1,amount}'='-300';
   result:=erp_ledger_private.allocation_rows(src,rules,false);
   assert jsonb_array_length(result)=2 and result#>>'{0,amount}'='12500' and result#>>'{1,amount}'='-300';
   assert not exists(select from jsonb_array_elements(result) e where e->>'id' not like 'line:%'
-    or e ?| array['store','item','category','note','date','fingerprint']);
+    or e ?| array['store','item','category','allocationCategory','note','date','fingerprint']);
   result:=erp_ledger_private.allocation_rows(jsonb_set(src,'{0,fingerprint}','"c"'),rules,true);
   assert result#>>'{0,stale}'='true' and result#>>'{0,kind}'='review' and result#>>'{0,note}'=''
+    and result#>>'{0,category}'='소모품' and not (result->0 ? 'allocationCategory')
     and result#>>'{0,traderKey}'='' and result#>>'{0,basis}'='sales';
   assert jsonb_array_length(erp_ledger_private.allocation_rows(src-0,rules,true))=1;
   assert erp_ledger_private.allocation_rows(jsonb_set(src,'{0,unsafe}','true'),rules,true)#>>'{0,kind}'='review';
@@ -84,7 +86,7 @@ begin
     where not s ? 'businessPartnerId' or jsonb_typeof(s->'processed') is distinct from 'boolean'
       or s->>'type'<>'출고' or left(s->>'date',7)<>'2026-12');
   assert not exists(select from jsonb_array_elements(report->'expenses') e
-    where e->>'id' not like 'line:%' or e ?| array['date','store','item','note','category','fingerprint']);
+    where e->>'id' not like 'line:%' or e ?| array['date','store','item','note','category','allocationCategory','fingerprint']);
   begin
     perform public.dbmt_erp_save_management_allocation(tok,'2197-02-01','','[]');
     assert false,'missing expense view permission';
@@ -118,6 +120,11 @@ begin
     jsonb_build_array(entry||'{"basis":"bad"}'::jsonb),
     jsonb_build_array(entry||'{"kind":"bad"}'::jsonb),
     jsonb_build_array(entry||'{"productKey":"bad"}'::jsonb),
+    jsonb_build_array(entry||'{"allocationCategory":null}'::jsonb),
+    jsonb_build_array(entry||'{"allocationCategory":123}'::jsonb),
+    jsonb_build_array(entry||'{"allocationCategory":"__keep"}'::jsonb),
+    jsonb_build_array(entry||jsonb_build_object('allocationCategory','bad'||chr(10)||'line')),
+    jsonb_build_array(entry||jsonb_build_object('allocationCategory',repeat('가',41))),
     jsonb_build_array(entry||jsonb_build_object('item',repeat('x',201)))
   ] loop
     begin
@@ -126,8 +133,10 @@ begin
     exception when invalid_parameter_value then null;
     end;
   end loop;
-  report:=public.dbmt_erp_save_management_allocation(tok,m,rev,jsonb_build_array(entry));
+  report:=public.dbmt_erp_save_management_allocation(tok,m,rev,
+    jsonb_build_array(entry||'{"allocationCategory":"  인건비  ","category":"ignored"}'::jsonb));
   assert report->>'revision'<>rev and report#>'{expenses,0}' @> entry
+    and report#>>'{expenses,0,category}'='' and report#>>'{expenses,0,allocationCategory}'='인건비'
     and report#>>'{expenses,0,date}'='2197-02-01';
   assert jsonb_array_length(current_setting('dbmt.erp_write_sessions',true)::jsonb)=1;
   begin
@@ -135,6 +144,15 @@ begin
     assert false,'stale revision';
   exception when serialization_failure then null;
   end;
+  -- A legacy client omits the new field. An explicit blank alone clears it.
+  report:=public.dbmt_erp_save_management_allocation(tok,m,report->>'revision',jsonb_build_array(entry));
+  assert report#>>'{expenses,0,allocationCategory}'='인건비';
+  report:=public.dbmt_erp_save_management_allocation(tok,m,report->>'revision',
+    jsonb_build_array(entry||'{"allocationCategory":"    "}'::jsonb));
+  assert not ((report#>'{expenses,0}') ? 'allocationCategory') and report#>'{expenses,0}' @> entry;
+  report:=public.dbmt_erp_save_management_allocation(tok,m,report->>'revision',
+    jsonb_build_array(entry||jsonb_build_object('allocationCategory',repeat('가',40))));
+  assert public.dbmt_erp_management_allocation(tok,m)#>>'{expenses,0,allocationCategory}'=repeat('가',40);
   perform set_config('dbmt.erp_session_hash','',true);
 end;
 $$;
@@ -150,7 +168,7 @@ declare
 begin
   assert report->>'canEdit'='false' and report#>>'{expenses,0,amount}'='-12500'
     and report#>>'{expenses,0,basis}'='processedKg' and report#>>'{expenses,0,id}'='line:1'
-    and not (report#>'{expenses,0}') ?| array['item','note','store','category','date'];
+    and not (report#>'{expenses,0}') ?| array['item','note','store','category','allocationCategory','date'];
   begin
     perform public.dbmt_erp_save_management_allocation(tok,'2197-02-01',report->>'revision','[]');
     assert false,'missing update permission';
