@@ -23,6 +23,30 @@ async function exercise(page){
   const narrow=await width();
   await page.setViewportSize({width:1920,height:1080});
   assert(await width()>narrow+300,'The entry form should use the available width above 1440px');
+  for(const w of [390,1280,1366,1920]){
+    await page.setViewportSize({width:w,height:900});
+    const layout=await q('.txn-list-filters').evaluate(bar=>{
+      const controls=[...bar.querySelectorAll('input,select,button')].map(el=>el.getBoundingClientRect());
+      return {
+        visible:controls.filter(rect=>rect.width>0).length,
+        lines:new Set(controls.map(rect=>Math.round(rect.top+rect.height/2))).size,
+        scroll:bar.scrollWidth>bar.clientWidth
+      };
+    });
+    assert.deepEqual(layout,{visible:15,lines:1,scroll:w===390},w+'px transaction queries and output');
+    if(w===390)continue;
+    for(const type of ['출고','재고이동','입고']){
+      await q('#t-type').selectOption(type);
+      const card=await q('#txn-entry-card').boundingBox();
+      assert(card.height<200,w+'px '+type+' compact entry');
+      if(type==='입고')continue;
+      const search=await q('#t-stock-search-wrap button').boundingBox();
+      const origin=await q('#t-origin-display').boundingBox();
+      assert(search.x+search.width<=origin.x,w+'px '+type+' stock picker overlaps origin');
+      const location=await q(type==='재고이동'?'#t-move-to':'#t-stock-location').boundingBox();
+      assert(location.x+location.width<=card.x+card.width,w+'px '+type+' location outside card');
+    }
+  }
   await q('#t-search-trader').fill('미조회 검색어');
   await q('#t-note').fill('개별 거래 초안');
   await q('#t-weight').fill('3.5');
@@ -84,6 +108,6 @@ async function exercise(page){
     await loadErp(page);
     await exercise(page);
     assert.deepEqual(errors,[]);
-    console.log('PASS: transaction entry modes, existing controls, draft retention and wide-screen layout');
+    console.log('PASS: compact transaction entry, single-row filters, mode switching and draft retention');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

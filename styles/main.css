@@ -147,17 +147,17 @@
   .btn:disabled{opacity:.5;cursor:not-allowed;pointer-events:none;}
 
   /* 거래내역 입력 방식 */
-  #txn-entry-card{padding-top:0;}
-  .txn-entry-modes{display:flex;flex-wrap:wrap;gap:0 8px;margin:0 -20px 14px;padding:0 20px;border-bottom:1px solid var(--border);}
+  #txn-entry-card{container-type:inline-size;position:relative;padding:0 16px 12px;margin-bottom:12px;}
+  .txn-entry-modes{display:flex;flex-wrap:wrap;gap:0 8px;margin:0 -16px 8px;padding:0 16px;border-bottom:1px solid var(--border);}
   .txn-entry-modes button:not([hidden]){
-    display:flex;align-items:center;justify-content:center;gap:7px;min-height:45px;
-    padding:6px 15px;background:transparent;border:0;border-bottom:3px solid transparent;
+    display:flex;align-items:center;justify-content:center;gap:6px;min-height:38px;
+    padding:4px 11px;background:transparent;border:0;border-bottom:3px solid transparent;
     color:#53657c;font:inherit;font-size:13px;font-weight:600;cursor:pointer;
   }
   .txn-entry-modes button:hover{background:var(--gray-lt);}
   .txn-entry-modes button[aria-pressed="true"]{color:#176197;border-bottom-color:var(--blue);font-weight:700;}
   .txn-entry-modes svg{flex:none;width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
-  .section-header.txn-entry-heading{margin-bottom:10px;font-size:11px;color:#666;}
+  .section-header.txn-entry-heading{margin-bottom:6px;font-size:11px;color:#666;}
   .txn-entry-heading .btn{margin-left:auto;}
   .bulk-transfer-remove{white-space:nowrap;}
   @media(max-width:940px){
@@ -571,10 +571,49 @@
     .sm-usage-layout{flex:1;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(110px,1fr) minmax(170px,1.1fr);gap:12px;}
   }
 
-  /* 입고 품목 검색 */
-  .form-row.txn-inbound-primary-row{grid-template-columns:minmax(150px,180px) minmax(110px,140px) minmax(240px,1fr) minmax(120px,150px);align-items:start;}
-  .txn-inbound-primary-row .form-group.txn-product-managed-active{grid-column:auto;min-width:0;}
-  #t-product-managed-wrap{align-items:flex-end;gap:8px;flex-wrap:wrap;}
+  /* 거래내역 단건 입력 */
+  #txn-single-form .form-row{gap:7px;margin:0;align-items:start;}
+  #txn-single-form .form-group{gap:3px;min-width:0;}
+  #txn-single-form :is(input,select,.btn){height:30px;min-width:0;padding:4px 7px;font-size:12px;}
+  #txn-single-form .btn-row{margin-top:8px;gap:6px;}
+  #txn-single-form .btn-row .btn{padding-inline:12px;}
+  #t-primary-row{grid-template-columns:150px 110px minmax(0,1fr) 150px auto;}
+  #t-primary-row.txn-inbound-primary-row{grid-template-columns:150px 110px minmax(0,1fr) 155px;}
+  #t-stock-location-wrap{width:155px;}
+  #t-move-location-wrap{width:330px;}
+  #txn-single-form .txn-detail-row{display:flex;flex-wrap:wrap;margin-top:7px;}
+  .txn-detail-row>.form-group{flex:1 1 96px;}
+  .txn-detail-row>.t-trader,.txn-detail-row>.form-group:last-child{flex-basis:127px;}
+  .txn-detail-row>.txn-lot-field{flex-basis:152px;}
+  .txn-inbound-primary-row + .txn-detail-row>.txn-lot-field{flex-basis:200px;}
+  .txn-detail-row>.form-group:has(#t-box-count){flex-basis:112px;}
+  .txn-detail-row>.t-proddate{flex:0 0 130px;}
+  #txn-single-form .txn-managed-product-field{min-width:0;}
+  #t-product-managed-wrap{align-items:center;gap:6px;flex-wrap:wrap;}
+  #t-product-managed-wrap .txn-managed-product-field{flex-basis:245px;}
+  #t-product-managed-meta{flex-basis:330px;min-width:0;min-height:30px;gap:4px 8px;padding:3px 7px;}
+  #t-product-managed-meta .txn-managed-product-detail{flex-direction:row;align-items:baseline;justify-content:flex-start;gap:4px;}
+  #t-product-managed-meta strong{flex:none;}
+  #t-product-managed-meta span{font-size:12px;}
+  #txn-single-form :is(#lot-match-area,#t-edit-banner,#t-save-status){margin-top:7px;}
+  @container(min-width:940px){
+    #txn-single-form>.btn-row{position:absolute;right:16px;top:4px;margin:0;}
+    .txn-entry-modes:has([data-txn-mode="single"][aria-pressed="true"]){padding-right:310px;}
+  }
+  @container(max-width:969px){
+    #t-primary-row:not(.txn-inbound-primary-row){grid-template-columns:145px 105px minmax(0,1fr);}
+    #t-primary-row:not(.txn-inbound-primary-row) :is(#t-stock-location-wrap,#t-move-location-wrap){grid-column:2/-1;width:auto;}
+    #txn-single-form .txn-detail-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}
+  }
+  @container(max-width:690px){
+    #t-primary-row,#t-primary-row.txn-inbound-primary-row,#t-primary-row:not(.txn-inbound-primary-row),
+    #txn-single-form .txn-detail-row{grid-template-columns:repeat(2,minmax(0,1fr));}
+    #t-primary-row #t-stock-location-wrap{width:auto;}
+    #t-primary-row #t-product-wrap,#t-primary-row:not(.txn-inbound-primary-row) #t-move-location-wrap,
+    #t-primary-row.txn-inbound-primary-row #t-stock-location-wrap{grid-column:1/-1;}
+    #txn-single-form :is(input,select,.btn){height:32px;}
+    #t-product-managed-meta{grid-template-columns:1fr 1fr;}
+  }
   .txn-managed-product-field{display:flex;flex:0 1 310px;min-width:240px;align-items:center;gap:6px;}
   .txn-managed-product-field.production-picker-field{flex:none;width:100%;min-width:0;}
   /* 생산일보 입력 카드 */
@@ -635,15 +674,26 @@
   .txn-trader-option:hover,.txn-trader-option.active{background:#eef1f4;}
   .txn-trader-option.active{box-shadow:inset 3px 0 #475467;}
   .txn-trader-empty{padding:9px 10px;color:#999;font-size:12px;}
-  .form-row.bulk-in-common-row{display:flex;align-items:flex-start;justify-content:flex-start;flex-wrap:wrap;gap:10px;}
+  /* 입고·출고·재고이동 일괄 입력 */
+  #txn-entry-card > [id^="bulk-"] .form-group{gap:3px;}
+  #txn-entry-card > [id^="bulk-"] .form-row :is(input,select,.btn){height:30px;min-width:0;padding:4px 7px;}
+  #txn-entry-card > [id^="bulk-"] .btn-row{margin-top:6px;gap:6px;}
+  #txn-entry-card > [id^="bulk-"] .btn-row .btn{min-height:30px;padding:4px 10px;}
+  #txn-entry-card .tbl-wrap th{padding:5px 6px;}
+  #txn-entry-card .tbl-wrap td{padding:3px 6px;}
+  #txn-entry-card .tbl-wrap .btn-sm{padding:4px 7px;}
+  #bulk-outbound-body>.form-row,.form-row.bulk-transfer-route{display:flex;gap:8px;flex-wrap:wrap;}
+  #bulk-outbound-body>.form-row>.form-group,.bulk-transfer-route>.form-group{flex:1 1 145px;min-width:0;}
+  .form-row.bulk-in-common-row{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;}
   .bulk-in-common-date{flex:0 0 150px;}
-  .bulk-in-common-product{flex:0 0 350px;min-width:320px;}
+  .bulk-in-common-product{flex:0 1 310px;}
+  .bulk-in-common-product:has(.bulk-in-product-meta.visible){flex-grow:1;}
   .bulk-in-common-trader{flex:0 0 200px;}
   .bulk-in-common-price{flex:0 0 160px;}
   .bulk-in-common-lookup{flex:0 0 auto;}
-  .bulk-in-common-lookup .btn{height:36px;white-space:nowrap;}
+  .bulk-in-common-lookup .btn{white-space:nowrap;}
   .bulk-in-common-product,.bulk-in-common-product-content,.bulk-in-row-product-content{min-width:0;}
-  .bulk-in-common-product-content{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;}
+  .bulk-in-common-product-content{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
   .bulk-in-product-search-shell{position:relative;flex:0 1 280px;min-width:190px;}
   .bulk-in-common-product .bulk-in-product-search-shell{flex-basis:330px;}
   .bulk-in-product-meta{display:none;flex:1 1 340px;min-height:39px;padding:6px 9px;border:1px solid #d0d5dd;border-radius:6px;background:#f8f9fa;color:#344054;line-height:1.2;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px 10px;}
@@ -651,10 +701,10 @@
   .bulk-in-product-detail{display:flex;min-width:0;flex-direction:column;gap:2px;justify-content:center;}
   .bulk-in-product-detail strong{color:#667085;font-size:10px;line-height:1;}
   .bulk-in-product-detail span{min-width:0;font-size:12px;font-weight:800;overflow-wrap:anywhere;}
-  .bulk-in-product-cell{position:relative;padding:6px 8px!important;}
+  .bulk-in-product-cell{position:relative;}
   .tbl-wrap.txn-entry-grid{max-height:none;overflow:visible;}
   .bulk-inbound-table th:first-child{min-width:clamp(220px,100vw - 1080px,540px);}
-  .bulk-in-row-product-content{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+  .bulk-in-row-product-content{display:flex;flex-wrap:wrap;align-items:center;gap:4px;}
   .bulk-in-row-product-content .bulk-in-product-search-shell{flex:0 0 190px;}
   .bulk-in-row-product-search{display:flex;align-items:center;gap:4px;}
   .bulk-in-row-product-search .bulk-in-product{flex:1;min-width:0;}
@@ -665,9 +715,6 @@
     .tbl-wrap.txn-entry-grid{overflow:auto;}
     .txn-entry-grid .bulk-trader-results{max-height:140px;}
     .txn-entry-grid tr:nth-child(n+3) .bulk-trader-results{top:auto;bottom:calc(100% + 3px);max-height:96px;}
-  }
-  @media(min-width:769px) and (max-width:940px){
-    .form-row.txn-inbound-primary-row{grid-template-columns:1fr 1fr;}
   }
   .bulk-trader-search-wrap{min-width:0;}
   .bulk-out-stock-search{display:flex;align-items:center;gap:4px;min-width:210px;}
@@ -979,7 +1026,6 @@
     .trace-preview-summary{grid-template-columns:1fr 1fr;}
     .trace-preview-stat:last-child{grid-column:1/-1;}
     .txn-product-picker{width:100%;height:100%;max-height:100vh;border-radius:0;padding:14px;}
-    .form-row.txn-inbound-primary-row{grid-template-columns:1fr 1fr;}
     .form-group.txn-product-managed-active{grid-column:1 / -1;}
     .txn-managed-product-field{flex:1 1 100%;min-width:0;}
     .txn-managed-product-meta{grid-template-columns:1fr 1fr;}
@@ -1027,6 +1073,43 @@
     .production-board-viewer-actions{width:100%;justify-content:flex-start;}
     .production-board-preview-shell{min-height:260px;padding:5px;}
   }
+  /* 거래 목록: 구분과 거래처를 포함한 조회 조건을 한 줄로 유지한다. */
+  .txn-list-card{padding:12px 16px;}
+  .txn-list-header{container-type:inline-size;display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;margin-bottom:7px;}
+  .txn-list-filters{display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:thin;
+    padding:3px;white-space:nowrap;font-size:12px;color:#666;}
+  .txn-list-filters>:first-child{margin-left:auto;}
+  .txn-list-filters :is(.btn,input,select){height:30px;flex-shrink:0;font-size:inherit;padding:4px 7px;}
+  .txn-list-filters .btn{display:block;transition-property:background-color,border-color;}
+  .txn-list-filters input[type=date]{width:124px;}
+  .txn-list-filters input:not([type=date]){flex:0 1 145px;min-width:104px;}
+  .txn-list-filters select{width:104px;}
+  @container(max-width:1640px){
+    .txn-list-filters{grid-column:1/-1;grid-row:2;gap:4px;}
+    .txn-list-filters :is(.btn,input,select){padding-inline:5px;}
+    .txn-list-filters input[type=date]{width:120px;}
+  }
+  @container(max-width:1390px){
+    .txn-list-filters{gap:3px;font-size:11px;}
+    .txn-list-filters :is(.btn,input,select){padding-inline:4px;}
+    .txn-list-filters input[type=date]{width:110px;}
+    .txn-list-filters select{width:82px;}
+    .txn-list-filters input:not([type=date]){min-width:86px;}
+  }
+  @container(max-width:1210px){
+    .txn-list-filters{gap:2px;}
+    .txn-list-filters label{display:none;}
+    .txn-list-filters .btn{padding-inline:3px;letter-spacing:-.4px;}
+    .txn-list-filters select{width:72px;}
+    .txn-list-filters input:not([type=date]){min-width:80px;}
+  }
+  @container(max-width:1080px){
+    .txn-list-filters .btn span{display:none;}
+    .txn-list-filters input{padding-inline:2px;}
+    .txn-list-filters input[type=date]{width:106px;}
+    .txn-list-filters input:not([type=date]){min-width:73px;}
+  }
+
   /* 생산일보 목록: 조회와 출력은 한 줄에 두고 좁은 화면에서는 이 줄만 스크롤한다. */
   .production-list-header{container-type:inline-size;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin-bottom:10px;}
   .production-list-info{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;
