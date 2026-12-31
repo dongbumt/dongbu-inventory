@@ -25,6 +25,7 @@ async function assets(published){
 const fixture={ok:true,productionId:'fixture-production',stockRowId:'fixture-stock',version:'version1',canSplit:true,reason:'',
   product:'가상 목전지(작업)',row:{product:'가상 목전지(작업)',stockRowId:'fixture-stock',origin:'미국산',lot:'QA-LOT',qty:100,boxCount:5,price:5000,amount:500000},
   labels:Array.from({length:5},(_,i)=>({id:'label'+i,code:'DB2610171200-ABC12'+i,weight:20,pdaState:i===1?'in_stock':null,selectable:true,lockReason:'',printedAt:'2026-10-17T03:0'+(i<2?'0':'1')+':00Z',batchId:i<2?'batchA':'batchB'})),totalWeight:100,boxCount:5};
+fixture.labels.forEach((row,i)=>{row.useSpec=i<2?'제육':'갈비';});
 const entry={id:'fixture-production',date:'2026/10/17',job_no:'1',note:'원본 메모',_labelCompletion:{workOrderId:'fixture-work-order'},
   inputs:[{product:'가상 목전지 원료',qty:100,price:5000}],outputs:[fixture.row]};
 const setup=`
@@ -88,6 +89,9 @@ async function sbRpc(name,body){
     const splitCalls=()=>page.evaluate(()=>rpcCalls.filter(call=>call.name==='dbmt_erp_split_label_stock'));
 
     await reset();await open();
+    assert.deepEqual(await page.locator('.label-split-table th').allTextContents(),['선택','바코드','용도','출력일시','상태','중량']);
+    assert.deepEqual(await page.locator('td.label-split-use-spec').allTextContents(),['제육','제육','갈비','갈비','갈비']);
+    assert.deepEqual(await page.locator('#label-split-batches strong').allTextContents(),['제육','갈비']);
     assert.deepEqual(await page.locator('.label-split-pda-state').allTextContents(),['미사용','재고','미사용','미사용','미사용']);
     assert.equal(await page.locator('#label-split-save').isDisabled(),true);
     assert.equal(await page.locator('#label-split-remaining-weight').innerText(),'100.00 KG');
@@ -122,7 +126,7 @@ async function sbRpc(name,body){
       fixtureData.labels=weights.map((weight,i)=>{
         const pdaState=i===11||i===14?'shipped':i>=17?'split':null;
         const batchId=i<10?'A':i<16?'B':i===16?'C':'D';
-        return {id:'label'+i,code:'QA-BOX-'+i,weight,pdaState,selectable:!pdaState,
+        return {id:'label'+i,code:'QA-BOX-'+i,weight,pdaState,selectable:!pdaState,useSpec:i<10?undefined:i===10?' ':i===16?'':'갈비',
           lockReason:pdaState==='split'?'분할완료':pdaState?'출고':'',batchId,printedAt:'2026-12-29T00:'+({A:'01',B:'08',C:'13',D:'14'})[batchId]+':00Z'};
       });
       Object.assign(fixtureData,{totalWeight:108.22,boxCount:19});
@@ -137,10 +141,14 @@ async function sbRpc(name,body){
       return {labels:fixtureData.labels,shipment:userTransactions[1]};
     });
     await open(19);
+    assert.equal(await page.locator('button[data-batch-id="A"] strong').count(),0);
+    assert.match(await page.locator('button[data-batch-id="B"]').innerText(),/용도 혼합/);
+    for(const i of [0,10,16])assert.equal(await page.locator('td.label-split-use-spec').nth(i).innerText(),'—');
     assert.match(await page.locator('#label-split-context').innerText(),/108.22 KG \/ 19 박스 · 선택 가능 56.22 KG \/ 15 박스/);
     for(const i of [11,14,17,18]){
       assert.ok(await label(i).isDisabled());
       const row=page.locator('tr[data-label-row="label'+i+'"]');
+      assert.equal(await row.locator('.label-split-use-spec').innerText(),'갈비');
       assert.equal(await row.locator('.label-split-pda-state').innerText(),i<17?'출고':'분할완료');
       await row.locator('code').click();assert.equal(await label(i).isChecked(),false);
     }
@@ -286,11 +294,20 @@ async function sbRpc(name,body){
     assert.equal(await page.locator('#label-split-save').isDisabled(),true);assert.equal(await label(0).isDisabled(),true);assert.match(await page.locator('#label-split-message').innerText(),/이미 출고/);
 
     // Saved text is escaped, and long label lists scroll within a responsive dialog with visible actions.
-    await reset();await page.evaluate(()=>{fixtureData.product='<img src=x onerror=alert(1)>';fixtureData.labels=Array.from({length:80},(_,i)=>({...fixtureData.labels[0],id:'long'+i,code:'<script>bad'+i+'</script>',batchId:'batch'+i}));});
+    await reset();await page.evaluate(()=>{
+      fixtureData.product='<img src=x onerror=alert(1)>';
+      fixtureData.labels=Array.from({length:80},(_,i)=>({...fixtureData.labels[0],id:'long'+i,code:'<script>bad'+i+'</script>',
+        useSpec:i===1?'"><img src=x onerror=alert(1)>':i===2?'긴용도'.repeat(13):'제육',batchId:'batch'+i}));
+    });
     await page.evaluate(()=>DBMTLabelStockSplit.open('fixture-production','fixture-stock'));
     assert.equal(await page.locator('#label-split-dialog img,#label-split-dialog script').count(),0);
     for(const [width,height] of [[1453,981],[1280,720],[1024,768],[768,600],[390,844]]){
       await page.setViewportSize({width,height});
+      assert.ok(await page.locator('td.label-split-use-spec').first().isVisible());
+      assert.equal(await page.locator('td.label-split-printed-at').first().isVisible(),width>600);
+      for(const selector of ['.label-split-table-wrap','#label-split-batches']){
+        assert.ok(await page.locator(selector).evaluate(n=>n.scrollWidth<=n.clientWidth+1),selector+' overflows at '+width);
+      }
       const layout=await page.locator('#label-split-dialog').evaluate(n=>({top:n.getBoundingClientRect().top,bottom:n.getBoundingClientRect().bottom,left:n.getBoundingClientRect().left,right:n.getBoundingClientRect().right,scroll:n.scrollWidth>n.clientWidth+1}));
       assert.ok(layout.top>=4&&layout.bottom<=height-4&&layout.left>=0&&layout.right<=width,JSON.stringify({width,height,layout}));assert.equal(layout.scroll,false);
       const button=await page.locator('#label-split-save').boundingBox();assert.ok(button.y>=0&&button.y+button.height<=height);

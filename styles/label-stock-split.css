@@ -14,7 +14,8 @@
 .label-split-toolbar label{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;}
 .label-split-toolbar input,.label-split-table input{width:17px;height:17px;accent-color:#596573;margin:0;cursor:pointer;}
 #label-split-batches{display:flex;gap:5px;flex:1 1 360px;min-width:0;max-width:100%;max-height:72px;overflow:auto;flex-wrap:wrap;align-items:center;}
-#label-split-batches .btn{font-size:11px;padding:4px 7px;}
+#label-split-batches .btn{font-size:11px;padding:4px 7px;max-width:100%;white-space:nowrap;}
+#label-split-batches strong{max-width:9em;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-primary,#283747);}
 #label-split-batches .is-selected{background:#e8ecf0;border-color:#7e8b99;color:#283747;}
 .label-split-table-wrap{min-height:100px;max-height:42dvh;overflow:auto;border:1px solid #dce1e7;border-radius:6px;}
 .label-split-table{width:100%;border-collapse:collapse;font-size:12px;}
@@ -25,6 +26,7 @@
 .label-split-table th:last-child,.label-split-table td:last-child{text-align:right;white-space:nowrap;}
 .label-split-table tr.is-selected{background:#f0f2f5;}
 .label-split-table code{font-size:12px;overflow-wrap:anywhere;}
+.label-split-use-spec{width:22%;font-weight:600;word-break:keep-all;overflow-wrap:anywhere;white-space:normal;}
 .label-split-pda-state{font-size:12px;color:#52616e;white-space:nowrap;}
 .label-split-table .is-locked,.label-split-table .is-locked:hover{background:#f6f7f8;color:#66717c;cursor:default;}
 .label-split-table .is-locked .label-split-pda-state{font-weight:600;color:#364452;}
@@ -49,7 +51,8 @@
   #label-split-batches{flex-basis:100%;max-height:76px;}
   .label-split-footer{padding:12px 14px;flex-wrap:wrap;}
   .label-split-table th,.label-split-table td{padding:8px 6px;}
-  .label-split-table th:nth-child(3),.label-split-table td:nth-child(3){display:none;}
+  .label-split-table .label-split-printed-at{display:none;}
+  .label-split-table th:first-child,.label-split-table td:first-child{width:36px;}
   .label-split-summary{gap:8px;}
   .label-split-summary article{padding:12px 10px;}
   .label-split-summary strong{font-size:18px;}

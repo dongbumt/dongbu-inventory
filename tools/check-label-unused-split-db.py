@@ -25,10 +25,17 @@ def check(conn):
     unused = sorted(set(range(19)) - shipped - retired)
 
     def save_labels(db, pin, order, logs):
+        specs = ['제육', '갈비']
+        db.execute("update public.app_data set payload=jsonb_set(payload,'{-1,useSpecs}',%s) "
+                   "where key='labelProducts' and payload#>>'{-1,id}'=%s", (Jsonb(specs), order['labelProductId']))
         logs[:] = [dict(logs[0], id=f"{order['id']}_L{i:02}", code=f'DB2611101200-QAUN{i:02}',
                         labelWeight=kg, workOrderSnapshot=dict(order, weight=kg), sizeKey='7x10',
                         lot=order['lot'], product=order['product'], printedAt=f'2026-11-10T01:{i // 4:02}:00Z')
                    for i, kg in enumerate(weights)]
+        # Keep one legacy label with no field and mix two choices and explicit blanks on the same LOT.
+        choices = specs + ['']
+        for i, log in enumerate(logs[1:]):
+            log['workOrderSnapshot'].update(useSpec=choices[i % len(choices)], useSpecSelectionVersion=1)
         result = db.execute('select public.dbmt_label_print_save_logs(%s,%s,%s)',
                             (pin, Jsonb(logs), order['id'])).fetchone()[0]
         assert result['ok'], result
@@ -44,6 +51,10 @@ def check(conn):
 
     def get(row=source):
         return rpc('dbmt_erp_get_label_split', token, pid, row)
+
+    def check_specs(snapshot, indices):
+        assert [(r['id'], r['useSpec']) for r in snapshot['labels']] == [
+            (logs[i]['id'], logs[i]['workOrderSnapshot'].get('useSpec', '')) for i in sorted(indices)]
 
     def split(indices, row=source, version=None, request=None):
         return rpc('dbmt_erp_split_label_stock', token, pid, row, [logs[i]['id'] for i in indices],
@@ -117,6 +128,7 @@ def check(conn):
     """, (pid, source) * 4 + (source,)).fetchone()[0]
     snapshot = get()
     assert snapshot['canSplit'], snapshot['reason']
+    check_specs(snapshot, range(len(logs)))
     labels = {l['id']: l for l in snapshot['labels']}
     assert len(labels) == 19
     for i, log in enumerate(logs):
@@ -194,8 +206,12 @@ def check(conn):
     assert split(unused[::-1], version=snapshot['version'], request=request)['alreadySaved']
     reject(lambda: split([0], version=snapshot['version'], request=request))
     reject(lambda: split([1], version=snapshot['version']), '변경')
-    assert not get()['canSplit'] and get(target)['canSplit']
-    assert {r['id'] for r in get()['labels']} == {logs[i]['id'] for i in retired | shipped}
+    remaining, separated = get(), get(target)
+    assert not remaining['canSplit'] and separated['canSplit']
+    assert {r['id'] for r in remaining['labels']} == {logs[i]['id'] for i in retired | shipped}
+    check_specs(remaining, retired | shipped)
+    check_specs(separated, unused)
+    print('PASS: original outer-label use specs and order including missing, blank, locked and regrouped labels')
     check_outputs({source: (52, 4), target: (56.22, 15)})
     assert balance() == (40, 4) and balance(target) == (Decimal('56.22'), 15)
     for i in shipped:
@@ -253,7 +269,12 @@ if __name__ == '__main__':
                              'erp_work_material_boxes', 'label_cancel_without_admin', 'work_order_append_materials',
                              'pda_transfer_note']:
                     migrate(db, name)
-            migrate(db, 'label_unused_split')
+            if not db.execute("select to_regprocedure("
+                              "'label_stock_private.is_weight_split_posting(public.transactions,text,text)')").fetchone()[0]:
+                migrate(db, 'label_unused_split')
+            if 'useSpec' not in db.execute("select pg_get_functiondef("
+                                           "'label_stock_private.snapshot(text,text)'::regprocedure)").fetchone()[0]:
+                migrate(db, 'label_split_use_spec')
             db.execute("insert into public.app_data(key,payload) values('workOrders','[]') on conflict do nothing")
             with db.transaction(force_rollback=True):
                 check(db)
