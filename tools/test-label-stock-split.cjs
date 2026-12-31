@@ -85,6 +85,7 @@ async function sbRpc(name,body){
       await page.evaluate(()=>document.getElementById('saved-production').innerHTML=DBMTLabelStockSplit.buttonHtml(userProdEntries[0],userProdEntries[0].outputs[0]));
     }
     const label=i=>page.locator('input[data-label-id="label'+i+'"]');
+    const purpose=spec=>page.locator('#label-split-purposes button[data-use-spec="'+spec+'"]');
     async function open(count=5){await page.locator('.label-split-open').click();await page.waitForFunction(n=>document.querySelectorAll('#label-split-labels input').length===n,count)}
     const splitCalls=()=>page.evaluate(()=>rpcCalls.filter(call=>call.name==='dbmt_erp_split_label_stock'));
 
@@ -119,6 +120,39 @@ async function sbRpc(name,body){
     assert.equal(saved.productionWritePending,0);assert.ok(saved.rendered&&saved.renderedTransactions&&saved.renderedStock);
     assert.equal((await splitCalls()).length,1);
 
+    // Select across print batches, including a mixed batch and five shipped boxes.
+    await reset();await page.evaluate(()=>{
+      fixtureData.labels=Array.from({length:90},(_,i)=>{
+        const shipped=i<15 && i%3===2, batch=Math.floor(i/6);
+        return {id:'label'+i,code:'DB2612311312-QA'+String(i).padStart(3,'0'),useSpec:i<15?'갈비':'제육',
+          weight:shipped?10:i<15?9.5:i===89?7.36:10,selectable:!shipped,pdaState:shipped?'shipped':null,lockReason:shipped?'출고':'',
+          batchId:'batch'+batch,printedAt:'2026-12-31T04:'+(12+batch)+':00Z'};
+      });
+      Object.assign(fixtureData,{totalWeight:892.36,boxCount:90});
+      Object.assign(fixtureData.row,{qty:892.36,boxCount:90,amount:4461800});
+    });
+    await open(90);
+    const ribs=purpose('갈비'),expectedIds=[0,1,3,4,6,7,9,10,12,13].map(i=>'label'+i);
+    assert.match(await ribs.innerText(),/갈비[\s\S]*10\s*박스/);
+    await ribs.click();
+    assert.equal(await ribs.getAttribute('aria-pressed'),'true');
+    assert.deepEqual(await page.locator('#label-split-labels input:checked').evaluateAll(nodes=>nodes.map(n=>n.dataset.labelId)),expectedIds);
+    assert.equal(await page.locator('#label-split-labels input:disabled').count(),5);
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'10 박스');
+    assert.equal(await page.locator('#label-split-selected-weight').innerText(),'95.00 KG');
+    assert.equal(await page.locator('#label-split-remaining-weight').innerText(),'797.36 KG');
+    await page.screenshot({path:path.join(artifacts,'purpose.png'),fullPage:true,animations:'disabled'});
+    await label(15).check();await ribs.click();
+    assert.equal(await ribs.getAttribute('aria-pressed'),'false');
+    assert.ok(await label(15).isChecked());
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'1 박스');
+    await label(15).uncheck();await label(1).check();
+    assert.equal(await ribs.getAttribute('aria-pressed'),'mixed');
+    await ribs.click();
+    assert.equal((await splitCalls()).length,0);
+    await page.locator('#label-split-save').click();await page.waitForFunction(()=>!document.getElementById('label-split-dialog').open);
+    assert.deepEqual((await splitCalls()).map(call=>call.body.p_label_ids),[expectedIds.sort()]);
+
     // A mixed 19-box report: two shipped and two weight-split originals stay on the source.
     await reset();
     const original=await page.evaluate(()=>{
@@ -141,6 +175,9 @@ async function sbRpc(name,body){
       return {labels:fixtureData.labels,shipment:userTransactions[1]};
     });
     await open(19);
+    await purpose('').click();
+    assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'12 박스');
+    await purpose('').click();
     assert.equal(await page.locator('button[data-batch-id="A"] strong').count(),0);
     assert.match(await page.locator('button[data-batch-id="B"]').innerText(),/용도 혼합/);
     for(const i of [0,10,16])assert.equal(await page.locator('td.label-split-use-spec').nth(i).innerText(),'—');
@@ -156,6 +193,7 @@ async function sbRpc(name,body){
     assert.ok(await batch('D').isDisabled());
     assert.match(await batch('B').innerText(),/4\/6박스 가능/);
     await batch('B').click();
+    assert.equal(await purpose('갈비').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#label-split-selected-weight').innerText(),'24.00 KG');
     assert.ok(await page.locator('#label-split-select-all').evaluate(input=>input.indeterminate));
     await batch('B').click();
@@ -191,9 +229,14 @@ async function sbRpc(name,body){
     assert.deepEqual(await page.locator('.label-split-pda-state').allTextContents(),['합치기완료','사용 이력','작업 투입','출고','미사용']);
     assert.ok(await page.locator('#label-split-select-all').isChecked());
     assert.ok(await batch('batchA').isDisabled());
+    assert.ok(await purpose('제육').isDisabled());
+    assert.match(await purpose('갈비').innerText(),/1박스/);
+    assert.equal(await purpose('갈비').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'1 박스');
     assert.ok(await page.locator('#label-split-save').isEnabled());
     await page.evaluate(()=>{Object.assign(fixtureData.labels[4],{selectable:false,pdaState:'split',lockReason:'분할완료'});return DBMTLabelStockSplit.refresh()});
+    assert.ok(await purpose('갈비').isDisabled());
+    assert.equal(await purpose('갈비').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'0 박스');
     assert.ok(await page.locator('#label-split-select-all').isDisabled());
     assert.ok(await page.locator('#label-split-save').isDisabled());
@@ -201,12 +244,13 @@ async function sbRpc(name,body){
 
     // Before a server update only labels with no PDA package are known to be unused.
     await reset();await page.evaluate(()=>{
-      fixtureData.labels.forEach(row=>{delete row.selectable;delete row.lockReason});
+      fixtureData.labels.forEach(row=>{delete row.selectable;delete row.lockReason;delete row.useSpec});
       fixtureData.labels[2].pdaState='split';
       fixtureData.labels[3].pdaState='shipped';
       fixtureData.labels[4].pdaState='work_input';
     });
     await open();await page.locator('#label-split-select-all').check();
+    assert.ok(await page.locator('#label-split-purposes').isHidden());
     assert.equal(await page.locator('#label-split-labels input:checked').count(),1);
     assert.ok(await label(0).isChecked());
     assert.equal(await page.locator('#label-split-labels input:disabled').count(),4);
@@ -217,6 +261,7 @@ async function sbRpc(name,body){
     await page.evaluate(()=>savePlan.push({error:'QA network disconnected',afterCommit:true}));
     await page.locator('#label-split-save').click();await page.waitForFunction(()=>document.getElementById('label-split-save').textContent.includes('다시 시도'));
     assert.equal(await label(0).isDisabled(),true);assert.equal(await page.locator('#label-split-refresh').isDisabled(),true);
+    assert.ok(await purpose('갈비').isDisabled());
     await page.locator('#label-split-close').click();await page.locator('.label-split-open').click();
     assert.equal(await page.locator('#label-split-selected-weight').innerText(),'40.00 KG');
     assert.equal(await page.evaluate(()=>rpcCalls.filter(call=>call.name==='dbmt_erp_get_label_split').length),1,'Reopen preserves unresolved request instead of loading new selection');
@@ -305,7 +350,7 @@ async function sbRpc(name,body){
       await page.setViewportSize({width,height});
       assert.ok(await page.locator('td.label-split-use-spec').first().isVisible());
       assert.equal(await page.locator('td.label-split-printed-at').first().isVisible(),width>600);
-      for(const selector of ['.label-split-table-wrap','#label-split-batches']){
+      for(const selector of ['.label-split-table-wrap','#label-split-batches','#label-split-purposes']){
         assert.ok(await page.locator(selector).evaluate(n=>n.scrollWidth<=n.clientWidth+1),selector+' overflows at '+width);
       }
       const layout=await page.locator('#label-split-dialog').evaluate(n=>({top:n.getBoundingClientRect().top,bottom:n.getBoundingClientRect().bottom,left:n.getBoundingClientRect().left,right:n.getBoundingClientRect().right,scroll:n.scrollWidth>n.clientWidth+1}));

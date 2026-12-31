@@ -39,17 +39,32 @@
     if(!value || !Number.isFinite(date.getTime()))return String(value||'—');
     return new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);
   }
-  function batches(){
-    const groups=new Map();
+  const batches=new Map(),purposes=new Map();
+  function buildGroups(){
+    batches.clear();purposes.clear();
     labels().forEach(row=>{
       const id=String(row.batchId || row.printedAt || row.id);
-      if(!groups.has(id))groups.set(id,{printedAt:row.printedAt,total:0,ids:[],specs:new Set()});
-      const group=groups.get(id);
-      group.specs.add(row.useSpec);
-      group.total++;
-      if(selectable(row))group.ids.push(row.id);
+      if(!batches.has(id))batches.set(id,{printedAt:row.printedAt,total:0,ids:[],specs:new Set()});
+      if(!purposes.has(row.useSpec))purposes.set(row.useSpec,{total:0,ids:[]});
+      const batch=batches.get(id),purpose=purposes.get(row.useSpec);
+      batch.specs.add(row.useSpec);
+      batch.total++;purpose.total++;
+      if(selectable(row)){
+        batch.ids.push(row.id);
+        purpose.ids.push(row.id);
+      }
     });
-    return groups;
+  }
+  function groupIds(button){
+    const {batchId,useSpec}=button.dataset;
+    return (batchId===undefined?purposes.get(useSpec):batches.get(batchId)).ids;
+  }
+  function toggleGroup(event){
+    const button=event.target.closest('button');
+    if(!button || button.disabled)return;
+    const ids=groupIds(button),all=ids.every(id=>state.selected.has(id));
+    ids.forEach(id=>all?state.selected.delete(id):state.selected.add(id));
+    state.attempt=null;syncControls();
   }
   function syncControls(){
     const rows=labels(),count=state.selected.size;
@@ -64,11 +79,12 @@
     el('select-all').disabled=locked || !available.size;
     el('select-all').checked=Boolean(available.size && count===available.size);
     el('select-all').indeterminate=count>0 && count<available.size;
-    const groups=batches();
-    el('batches').querySelectorAll('button').forEach(button=>{
-      const ids=groups.get(button.dataset.batchId).ids;
+    el('dialog').querySelectorAll('.label-split-groups button').forEach(button=>{
+      const ids=groupIds(button);
+      const all=ids.length>0 && ids.every(id=>state.selected.has(id));
       button.disabled=locked || !ids.length;
-      button.classList.toggle('is-selected',ids.length>0 && ids.every(id=>state.selected.has(id)));
+      button.classList.toggle('is-selected',all);
+      button.setAttribute('aria-pressed',all?'true':ids.some(id=>state.selected.has(id))?'mixed':'false');
     });
     const chosen=[],remaining=[];
     for(const row of rows){
@@ -106,7 +122,14 @@
     const eligible=labels().filter(selectable);
     if(state.data?.canSplit && eligible.length<labels().length)el('context').textContent+=` · 선택 가능 ${kg(sum(eligible))} / ${eligible.length} 박스`;
     el('labels').innerHTML=labels().length?labels().map(labelHtml).join(''):`<tr><td colspan="6" class="label-split-empty">${state.loading?'출력 라벨을 불러오는 중입니다.':'분할할 수 있는 라벨이 없습니다.'}</td></tr>`;
-    el('batches').innerHTML=[...batches()].map(([id,{printedAt,total,ids,specs}])=>{
+    buildGroups();
+    const showPurposes=labels().some(label=>label.useSpec);
+    el('purpose-toolbar').hidden=!showPurposes;
+    el('purposes').innerHTML=showPurposes?[...purposes].map(([spec,{ids,total}])=>{
+      const name=esc(spec || '용도 미지정');
+      return `<button type="button" class="btn btn-secondary btn-sm" data-use-spec="${esc(spec)}" title="${name} 전체 ${total}박스 중 분할 가능한 ${ids.length}박스 선택 또는 해제"><strong>${name}</strong> ${ids.length}박스</button>`;
+    }).join(''):'';
+    el('batches').innerHTML=[...batches].map(([id,{printedAt,total,ids,specs}])=>{
       const text=ids.length===total || !state.data.canSplit?`${total}박스`:`${ids.length}/${total}박스 가능`;
       const spec=specs.size>1?'용도 혼합':[...specs][0];
       const prefix=spec?`<strong title="${esc(spec)}">${esc(spec)}</strong>`:'';
@@ -141,7 +164,7 @@
       if(!data?.ok)throw new Error(data?.message||'분할할 라벨을 불러오지 못했습니다.');
       if(String(data.productionId)!==state.productionId || String(data.stockRowId)!==state.stockRowId || !Array.isArray(data.labels))throw new Error('생산품 라벨 정보가 일치하지 않습니다. 다시 불러오세요.');
       const seen=new Set();
-      data.labels=data.labels.map(row=>({...row,id:String(row.id??''),useSpec:String(row.useSpec??'').trim()}));
+      data.labels=data.labels.map(row=>({...row,id:String(row.id??''),useSpec:String(row.useSpec??'').replace(/\r\n?/g,'\n').trim()}));
       for(const row of data.labels){
         if(!row.id || seen.has(row.id) || !Number.isFinite(Number(row.weight)) || !(Number(row.weight)>0))throw new Error('라벨 중량 또는 연결 정보를 확인할 수 없습니다.');
         seen.add(row.id);
@@ -228,12 +251,19 @@
     }
   }
   const dialog=document.createElement('dialog');dialog.id='label-split-dialog';dialog.setAttribute('aria-labelledby','label-split-title');
-  dialog.innerHTML=`<div class="label-split-layout"><header class="label-split-header"><div class="label-split-header-row"><h2 id="label-split-title">출력 라벨로 생산품 분할</h2><button type="button" class="btn btn-secondary btn-sm" id="label-split-dismiss" aria-label="라벨 분할 닫기">×</button></div><p id="label-split-product"></p><p id="label-split-context"></p></header><section class="label-split-workspace"><div class="label-split-toolbar"><label><input type="checkbox" id="label-split-select-all">미사용 전체 선택</label><span>출력 묶음 선택</span><div id="label-split-batches"></div></div><div class="label-split-table-wrap"><table class="label-split-table"><thead><tr><th>선택</th><th>바코드</th><th class="label-split-use-spec" title="출력 당시 외포장 용도 및 스펙">용도</th><th class="label-split-printed-at">출력일시</th><th>상태</th><th>중량</th></tr></thead><tbody id="label-split-labels"></tbody></table></div><div class="label-split-summary" aria-live="polite"><article><h3>분리할 생산품</h3><strong id="label-split-selected-weight">0.00 KG</strong><span id="label-split-selected-boxes">0 박스</span></article><article><h3>남는 생산품</h3><strong id="label-split-remaining-weight">0.00 KG</strong><span id="label-split-remaining-boxes">0 박스</span></article></div><p id="label-split-hint"></p><p id="label-split-message" role="status" aria-live="polite"></p></section><footer class="label-split-footer"><button type="button" class="btn btn-secondary" id="label-split-refresh">최신 라벨 불러오기</button><button type="button" class="btn btn-secondary" id="label-split-close">닫기</button><button type="button" class="btn btn-primary" id="label-split-save">분할 저장</button></footer></div>`;
+  dialog.innerHTML=`<div class="label-split-layout"><header class="label-split-header"><div class="label-split-header-row"><h2 id="label-split-title">출력 라벨로 생산품 분할</h2><button type="button" class="btn btn-secondary btn-sm" id="label-split-dismiss" aria-label="라벨 분할 닫기">×</button></div><p id="label-split-product"></p><p id="label-split-context"></p></header><section class="label-split-workspace">
+    <div class="label-split-toolbar" id="label-split-purpose-toolbar" hidden>
+      <span id="label-split-purpose-heading">용도별 선택</span>
+      <div class="label-split-groups" id="label-split-purposes" role="group" aria-labelledby="label-split-purpose-heading"></div>
+    </div>
+    <div class="label-split-toolbar"><label><input type="checkbox" id="label-split-select-all">미사용 전체 선택</label><span>출력 묶음 선택</span><div class="label-split-groups" id="label-split-batches"></div></div>
+    <div class="label-split-table-wrap"><table class="label-split-table"><thead><tr><th>선택</th><th>바코드</th><th class="label-split-use-spec" title="출력 당시 외포장 용도 및 스펙">용도</th><th class="label-split-printed-at">출력일시</th><th>상태</th><th>중량</th></tr></thead><tbody id="label-split-labels"></tbody></table></div><div class="label-split-summary" aria-live="polite"><article><h3>분리할 생산품</h3><strong id="label-split-selected-weight">0.00 KG</strong><span id="label-split-selected-boxes">0 박스</span></article><article><h3>남는 생산품</h3><strong id="label-split-remaining-weight">0.00 KG</strong><span id="label-split-remaining-boxes">0 박스</span></article></div><p id="label-split-hint"></p><p id="label-split-message" role="status" aria-live="polite"></p></section><footer class="label-split-footer"><button type="button" class="btn btn-secondary" id="label-split-refresh">최신 라벨 불러오기</button><button type="button" class="btn btn-secondary" id="label-split-close">닫기</button><button type="button" class="btn btn-primary" id="label-split-save">분할 저장</button></footer></div>`;
   document.body.append(dialog);
   el('labels').addEventListener('change',event=>{const input=event.target.closest('input[data-label-id]');if(!input || input.disabled)return;input.checked?state.selected.add(input.dataset.labelId):state.selected.delete(input.dataset.labelId);state.attempt=null;syncControls();});
   el('labels').addEventListener('click',event=>{if(event.target.closest('input'))return;const input=event.target.closest('tr')?.querySelector('input');if(input && !input.disabled){input.click();}});
   el('select-all').addEventListener('change',event=>{if(event.target.disabled)return;state.selected=event.target.checked?new Set(labels().filter(selectable).map(row=>row.id)):new Set();state.attempt=null;syncControls();});
-  el('batches').addEventListener('click',event=>{const button=event.target.closest('button[data-batch-id]');if(!button || button.disabled)return;const ids=batches().get(button.dataset.batchId).ids,all=ids.every(id=>state.selected.has(id));ids.forEach(id=>all?state.selected.delete(id):state.selected.add(id));state.attempt=null;syncControls();});
+  el('purposes').addEventListener('click',toggleGroup);
+  el('batches').addEventListener('click',toggleGroup);
   el('save').addEventListener('click',save);el('refresh').addEventListener('click',refresh);el('close').addEventListener('click',()=>close());el('dismiss').addEventListener('click',()=>close());
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   document.addEventListener('click',event=>{const button=event.target.closest('.label-split-open');if(button && !button.disabled)open(button.dataset.productionId,button.dataset.stockRowId);});
