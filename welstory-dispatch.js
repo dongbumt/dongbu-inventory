@@ -43,7 +43,7 @@
   const status=(s,problem=false)=>{field('status').textContent=s;field('status').classList.toggle('wsr-error',problem);};
   function mount(){
     if(!host()||field('date')) return;
-    host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><div class="wsr-tools" role="group" aria-label="출고일 빠른 선택"><button class="btn btn-sm" data-wsr-offset="0" type="button" aria-pressed="false">당일</button><button class="btn btn-sm" data-wsr-offset="1" type="button" aria-pressed="false">+1일</button><button class="btn btn-sm" data-wsr-offset="2" type="button" aria-pressed="false">+2일</button><button class="btn btn-sm" data-wsr-offset="3" type="button" aria-pressed="false">+3일</button></div><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
+    host().innerHTML='<section class="card wsr-card"><div class="card-title"><div class="ct-bar"></div>출고요청서</div><div class="wsr-tools"><label>출고일 <input type="date" data-wsr="date"></label><div class="wsr-tools" role="group" aria-label="출고일 빠른 선택"><button class="btn btn-sm" data-wsr-offset="0" type="button" aria-pressed="false">당일</button><button class="btn btn-sm" data-wsr-offset="1" type="button" aria-pressed="false">+1일</button><button class="btn btn-sm" data-wsr-offset="2" type="button" aria-pressed="false">+2일</button><button class="btn btn-sm" data-wsr-offset="3" type="button" aria-pressed="false">+3일</button></div><button class="btn btn-sm" data-wsr="refresh" type="button">새로고침</button><span data-wsr="time"></span><button class="btn btn-primary btn-sm" data-wsr="excel" type="button" disabled>엑셀 다운로드</button><button class="btn btn-sm" data-wsr="print" type="button" disabled>인쇄 미리보기</button></div><p data-wsr="status" role="status"></p><div class="wsr-total" data-wsr="total"></div><section class="wsr-delta" data-wsr="delta" hidden><h3>직전 갱신 대비 추가</h3><ul data-wsr="added"></ul></section><section class="wsr-delta" data-wsr="morning" hidden><h3>기존 오전 발주 변경 이력</h3><p class="wsr-note" data-wsr="coverage"></p><div data-wsr="events"></div></section><section class="wsr-delta" data-wsr="history" hidden><h3>발주 변경 이력 (추가·변경·취소)</h3><p class="wsr-note">실제 발주 입력 시각이 아닌 정기 조회 확인 시각입니다. 변경된 회차만 표시합니다.</p><div data-wsr="history-events"></div></section><h3>최신 출고 내역</h3><div class="wsr-table"><table aria-label="최신 출고 내역"><thead><tr>'+tableCols.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody data-wsr="body"></tbody></table></div><p class="wsr-note">센터 입고용 포장 준비 내역입니다. 직송은 제외하며 재고나 출고를 확정하지 않습니다.</p></section>';
     field('body').closest('section').insertAdjacentHTML('beforeend',`
       <dialog class="ws-card wc-dialog" data-wsr="lots" aria-labelledby="wsr-lots-title">
         <div class="section-header"><div class="card-title" id="wsr-lots-title">이력번호별 현재고</div>
@@ -80,8 +80,8 @@
   function clearView(){
     state.snapshot=null;state.stock=null;
     if(field('lots')?.open)field('lots').close();
-    for(const k of ['body','added','time','total','coverage','events','lot-name','lot-codes','lot-details'])field(k)?.replaceChildren();
-    for(const k of ['delta','morning'])if(field(k))field(k).hidden=true;
+    for(const k of ['body','added','time','total','coverage','events','history-events','lot-name','lot-codes','lot-details'])field(k)?.replaceChildren();
+    for(const k of ['delta','morning','history'])if(field(k))field(k).hidden=true;
     for(const k of ['excel','print'])if(field(k))field(k).disabled=true;
   }
   function applyPermissions(){
@@ -179,8 +179,9 @@
     fillStock(field('body'),summary,data);
     field('print').disabled=false;
   }
-  function renderMorning(m){
-    const rounds=m?.rounds||[], events=m?.events||[], byName=new Map(), bySlot=new Map();
+  function renderMorning(m,cutoff){
+    const prior=e=>!cutoff||new Date(e.checkedAt).getTime()<new Date(cutoff).getTime();
+    const rounds=(m?.rounds||[]).filter(prior), events=(m?.events||[]).filter(prior), byName=new Map(), bySlot=new Map();
     const first=rounds[0], last=rounds.at(-1);
     field('coverage').textContent=first
       ? (first.slot===0?'07:00 기준 ('+checkTime.format(new Date(first.checkedAt))+' 확인)':'07:00 기준 없음 · '+slotTime(first.slot)+'부터 확인')
@@ -222,32 +223,75 @@
     field('morning').hidden=shown===0;
     return byName;
   }
+  function historyBadge(at,label){
+    const tag=document.createElement('span');
+    tag.className='wsr-tag';
+    const minute=Math.floor(new Date(at).getTime()/60000);
+    tag.style.backgroundColor='hsl('+((minute*137%360+360)%360)+' 78% 84%)';
+    tag.style.color='#152334';
+    tag.textContent=timestamp.format(new Date(at))+' '+label;
+    return tag;
+  }
+  function renderHistory(rounds){
+    const byName=new Map(),list=document.createDocumentFragment();
+    for(const round of [...rounds].reverse()){
+      if(!round.events?.length)continue;
+      const group=document.createElement('details'),heading=document.createElement('summary');
+      group.open=true;
+      heading.append(historyBadge(round.checkedAt,'조회'),' · 변경 '+round.events.length+'건');
+      group.append(heading);
+      const ul=document.createElement('ul');
+      for(const e of round.events){
+        const li=document.createElement('li'),unit=units[e.unit]||e.unit;
+        const qty=e.kind==='added'?'+'+number(e.after)+' '+unit:
+          e.kind==='removed'?number(e.before)+' '+unit+' → 0':
+          number(e.before)+' → '+number(e.after)+' '+unit;
+        const weight=e.beforeBoxKg!==e.afterBoxKg&&e.kind==='changed'?' · 박스당 '+kg(e.beforeBoxKg)+' → '+kg(e.afterBoxKg):'';
+        li.append(historyBadge(round.checkedAt,kinds[e.kind]||'변경'),' '+e.center+' · '+e.store+' / '+e.name+' '+qty+weight);
+        ul.append(li);
+        const k=e.name+'|'+e.unit,marks=byName.get(k)||{};
+        if(!marks[e.kind])marks[e.kind]=round.checkedAt;
+        byName.set(k,marks);
+      }
+      group.append(ul);list.append(group);
+    }
+    field('history-events').replaceChildren(list);
+    field('history').hidden=!rounds.some(r=>r.events?.length);
+    return byName;
+  }
   function render(s){
     state.stock=null;
     field('time').textContent='최종 확인 '+timestamp.format(new Date(s.checkedAt))+(s.baselineAt?' · 새 비교 기준 '+timestamp.format(new Date(s.baselineAt)):'');
     field('total').textContent='총중량 '+kg(s.totalKg);
-    const marks=renderMorning(s.morning);
+    const history=Array.isArray(s.changeHistory)?s.changeHistory.filter(r=>r.events?.length).sort((a,b)=>new Date(a.checkedAt)-new Date(b.checkedAt)):[];
+    const marks=renderMorning(s.morning,history[0]?.checkedAt);
+    const exactMarks=renderHistory(history);
     const tracked=Boolean(s.morning?.rounds?.length);
-    const changes=tracked?[]:(s.additions||[]), names=new Set(changes.map(x=>x.name+'|'+x.unit));
+    const lastMorning=s.morning?.rounds?.at(-1)?.checkedAt;
+    // Old payloads keep their recent delta visible if it occurred after the morning coverage.
+    const changes=history.length||lastMorning&&new Date(s.observedAt)<=new Date(lastMorning)?[]:(s.additions||[]);
+    const names=new Set(changes.map(x=>x.name+'|'+x.unit));
     const body=field('body');
     body.replaceChildren();
     for(const value of s.summary||[]){
       const td=addRow(body,value);
       const m=marks.get(value.name+'|'+value.unit);
       if(m)for(const k of ['added','changed'])if(m[k]!=null)td.append(' ',badge(m[k],kinds[k]));
+      const exact=exactMarks.get(value.name+'|'+value.unit);
+      if(exact)for(const k of ['added','changed','removed'])if(exact[k])td.append(' ',historyBadge(exact[k],kinds[k]));
       if(names.has(value.name+'|'+value.unit)){
-        const tag=document.createElement('span');tag.className='wsr-tag';tag.textContent='추가';td.append(' ',tag);
+        td.append(' ',historyBadge(s.observedAt,'추가'));
       }
     }
     const delta=document.createDocumentFragment();
     for(const x of changes){
       const item=document.createElement('li');
-      item.textContent=x.center+' · '+x.store+' / '+x.name+' +'+number(x.qty)+' '+(units[x.unit]||x.unit)+(x.unit!=='KG'&&x.kg!=null?' (+'+kg(x.kg)+')':'');
+      item.append(historyBadge(s.observedAt,'추가'),' '+x.center+' · '+x.store+' / '+x.name+' +'+number(x.qty)+' '+(units[x.unit]||x.unit)+(x.unit!=='KG'&&x.kg!=null?' (+'+kg(x.kg)+')':''));
       delta.append(item);
     }
     field('added').replaceChildren(delta);field('delta').hidden=!changes.length;
     field('excel').disabled=!s.hasExcel;field('print').disabled=true;
-    status((s.summary||[]).length?(tracked||changes.length?'':'직전 갱신 대비 추가된 품목이 없습니다.'):'출고 예정 발주가 없습니다.');
+    status((s.summary||[]).length?(tracked||history.length||changes.length?'':'직전 갱신 대비 추가된 품목이 없습니다.'):'출고 예정 발주가 없습니다.');
   }
   function load(){
     applyPermissions();if(!allowed()||!field('date'))return;
