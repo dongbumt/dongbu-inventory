@@ -1027,6 +1027,39 @@
     .production-board-viewer-actions{width:100%;justify-content:flex-start;}
     .production-board-preview-shell{min-height:260px;padding:5px;}
   }
+  /* 생산일보 목록: 조회와 출력은 한 줄에 두고 좁은 화면에서는 이 줄만 스크롤한다. */
+  .production-list-header{container-type:inline-size;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin-bottom:10px;}
+  .production-list-info{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;
+    padding:8px 12px;background:#f8f9fa;border-radius:6px;border-left:3px solid var(--orange);font-size:11px;color:#888;overflow-wrap:anywhere;}
+  .production-list-filters{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:thin;
+    padding:3px;white-space:nowrap;font-size:12px;color:#666;}
+  .production-list-filters>:first-child{margin-left:auto;}
+  .production-list-filters :is(.btn,input){height:30px;flex-shrink:0;font-size:inherit;padding:4px 8px;}
+  .production-list-filters .btn{transition-property:background-color,border-color;}
+  .production-list-filters input[type=date]{width:128px;}
+  .production-list-filters input:not([type=date]){flex:0 1 160px;min-width:112px;}
+  @container(max-width:1460px){
+    .production-list-filters{gap:4px;}
+    .production-list-filters :is(.btn,input){padding-inline:5px;}
+    .production-list-filters input[type=date]{width:120px;}
+  }
+  @container(max-width:1340px){
+    .production-list-filters{grid-column:1/-1;grid-row:2;}
+    .production-list-info{grid-column:2;}
+  }
+  @container (1000px <= width <= 1190px){
+    .production-list-filters{gap:3px;font-size:11px;}
+    .production-list-filters :is(.btn,input){padding-inline:4px;}
+    .production-list-filters input[type=date]{width:110px;}
+    .production-list-filters input:not([type=date]){min-width:92px;}
+  }
+  @container (1000px <= width <= 1050px){
+    .production-list-filters{gap:2px;}
+    .production-list-filters .btn{padding-inline:3px;letter-spacing:-.4px;}
+  }
+  @container(max-width:680px){
+    .production-list-header .card-title,.production-list-info{grid-column:1/-1;}
+  }
   #prod-list-table {min-width:1000px}
   #prod-list-table th,#prod-list-table td {padding-inline:4px}
   #prod-list-table td {overflow-wrap:anywhere}

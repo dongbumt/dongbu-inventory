@@ -79,11 +79,20 @@ const functions=[
       // The fixture has no app header or workspace tabs. Reserve their 100px.
       const first=await q('#prod-body tr').first().boundingBox();
       assert(first && first.y+first.height<=page.viewportSize().height-100,'First production row must fit below the editor');
-      for(const width of [900,390]){
+      // This fixture omits the sidebar, so 1124px gives the same space as the 1280px ERP.
+      for(const width of [1440,1124,900,390]){
         await page.setViewportSize({width,height:844});
         const card=q('#p-production .card').first();
         assert(await card.evaluate(el=>el.scrollWidth<=el.clientWidth),'Keep scrolling inside the sheet at '+width);
         assert(await card.getByRole('button',{name:'투입 품목 1 삭제'}).isVisible());
+        const filters=q('#p-production .production-list-filters');
+        const boxes=await filters.locator('input,button').evaluateAll(controls=>controls.map(el=>el.getBoundingClientRect().toJSON()));
+        assert.equal(boxes.length,13);
+        assert(boxes.every((box,i)=>box.width>0 && box.top===boxes[0].top && (!i || box.left>=boxes[i-1].right)),
+          'Date, keyword and output controls must share one row at '+width);
+        if(width>=1124)assert(await filters.evaluate(el=>el.scrollWidth<=el.clientWidth),'Desktop filters must all fit');
+        else assert(await filters.evaluate(el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).overflowX==='auto'),
+          'Narrow screens must allow scrolling to CSV export');
       }
       await page.setViewportSize({width:1366,height:768});
     }
