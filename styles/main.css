@@ -577,14 +577,47 @@
   #t-product-managed-wrap{align-items:flex-end;gap:8px;flex-wrap:wrap;}
   .txn-managed-product-field{display:flex;flex:0 1 310px;min-width:240px;align-items:center;gap:6px;}
   .txn-managed-product-field.production-picker-field{flex:none;width:100%;min-width:0;}
-  .production-entry-row{display:grid;gap:8px;margin-bottom:8px;align-items:end;}
-  .production-input-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,1.4fr) auto;}
-  .production-output-row{grid-template-columns:minmax(0,2fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,1.1fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,1.4fr) auto;margin-bottom:10px;padding-bottom:8px;border-bottom:1px dashed #edf0f2;}
-  .production-entry-row>.form-group,.production-entry-row input{min-width:0;}
-  @media(max-width:900px){
-    .production-entry-row{grid-template-columns:repeat(2,minmax(0,1fr));}
-    .production-entry-row>.form-group:first-child,.production-entry-row>.production-entry-note{grid-column:1 / -1;}
-    .production-entry-row>.btn{justify-self:end;grid-column:2;}
+  /* 생산일보 입력 카드 */
+  .production-editor{padding:12px 16px;margin-bottom:12px;}
+  .production-editor-header{grid-template-columns:auto 190px 122px minmax(0,1fr) 148px;align-items:center;gap:16px;}
+  .production-editor-header .card-title{margin:0;}
+  .production-editor .form-group{min-width:0;gap:3px;}
+  .production-editor :is(input,select,.btn){height:30px;min-width:0;padding-block:4px;}
+  .production-editor :is(input,select){padding-inline:7px;}
+  .production-editor .production-picker-field .btn{padding-inline:9px;font-size:12px;}
+  .production-editor-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+  .production-editor-footer .btn-row{margin:0;}
+  #prod-label-notice{margin-bottom:8px;padding:7px 10px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;color:#444;font-size:12px;line-height:1.5;}
+  /* 두 행의 이력번호와 수량을 맞추기 위해 투입 품목명은 포장단위와 원산지 두 칸을 쓴다. */
+  .production-entry-row{display:grid;gap:6px;margin-bottom:8px;align-items:end;
+    grid-template-columns:minmax(0,2fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,1.1fr) minmax(64px,.6fr) repeat(2,minmax(64px,.7fr)) minmax(0,1.4fr) auto;}
+  .production-input-name{grid-column:span 2;}
+  .production-entry-row>.btn{width:30px;justify-content:center;padding-inline:0;}
+  @media(min-width:1101px){
+    .production-editor-header .form-group{flex-direction:row;align-items:center;gap:6px;}
+    .production-editor-header label{white-space:nowrap;}
+  }
+  @media(max-width:1100px){
+    .production-editor-header{grid-template-columns:auto 145px 72px minmax(0,1fr) 96px;gap:8px;}
+  }
+  @media(max-width:1000px){
+    .production-editor{padding:12px;}
+    .production-editor-header{grid-template-columns:145px 72px minmax(0,1fr) 96px;}
+    .production-editor-header .card-title{grid-column:1/-1;}
+    .production-editor :is(input,select,.btn){height:36px;}
+    .production-entry-row{grid-template-columns:repeat(5,minmax(0,1fr)) 36px;}
+    .production-entry-row>.form-group:first-child{grid-column:span 2;}
+    .production-input-name{grid-column:auto;}
+    .production-input-row>.production-entry-note{grid-column:3/-1;}
+    .production-output-row>.production-entry-note{grid-column:4/-1;}
+    #p-production:not(.dbmt-sheet-mode) .production-entry-row>.btn{justify-self:end;grid-area:1 / -2;width:36px;}
+  }
+  @media(max-width:560px){
+    .production-editor-header{grid-template-columns:minmax(0,1fr) 96px;}
+    .production-entry-row{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.3fr);}
+    .production-input-name{grid-column:span 2;}
+    #p-production:not(.dbmt-sheet-mode) .production-entry-row>.form-group:first-child{grid-area:1 / 1 / 2 / -1;margin-right:42px;}
+    .production-entry-row>.production-entry-note{grid-column:1/-1;}
   }
   .txn-managed-product-field input{flex:1;min-width:0;}
   .txn-managed-product-field .btn{flex:0 0 auto;white-space:nowrap;padding-left:12px;padding-right:12px;}

@@ -59,7 +59,7 @@
   white-space:nowrap;
 }
 #p-production.dbmt-sheet-mode .production-entry-row:first-child>.form-group:first-child label {font-size:0!important}
-#p-production.dbmt-sheet-mode .production-input-row>.form-group:first-child label::before {content:"재고 품목 선택";font-size:11px}
+#p-production.dbmt-sheet-mode .production-input-row>.form-group:first-child label::before {content:"투입 품목 (재고 선택)";font-size:11px}
 #p-production.dbmt-sheet-mode .production-output-row>.form-group:first-child label::before {content:"생산 품목";font-size:11px}
 #p-production.dbmt-sheet-mode .production-entry-row:not(:first-child) label,
 #p-workorders.dbmt-sheet-mode #wo-editor .wo-source-row:not(:first-child):not([data-blend-role]):not([data-carry-locked]) label {
@@ -90,7 +90,7 @@
   white-space:normal;
 }
 #p-production.dbmt-sheet-mode .sheet-prod-totals {
-  padding:8px 12px;
+  padding:5px 10px;
   font-weight:600;
   font-size:13px;
   font-variant-numeric:tabular-nums;

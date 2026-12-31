@@ -21,7 +21,7 @@ const functions=[
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
-    const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
+    const page=await browser.newPage({viewport:{width:1366,height:768}}),errors=[];
     page.setDefaultTimeout(4000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/*',route=>route.abort());
@@ -75,10 +75,24 @@ const functions=[
       },value);
     };
     const active=()=>page.evaluate(()=>document.activeElement.id);
+    async function checkProductionLayout(){
+      // The fixture has no app header or workspace tabs. Reserve their 100px.
+      const first=await q('#prod-body tr').first().boundingBox();
+      assert(first && first.y+first.height<=page.viewportSize().height-100,'First production row must fit below the editor');
+      for(const width of [900,390]){
+        await page.setViewportSize({width,height:844});
+        const card=q('#p-production .card').first();
+        assert(await card.evaluate(el=>el.scrollWidth<=el.clientWidth),'Keep scrolling inside the sheet at '+width);
+        assert(await card.getByRole('button',{name:'투입 품목 1 삭제'}).isVisible());
+      }
+      await page.setViewportSize({width:1366,height:768});
+    }
     const qty=q('#prod-in-qty-1');
+    await checkProductionLayout();
     await qty.fill('8');
     assert.equal(await q('.sheet-prod-totals').count(),0);
     await toggle('production','excel');
+    await checkProductionLayout();
     assert.equal(await qty.inputValue(),'8');
     await page.evaluate(()=>addProdInputRow());
     await paste(q('#prod-in-box-count-1'),'0\t8\t7,000\r\n\t12\t6100');

@@ -199,7 +199,7 @@ async function checkMobile(browser){
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin==='http://mobile.test'){
-      const name=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1),allowed=['mobile-admin.html','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css',
+      const name=url.pathname==='/'?'mobile-admin.html':url.pathname.slice(1),allowed=['mobile-admin.html','mobile-admin-loader.js','stock-locations.js','stock-ledger.js','pda-transaction-summary.js','work-order-stock-groups.js','stock-receipt-view.js','sync-activity.js','mobile-production.js','styles/mobile-production.css',
         'vendor/gs1-parser/BarcodeParser.min.js','receipt-expiry.js','ledger-model.js','welstory-model.js','mobile-welstory.js'];
       if(!allowed.includes(name))throw Error('Unexpected asset: '+name);
       return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(path.join(root,name),'utf8')});
@@ -207,7 +207,10 @@ async function checkMobile(browser){
     const headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'POST,OPTIONS'};
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers,body:''});
     const name=url.pathname.split('/').at(-1);
-    const result=name==='dbmt_mobile_admin_snapshot'?{account:{displayName:'QA'},serverTime:'2026-10-20T03:00:00Z',transactions:[...receipts,...postings(entry)],prod:[entry],appData:{}}:
+    const section=name==='dbmt_mobile_admin_section'?req.postDataJSON().p_section:null;
+    const result=section==='session'?{account:{id:'qa',displayName:'QA'},serverTime:'2026-10-20T03:00:00Z',expiresAt:'2027-01-20T03:00:00Z'}:
+      section==='transactions'?{section,rows:[...receipts,...postings(entry)],revision:'test',next:null}:
+      section==='production'?{section,rows:[entry],revision:'test',next:null}:
       name==='dbmt_mobile_admin_work_orders'?{ok:true,orders:[order]}:name==='dbmt_mobile_admin_driver_week'?{attendance:[]}:null;
     if(!result)throw Error('Unexpected RPC: '+name);
     return route.fulfill({headers,contentType:'application/json',body:JSON.stringify(result)});
@@ -222,5 +225,5 @@ async function checkMobile(browser){
   assert.equal(await page.locator('#mw-list .mp-source').count(),1);assert.match(await page.locator('#mw-list summary').innerText(),/1건/);
   for(const width of [320,390,760]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
   await page.screenshot({path:path.join(artifacts,'mobile-workorder.png'),fullPage:true});assert.deepEqual(errors,[]);await context.close();
-  console.log('PASS: actual mobile snapshot and work-order views use the identical receipt grouping rule without changing source data');
+  console.log('PASS: mobile production, transactions and work orders use the identical receipt grouping rule without changing source data');
 }

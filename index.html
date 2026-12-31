@@ -43,7 +43,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261230trader1">
+<link rel="stylesheet" href="styles/main.css?v=20261231prodcompact">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -1331,12 +1331,23 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <div class="tab-panel" id="p-production">
 
   <!-- 신규 생산일보 입력 카드 -->
-  <div class="card">
-    <div class="card-title">
-      <div class="ct-bar" style="background:var(--orange);"></div>
-      새 생산일보 입력
+  <div class="card production-editor">
+    <div class="form-row production-editor-header">
+      <div class="card-title">
+        <div class="ct-bar" style="background:var(--orange);"></div>
+        새 생산일보 입력
+      </div>
+      <div class="form-group"><label for="prod-date">작업일</label><input type="date" id="prod-date" onchange="autoSetJobNo()"></div>
+      <div class="form-group"><label for="prod-job-no">작업번호</label><input id="prod-job-no" placeholder="1"></div>
+      <div class="form-group"><label for="prod-note">비고(선택)</label><input id="prod-note" placeholder="예) 작업 공통사항, 재작업 사유 등"></div>
+      <div class="form-group"><label for="prod-job-type">작업유형</label>
+        <select id="prod-job-type">
+          <option value="생산">생산</option>
+          <option value="묶음">묶음</option>
+        </select>
+      </div>
     </div>
-    <div id="prod-label-notice" hidden style="padding:12px;margin-bottom:12px;border:1px solid #ccc;border-radius:8px;background:#f5f5f5;color:#444;">
+    <div id="prod-label-notice" hidden>
       라벨 생산완료로 등록된 일보입니다. 투입 원료를 바꿔도 생산품의 원산지는 유지됩니다. 이력번호는 수정 후 저장할 때 확인하여 정정할 수 있습니다.<br>
       <strong>라벨을 분할한 생산품은 해당 행의 모든 박스가 미사용이거나 출고 취소 후 원래 재고로 복원된 경우에 품목을 변경할 수 있습니다.</strong>
       이동·반품·중량분할 이력이 있는 박스는 변경할 수 없습니다. 미사용분만 변경하려면 [라벨 분할]에서 먼저 분리하세요.
@@ -1345,35 +1356,18 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       이력번호를 정정하면 재출력 시 상단 고유바코드는 유지되고 하단 이력번호와 이력번호 바코드가 바뀝니다.
     </div>
 
-    <div class="form-row">
-      <div class="form-group"><label>작업일</label><input type="date" id="prod-date" onchange="autoSetJobNo()"></div>
-      <div class="form-group"><label>작업번호</label><input id="prod-job-no" placeholder="1" style="width:80px;"></div>
-      <div class="form-group" style="flex:1;min-width:220px;"><label>비고(선택)</label><input id="prod-note" placeholder="예) 작업 공통사항, 재작업 사유 등"></div>
-      <div class="form-group"><label>작업유형</label>
-        <select id="prod-job-type" style="width:120px;">
-          <option value="생산">생산</option>
-          <option value="묶음">묶음</option>
-        </select>
+    <div id="prod-input-rows" role="group" aria-label="투입 품목"></div>
+    <div id="prod-output-rows" role="group" aria-label="생산 품목"></div>
+
+    <div class="production-editor-footer">
+      <div class="btn-row">
+        <button class="btn btn-secondary btn-sm" onclick="addProdInputRow()">+ 투입 품목 추가</button>
+        <button id="prod-output-add-btn" class="btn btn-secondary btn-sm" onclick="addProdOutputRow()">+ 생산 품목 추가</button>
       </div>
-    </div>
-
-    <!-- 투입 품목 (동적) -->
-    <div style="font-size:12px;font-weight:700;color:var(--orange);margin-bottom:6px;margin-top:4px;">▶ 투입 품목</div>
-    <div id="prod-input-rows">
-      <!-- JS로 렌더 -->
-    </div>
-    <button class="btn btn-secondary btn-sm" onclick="addProdInputRow()" style="margin-bottom:14px;">+ 투입 품목 추가</button>
-
-    <!-- 생산 품목 (동적) -->
-    <div style="font-size:12px;font-weight:700;color:var(--green);margin-bottom:6px;">▶ 생산 품목</div>
-    <div id="prod-output-rows">
-      <!-- JS로 렌더 -->
-    </div>
-    <button id="prod-output-add-btn" class="btn btn-secondary btn-sm" onclick="addProdOutputRow()" style="margin-bottom:10px;">+ 생산 품목 추가</button>
-
-    <div class="btn-row">
-      <button class="btn btn-success" onclick="saveProdEntry()">✓ 생산일보 저장</button>
-      <button class="btn btn-secondary" onclick="clearProdForm()">초기화</button>
+      <div class="btn-row">
+        <button class="btn btn-success" onclick="saveProdEntry()">✓ 생산일보 저장</button>
+        <button class="btn btn-secondary" onclick="clearProdForm()">초기화</button>
+      </div>
     </div>
   </div>
 
@@ -13263,7 +13257,7 @@ function addProdInputRow(){
   row.className = 'production-entry-row production-input-row';
   row.innerHTML = `
     <div class="form-group">
-      <label style="font-size:11px;font-weight:700;color:var(--orange);">재고품목 선택 #${id}</label>
+      <label for="prod-in-sel-${id}" style="color:var(--orange);">투입 품목 #${id} · 재고 선택</label>
       <div class="txn-managed-product-field production-picker-field">
         <input id="prod-in-sel-${id}" data-picker-context="production-input" data-production-row-id="${id}" placeholder="재고품목 검색" autocomplete="off" oninput="clearProdInputStockSelection(${id})" onkeydown="handleProdInputStockPickerKeydown(event,${id})" style="font-size:12px;">
         <button type="button" class="btn btn-secondary" onclick="openProdInputStockPicker(${id})">검색</button>
@@ -13275,7 +13269,7 @@ function addProdInputRow(){
       <input type="hidden" id="prod-in-location-${id}">
       <input type="hidden" id="prod-in-stock-row-id-${id}">
     </div>
-    <div class="form-group">
+    <div class="form-group production-input-name">
       <label style="font-size:11px;font-weight:700;color:#666;">품목명</label>
       <input id="prod-in-product-${id}" placeholder="품목명" style="font-size:12px;">
     </div>
@@ -13299,7 +13293,7 @@ function addProdInputRow(){
       <label style="font-size:11px;font-weight:700;color:#666;">선택 재고 비고</label>
       <input id="prod-in-stock-note-${id}" readonly placeholder="선택한 재고의 비고" style="font-size:12px;background:#f8f9fa;">
     </div>
-    <button class="btn btn-sm btn-danger" onclick="document.getElementById('prod-in-${id}').remove()" style="margin-bottom:0;padding:9px 10px;">✕</button>
+    <button class="btn btn-sm btn-danger" aria-label="투입 품목 ${id} 삭제" onclick="document.getElementById('prod-in-${id}').remove()">✕</button>
   `;
   document.getElementById('prod-input-rows').appendChild(row);
 }
@@ -13423,7 +13417,7 @@ function addProdOutputRow(stockRowId=makeAppId('prodrow')){
   row.className = 'production-entry-row production-output-row';
   row.innerHTML = `
     <div class="form-group">
-      <label style="font-size:11px;font-weight:700;color:var(--green);">생산품목 #${id}</label>
+      <label for="prod-out-product-${id}" style="color:var(--green);">생산 품목 #${id}</label>
       <div class="txn-managed-product-field production-picker-field">
         <input id="prod-out-product-${id}" data-picker-context="production-output" data-production-row-id="${id}" placeholder="생산 품목명 검색" autocomplete="off" oninput="onProdOutProductSearch(${id})" onkeydown="handleProdOutputProductPickerKeydown(event,${id})" style="font-size:12px;">
         <button type="button" class="btn btn-secondary" onclick="openProdOutputProductPicker(${id})">검색</button>
@@ -13463,7 +13457,7 @@ function addProdOutputRow(stockRowId=makeAppId('prodrow')){
         <button type="button" class="btn btn-secondary" aria-label="생산품 ${id} 납품 비고 검색" onclick="DBMTWelstoryNotes.open(${id})">검색</button>
       </div>
     </div>
-    <button class="btn btn-sm btn-danger" onclick="document.getElementById('prod-out-${id}').remove()" style="margin-bottom:0;padding:9px 10px;">✕</button>
+    <button class="btn btn-sm btn-danger" aria-label="생산 품목 ${id} 삭제" onclick="document.getElementById('prod-out-${id}').remove()">✕</button>
   `;
   document.getElementById('prod-output-rows').appendChild(row);
   const outOriginEl = document.getElementById(`prod-out-origin-${id}`);
@@ -25833,7 +25827,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="m02-auth.js?v=20261231dispatchdates1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
-<link rel="stylesheet" href="styles/sheet-production.css?v=20261222sheet1">
+<link rel="stylesheet" href="styles/sheet-production.css?v=20261231prodcompact">
 <link rel="stylesheet" href="styles/sheet-other.css?v=20261222sheet1">
 <script src="sheet-entry.js?v=20261230outboundprice" defer></script>
 <script src="sheet-transactions.js?v=20261222sheet1" defer></script>
