@@ -19,8 +19,16 @@ async function load(page){
     sessionStorage.setItem('dbmt_erp_user_session_token',token);
     const qa=window.qa={view:false,update:false,expenses:false,editable:true,reads:[],writes:[],unexpected:[]};
     document.addEventListener('DOMContentLoaded',()=>{
-      let revision='v1',saved=null;
+      const months=new Map();
       function snapshot(month){
+        const {revision='v1',saved,ruleChanges={}}=months.get(month)||{};
+        const categoryRules={};
+        for(const date of [...months.keys()].sort()){
+          if(date>=month)break;
+          for(const [name,rule] of Object.entries(months.get(date).ruleChanges)){
+            if(rule===null)delete categoryRules[name];else categoryRules[name]=rule;
+          }
+        }
         const sale=(id,trader,businessPartnerId,product,labelProductId,weight,price,stockUnitPrice,processed)=>({
           id,type:'출고',date:month,trader,businessPartnerId,product,labelProductId,weight,price,
           stockUnitPrice,amount:price*weight,processed,lot:'LOT-'+id
@@ -37,8 +45,9 @@ async function load(page){
           {...cost('4','이미 매출원가에 반영',5000,'exclude','sales'),category:'원부자재'},
           {...cost('5','묶음 검토용 지출',6000,'review','sales'),category:''},
           cost('6','카드 사용 취소',-750,'review','sales')
-        ];
+        ].map(row=>categoryRules[row.category]?{...row,...categoryRules[row.category],autoApplied:true}:row);
         return structuredClone({ok:true,loadedAt:new Date().toISOString(),revision,canEdit,
+          ...(canEdit?{categoryRules,ruleChanges}:{}),
           transactions:[
             sale('A1','가상유통','a','돈등심','x',10,10000,6000,true),
             sale('A2','가상유통','a','삼겹살','y',5,20000,16000,false),
@@ -68,11 +77,14 @@ async function load(page){
             }
             if(save){
               qa.writes.push(structuredClone(args));
-              if(qa.conflict||args.p_revision!==revision)throw Object.assign(Error('변경 충돌 · 다시 조회해주세요.'),{code:'40001'});
-              const originals=snapshot(args.p_month).expenses.filter(r=>r.source==='expense');
-              saved=args.p_items.map(r=>r.source==='manual'?{...r,date:args.p_month}
+              const before=snapshot(args.p_month);
+              if(qa.conflict||args.p_revision!==before.revision)throw Object.assign(Error('변경 충돌 · 다시 조회해주세요.'),{code:'40001'});
+              const originals=before.expenses.filter(r=>r.source==='expense');
+              const {items,ruleChanges}=Array.isArray(args.p_items)
+                ?{items:args.p_items,ruleChanges:before.ruleChanges}:args.p_items;
+              const saved=items.map(r=>r.source==='manual'?{...r,date:args.p_month}
                 :{...originals.find(cost=>cost.id===r.id),...r});
-              revision='v2';
+              months.set(args.p_month,structuredClone({saved,ruleChanges,revision:'v'+(Number(before.revision.slice(1))+1)}));
             }else{
               qa.reads.push(structuredClone(args));
               if(qa.failRead)throw Error('일시적인 월 조회 오류');
@@ -332,6 +344,117 @@ async function exercise(page){
   console.log('PASS: direct targets, monthly draft preview, manual cost and conflict protection');
   await access(false);await denied();
   assert.doesNotMatch(await q('#management-allocation').textContent(),/가상유통|수기 가공비|검토용 지출|본점 운영비/);
+
+  // Run on a fresh month. The server returns defaults only for new, unsaved rows.
+  await page.evaluate(()=>qa.conflict=false);
+  await access(true,true,true);
+  await open(costs);
+  async function step(n){
+    const before=await q('#ma-month').inputValue();
+    await q('[data-ma-step="'+n+'"]').click();
+    await q('#ma-refresh:enabled').waitFor();
+    assert.notEqual(await q('#ma-month').inputValue(),before);
+  }
+  await step(1);
+  const startingMonth=await q('#ma-month').inputValue();
+  const writeCount=()=>page.evaluate(()=>qa.writes.length);
+  const beforeRule=await writeCount();
+  const recur=q('#ma-recur');
+  const noRecurrence=async()=>assert(!await recur.isVisible()||await recur.isDisabled());
+  await category('미분류').click();
+  await q('#ma-category-edit').click();
+  await q('#ma-kind').selectOption('delivery');
+  await noRecurrence();
+  await q('#ma-cancel').click();
+  await category('원부자재').click();
+  await q('#ma-category-edit').click();
+  assert(await recur.isChecked(),'A category can contain a single expense, including an excluded purchase');
+  await q('#ma-cancel').click();
+  const rules=q('#ma-rules');
+  await rules.locator('summary').click();
+  await q('#ma-add-rule').click();
+  await q('#ma-edit-category').selectOption('사무용품');
+  await q('#ma-kind').selectOption('admin');
+  await q('#ma-apply').click();
+  await rules.locator('[data-ma-rule="사무용품"]').click();
+  assert.equal(await q('#ma-kind').inputValue(),'admin');
+  await q('#ma-kind').selectOption('exclude');
+  await q('#ma-apply').click();
+  assert.match(await rules.innerText(),/계산 제외/);
+  await q('#ma-revert').click();
+  assert.doesNotMatch(await rules.innerText(),/사무용품/);
+  assert.equal(await writeCount(),beforeRule);
+  await category('차량유지비').click();
+  await q('#ma-search').fill('가상 구매처');
+  await q('#ma-category-edit').click();
+  await q('#ma-kind').selectOption('delivery');
+  assert(!(await recur.isChecked()),'Filtered subset does not change future defaults by default');
+  await q('#ma-cancel').click();
+  await q('#ma-search').fill('');
+  await q('#ma-category-edit').click();
+  await noRecurrence(); // keep existing settings
+  await q('#ma-kind').selectOption('review');
+  await noRecurrence();
+  await q('#ma-kind').selectOption('delivery');
+  assert(await recur.isVisible()&&await recur.isChecked(),'Whole category defaults to repeating');
+  await q('#ma-edit-trader').selectOption('id:a');
+  await q('#ma-edit-product').selectOption('id:x');
+  await q('#ma-apply').click();
+  assert.equal(await writeCount(),beforeRule,'Recurring rules use the same unsaved draft as allocations');
+  await q('#ma-save').click();
+  await q('#ma-refresh:enabled').waitFor();
+  const ruleRequest=await page.evaluate(()=>qa.writes.at(-1));
+  assert.equal(ruleRequest.p_month,startingMonth+'-01');
+  assert.deepEqual(ruleRequest.p_items.ruleChanges,{'차량유지비':{
+    kind:'delivery',basis:'kg',traderKey:'id:a',productKey:'id:x'
+  }},'Future defaults must not contain the amount, payee, or memo');
+  assert.equal(ruleRequest.p_items.items.length,6);
+  await step(1);
+  await category('차량유지비').click();
+  const autoRows=q('#ma-cost-body tr').filter({hasText:'자동 적용'});
+  assert.equal(await autoRows.count(),4);
+  assert.equal(await autoRows.filter({hasText:'출고중량 비율'}).count(),4);
+  await q('#ma-add').click();
+  await q('#ma-edit-category').selectOption('차량유지비');
+  assert.equal(await q('#ma-kind').inputValue(),'delivery');
+  assert.equal(await q('#ma-basis').inputValue(),'kg');
+  assert.equal(await q('#ma-edit-product').inputValue(),'id:x');
+  await q('#ma-cancel').click();
+  await costRow('관리비').locator('[data-ma-edit]').click();
+  assert.equal(await q('#ma-edit-trader').inputValue(),'id:a');
+  assert.equal(await q('#ma-edit-product').inputValue(),'id:x');
+  await q('#ma-kind').selectOption('admin');
+  assert(!(await recur.isChecked()),'One expense can override a rule for this month');
+  await q('#ma-apply').click();
+  assert.match(await costRow('관리비').innerText(),/매출액 비율/);
+  await q('#ma-filter').selectOption('auto');
+  assert.equal(await q('#ma-cost-body tr').count(),3);
+  await q('#ma-filter').selectOption('');
+  await q('#ma-save').click();
+  await q('#ma-refresh:enabled').waitFor();
+  assert(await page.evaluate(()=>Array.isArray(qa.writes.at(-1).p_items)));
+  await step(1);
+  assert.equal(await autoRows.count(),4);
+  assert.match(await costRow('관리비').innerText(),/출고중량 비율/);
+  if(!await rules.evaluate(el=>el.open))await rules.locator('summary').click();
+  const stop=rules.locator('[data-ma-stop="차량유지비"]');
+  await stop.click();
+  await rules.locator('[data-ma-undo="차량유지비"]').click();
+  await stop.click();
+  assert.equal(await autoRows.count(),4,'Stopping from next month preserves this month');
+  await q('#ma-save').click();
+  await q('#ma-refresh:enabled').waitFor();
+  assert.deepEqual(await page.evaluate(()=>qa.writes.at(-1).p_items.ruleChanges),{'차량유지비':null});
+  await step(1);
+  assert.equal(await autoRows.count(),0);
+  assert.match(await costRow('카드 사용 취소').innerText(),/검토 필요/);
+  await step(-1);
+  await step(-1);
+  assert.match(await costRow('관리비').innerText(),/매출액 비율/,'Saved monthly exception remains intact');
+  await access(false);await denied();
+  assert.doesNotMatch(await rules.textContent(),/차량유지비/);
+  console.log('PASS: recurring category defaults, individual exception, stop and undo, month isolation and logout');
+
   // Refresh in flight during logout. Late responses must not reveal or restore the drafts.
   await page.evaluate(()=>{qa.pause=true;qa.conflict=false;});
   await access(true,true,true);

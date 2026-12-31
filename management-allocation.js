@@ -19,6 +19,12 @@
   const session=()=>canView()?DBMTAuth.getSessionToken():'';
   const writable=()=>!!(saved?.canEdit&&canWrite()&&token===session());
   const selected=new Set();
+  // A missing change inherits the prior rule. An explicit null stops it next month.
+  const ruleChanges=new Map();
+  const sameRule=(a,b)=>a===b||!!a&&!!b&&['kind','basis','traderKey','productKey'].every(k=>a[k]===b[k]);
+  const rulesChanged=()=>ruleChanges.size!==saved.changes.size||
+    [...ruleChanges].some(([name,value])=>!sameRule(value,saved.changes.get(name)));
+  const nextRule=name=>ruleChanges.has(name)?ruleChanges.get(name):saved.inherited.get(name);
   let categoryFilter='';
   const categoryOf=e=>e.allocationCategory||e.category?.trim()||'미분류';
   let token='',page='',saved=null,draft=[],result=null,dirty=false,request=null,editing=null;
@@ -30,12 +36,16 @@
     if(el('editor').open)el('editor').close();
     editing=null;
     el('edit-form').reset();
-    for(const key of ['edit-product','edit-trader','edit-category','edit-source','preview'])el(key).replaceChildren();
+    for(const key of ['edit-product','edit-trader','edit-category','edit-source','preview','recur-info'])el(key).replaceChildren();
     el('edit-title').textContent='비용 설정';
   }
   function clearCategories(){
     categoryFilter='';
     el('categories').replaceChildren();
+    el('rules').open=false;
+    el('rule-summary').textContent='다음 달 자동 배분 기준';
+    el('rule-list').replaceChildren();
+    ruleChanges.clear();
     el('category-edit').hidden=true;
     el('category-edit').textContent='';
   }
@@ -56,7 +66,7 @@
   function controls(){
     const busy=!!request,edit=writable();
     root.setAttribute('aria-busy',String(busy));
-    root.querySelectorAll('#ma-month,#ma-refresh,[data-ma-step],#ma-revert,#ma-add,[data-ma-edit],[data-ma-classify]').forEach(b=>b.disabled=busy);
+    root.querySelectorAll('#ma-month,#ma-refresh,[data-ma-step],#ma-revert,#ma-add,[data-ma-edit],[data-ma-classify],#ma-rules button').forEach(b=>b.disabled=busy);
     if(edit)showSelection();
     el('save').hidden=!edit;
     el('save').disabled=busy||!dirty||conflict;
@@ -64,6 +74,7 @@
     const pieces=[];
     if(saved)pieces.push(saved.month+' · '+saved.time+' 조회');
     if(dirty)pieces.push('저장 전 미리보기');
+    if(dirty&&edit&&rulesChanged())pieces.push('다음 달 자동 배분 기준 변경');
     if(saved&&!edit)pieces.push('조회 전용');
     if(message)pieces.push(message);
     el('notice').textContent=pieces.join('  ·  ');
@@ -91,8 +102,12 @@
     const facts=profit.analyze(data.transactions,{from:month+'-01',to:localDateString(new Date(year,number,0)),products:data.products});
     const expenses=data.expenses.map(r=>({...r,amount:Number(r.amount),allocationCategory:r.allocationCategory||''}));
     const allocation=core.allocate(facts.rows,expenses);
-    saved={...facts,expenses,month,revision:data.revision,canEdit:data.canEdit===true&&canWrite(),
+    const canEdit=data.canEdit===true&&canWrite();
+    saved={...facts,expenses,month,revision:data.revision,canEdit,
+      inherited:new Map(Object.entries(canEdit&&data.categoryRules||{})),
+      changes:new Map(Object.entries(canEdit&&data.ruleChanges||{})),
       time:new Date(data.loadedAt||Date.now()).toLocaleTimeString('ko-KR',{hourCycle:'h23'})};
+    resetRules();
     draft=expenses.slice();result=allocation;dirty=warn=conflict=false;selected.clear();
     for(const key of ['cost-body','count','detail'])el(key).replaceChildren();
     if(!saved.canEdit){
@@ -122,9 +137,11 @@
     const args={p_token:token,p_month:month+'-01'};
     if(save){
       args.p_revision=saved.revision;
-      args.p_items=draft.map(({id,source,kind,basis,traderKey,productKey,note,item,amount,allocationCategory})=>({
-        id,source,kind,basis,traderKey,productKey,note,allocationCategory,...(source==='manual'?{item,amount}:{})
+      const items=draft.map(({id,source,kind,basis,traderKey,productKey,note,item,amount,allocationCategory,autoApplied})=>({
+        id,source,kind,basis,traderKey,productKey,note,allocationCategory,autoApplied:!!autoApplied,
+        ...(source==='manual'?{item,amount}:{})
       }));
+      args.p_items=rulesChanged()?{items,ruleChanges:Object.fromEntries(ruleChanges)}:items;
     }
     try{
       const data=await sbRpc(save?'dbmt_erp_save_management_allocation':'dbmt_erp_management_allocation',args,{signal:job.signal});
@@ -147,7 +164,7 @@
       if(saved)el('month').value=saved.month;
       if(err.code==='40001')conflict=true;
       warn=true;
-      message=conflict?'지출 또는 배분 내역이 변경되어 저장하지 못했습니다. 초안을 확인한 뒤 다시 조회해주세요.':
+      message=conflict?'지출 내역이나 배분 기준이 변경되어 저장하지 못했습니다. 초안을 확인한 뒤 다시 조회해주세요.':
         err.code==='22023'?err.message:save?'저장 결과를 확인하지 못했습니다. 초안을 유지했습니다. 다시 조회해 저장 여부를 확인하세요.':
           '조회 실패 · '+(saved?'이전 결과를 표시합니다. ':'')+'다시 조회해주세요.';
     }finally{
@@ -262,8 +279,37 @@
     if(line.kind==='review'||line.kind==='exclude')return line.kind;
     return line.unallocated?'unallocated':'assigned';
   }
+  function resetRules(){
+    ruleChanges.clear();
+    for(const [name,value] of saved.changes)ruleChanges.set(name,value);
+  }
+  function nextMonthLabel(){
+    const [year,month]=saved.month.split('-').map(Number);
+    return (month===12?(year+1)+'년 ':'')+(month%12+1)+'월';
+  }
   function categoryNames(){
-    return [...new Set([...EXP_CAT_LIST,...draft.map(categoryOf)])].filter(name=>name!=='미분류');
+    return [...new Set([...EXP_CAT_LIST,...draft.map(categoryOf),...saved.inherited.keys(),...ruleChanges.keys()])]
+      .filter(name=>name!=='미분류');
+  }
+  function ruleLabel(value){
+    if(!value)return '자동 적용 안 함';
+    return value.kind==='exclude'?kinds.exclude:[kinds[value.kind],bases[value.basis],scopeLabel(value)].join(' · ');
+  }
+  function drawRules(){
+    const names=categoryNames().filter(name=>saved.inherited.has(name)||ruleChanges.has(name));
+    const count=names.filter(name=>nextRule(name)).length;
+    el('rule-summary').textContent='다음 달 자동 배분 기준 · '+nextMonthLabel()+' 적용 '+count+'개'+
+      (rulesChanged()?' · 저장 전':'');
+    el('rule-list').innerHTML=names.map(name=>{
+      const active=nextRule(name),prior=saved.inherited.get(name),changed=ruleChanges.has(name);
+      const category=esc(name);
+      const state=!active?'중지':!changed?'유지':prior?'변경':'신규';
+      const action=(attr,label)=>'<button type="button" class="btn btn-secondary btn-sm" data-ma-'+attr+'="'+category+'">'+label+'</button>';
+      return '<div class="ma-rule"><strong>'+category+'</strong><span>'+esc(ruleLabel(active||prior))+'</span>'+
+        '<span>'+nextMonthLabel()+' '+state+'</span><div class="ma-row">'+
+        (active?action('rule','변경')+(prior?action('stop','중지'):''):'')+
+        (changed?action('undo',!active?'중지 취소':prior?'이전 기준 복원':'기준 취소'):'')+'</div></div>';
+    }).join('');
   }
   // Category totals always describe the whole month. The table also applies status and search.
   function drawCategories(){
@@ -300,7 +346,7 @@
     const states={assigned:'배분 완료',unallocated:'배분 불가',review:'검토 필요',exclude:'계산 제외'};
     const entries=result.expenses.map((e,i)=>({e,i})).filter(({e})=>{
       if(categoryFilter&&categoryOf(e)!==categoryFilter)return false;
-      if(filter&&(filter==='manual'?e.source!=='manual':status(e)!==filter))return false;
+      if(filter&&(filter==='manual'?e.source!=='manual':filter==='auto'?!e.autoApplied:status(e)!==filter))return false;
       return !q||[e.store,categoryOf(e),e.item,e.note,kinds[e.kind],scopeLabel(e)].some(v=>v?.toLowerCase().includes(q));
     });
     el('count').textContent=won(entries.length)+'건 · '+cash(entries.reduce((s,{e})=>s+e.amount,0));
@@ -313,7 +359,7 @@
         '<td>'+source+'</td><td><button type="button" data-ma-classify="'+i+'" title="지출 카테고리 설정">'+esc(categoryOf(e))+'</button>'+
         (changed?'<small>원본 · '+esc(e.category||'미분류')+'</small>':'')+'</td>'+
         '<td>'+esc(title)+(e.note?'<small>'+esc(e.note)+'</small>':'')+'</td>'+
-        '<td>'+won(e.amount)+'</td><td>'+kinds[e.kind]+'</td><td>'+target+'</td>'+
+        '<td>'+won(e.amount)+'</td><td>'+kinds[e.kind]+(e.autoApplied?'<small>자동 적용</small>':'')+'</td><td>'+target+'</td>'+
         '<td class="'+(['review','unallocated'].includes(state)?'ma-warn':'')+'">'+states[state]+
         (e.held?'<small>보류 '+cash(e.held)+'</small>':'')+(e.stale?'<small>원본 재확인</small>':'')+
         '</td><td><button type="button" class="btn btn-secondary btn-sm" data-ma-edit="'+i+'">설정</button></td></tr>';
@@ -326,10 +372,10 @@
       stat('검토 필요',cash(t.review),won(t.reviewCount)+'건')+stat('배분 불가',cash(t.unallocated),won(t.unallocatedCount)+'건')+
       stat('원가 미확정분',cash(t.held),'원가 확정까지 보류')+stat('계산 제외',cash(t.excluded),'원가 포함 등');
     el('cost-summary').innerHTML=breakdown(core.summarize(result.rows))+
-      (writable()?'<div class="ma-guide">지출관리에서 불러온 내역은 검토 후 반영됩니다. 급여·임차료 등 따로 관리하는 비용은 월 비용으로 추가하세요.</div>':
+      (writable()?'<div class="ma-guide">카테고리를 선택한 뒤 일괄 설정하면 다음 달부터 같은 기준을 자동 적용할 수 있습니다. 개별 지출은 따로 수정할 수 있습니다.</div>':
         '<div class="ma-guide">비용을 설정하려면 경영통계 수정 권한과 지출관리 조회 권한이 모두 필요합니다.</div>');
     el('editable').hidden=!writable();
-    if(writable()){drawCategories();drawExpenses();}
+    if(writable()){drawCategories();drawRules();drawExpenses();}
     else el('cost-body').replaceChildren();
   }
   function options(key,value){
@@ -361,32 +407,67 @@
     menu.value=many?'__keep':first?.allocationCategory||'';
     toggleCategoryInput();
   }
-  function edit(indices,focusCategory=false){
+  function assignedCategory(){
+    const choice=el('edit-category').value;
+    if(choice==='__new')return normalizeExpenseCategory(el('new-category').value.trim());
+    if(choice&&choice!=='__keep')return choice;
+    const names=new Set(editing.indices.map(i=>choice==='__keep'?categoryOf(draft[i]):draft[i].category?.trim()));
+    return names.size===1?[...names][0]:'';
+  }
+  function updateRecurrence(){
+    const name=assignedCategory(),kind=el('kind').value;
+    const show=!editing.ruleOnly&&name&&name!=='미분류'&&kind!=='review'&&kind!=='keep';
+    el('recur-wrap').hidden=el('recur').disabled=!show;
+    const applies=show&&el('recur').checked;
+    const existing=show&&nextRule(name);
+    el('recur-info').textContent=!show?'':applies?
+      nextMonthLabel()+'부터 ‘'+name+'’ 전체에 적용합니다. '+(existing?'기존 자동 배분 기준을 변경합니다.':'금액과 메모는 복사하지 않습니다.'):
+      existing?'다음 달 ‘'+name+'’ 기준 유지 · '+ruleLabel(existing):'이번 달 지출에만 적용합니다.';
+  }
+  function loadRule(value){
+    el('kind').value=value.kind;
+    el('basis').value=value.basis;
+    options('trader',value.traderKey);
+    options('product',value.productKey);
+  }
+  function edit(indices,entryPoint='',ruleName=null){
     if(!writable()||request||editing)return;
-    const first=draft[indices[0]],manual=!first||first.source==='manual'&&indices.length===1;
+    const ruleOnly=ruleName!==null;
+    const first=draft[indices[0]],manual=!ruleOnly&&(!first||first.source==='manual'&&indices.length===1);
     const many=indices.length>1;
-    editing={indices,manual,many};
-    el('edit-title').textContent=!first?'월 비용 추가':many?'선택 '+indices.length+'건 함께 설정':'비용 설정';
+    editing={indices,manual,many,ruleOnly,ruleTouched:false};
+    el('edit-title').textContent=ruleOnly?'다음 달 자동 배분 기준':!first?'월 비용 추가':many?'선택 '+indices.length+'건 함께 설정':'비용 설정';
     el('manual').hidden=!manual;
     el('delete').hidden=!manual||!first;
     el('item').disabled=el('amount').disabled=!manual;
     el('item').value=manual&&first?first.item:'';
     el('amount').value=manual&&first?first.amount:'';
-    el('edit-source').textContent=manual?'지출관리에 없는 월 비용만 입력하세요. 환불 금액은 음수로 입력합니다.':
+    el('edit-source').textContent=ruleOnly?nextMonthLabel()+'부터 새 지출에 적용합니다. 이번 달 배분 내역은 유지됩니다.':
+      manual?'지출관리에 없는 월 비용만 입력하세요. 환불 금액은 음수로 입력합니다.':
       many?(categoryFilter||'선택한 지출')+' · '+indices.length+'건 · 합계 '+cash(indices.reduce((s,i)=>s+draft[i].amount,0)):
       [first.date,first.category,first.store,first.item,cash(first.amount)].filter(Boolean).join(' · ');
     categoryOptions(first,many);
-    el('note-label').hidden=many;
+    const menu=el('edit-category');
+    menu.disabled=!!ruleName;
+    if(ruleOnly){
+      menu.options[0].text='카테고리 선택';
+      menu.value=ruleName;
+    }
+    menu.required=ruleOnly;
+    el('note-label').hidden=many||ruleOnly;
     el('note').value=first?.note||'';
     const keep=el('kind').querySelector('[value="keep"]');
     keep.hidden=keep.disabled=!many;
-    el('kind').value=many?'keep':first?.kind||'review';
-    el('basis').value=many?'sales':first?.basis||'sales';
-    options('trader',many?'':first?.traderKey);
-    options('product',many?'':first?.productKey);
+    const review=el('kind').querySelector('[value="review"]');
+    review.hidden=review.disabled=ruleOnly;
+    const base=ruleOnly?nextRule(ruleName):!many&&first;
+    loadRule(base||{kind:many?'keep':ruleOnly?'other':'review',basis:'sales'});
+    const name=assignedCategory();
+    el('recur').checked=!!(name&&!ruleOnly&&name!=='미분류'&&entryPoint==='batch'&&(categoryFilter||many)&&
+      !el('filter').value&&!el('search').value.trim()&&draft.filter(e=>categoryOf(e)===name).length===indices.length);
     preview();
     el('editor').showModal();
-    el(focusCategory?'edit-category':manual?'item':'kind').focus();
+    el(entryPoint==='category'||ruleName===''?'edit-category':manual?'item':'kind').focus();
   }
   function rule(){
     const kind=el('kind').value;
@@ -395,11 +476,16 @@
   }
   function preview(){
     if(!editing)return;
+    updateRecurrence();
     const line=rule(),active=!!recommended[line.kind];
     el('basis').disabled=!active;
     el('targets').hidden=!active;
     const box=el('preview');
     box.classList.remove('ma-warn');
+    if(editing.ruleOnly){
+      box.textContent=ruleLabel(line)+(line.traderKey||line.productKey?' · 해당 출고가 없는 달에는 배분되지 않습니다.':'');
+      return;
+    }
     if(line.kind==='keep'){
       box.textContent='카테고리만 바꾸면 기존 비용 종류와 배분 기준·대상은 그대로 유지됩니다.';
       return;
@@ -441,9 +527,26 @@
   function changeDraft(items){
     draft=items;
     result=core.allocate(saved.rows,draft);
-    dirty=JSON.stringify(draft)!==JSON.stringify(saved.expenses);
+    dirty=rulesChanged()||JSON.stringify(draft)!==JSON.stringify(saved.expenses);
     if(!conflict){message='';warn=false;}
     clearEditor();selected.clear();render();controls();
+  }
+  function categoryChanged(){
+    if(!editing)return;
+    const name=assignedCategory();
+    if(editing.ruleOnly){
+      loadRule(nextRule(name)||{kind:'other',basis:'sales'});
+    }else if(!editing.many&&!editing.ruleTouched){
+      // When a new or unassigned expense is categorized, preview this month's default.
+      const entry=draft[editing.indices[0]];
+      if(!entry||entry.autoApplied||entry.kind==='review'){
+        const original=entry&&name===categoryOf(entry);
+        const value=original?entry:saved.inherited.get(name);
+        loadRule(value||{kind:'review',basis:'sales'});
+        editing.autoApplied=original?entry.autoApplied:!!value;
+      }
+    }
+    preview();
   }
   function apply(event){
     event.preventDefault();
@@ -459,6 +562,12 @@
       }
       settings.allocationCategory=normalizeExpenseCategory(name);
     }else if(choice!=='__keep')settings.allocationCategory=choice;
+    if(editing.ruleOnly){
+      const name=assignedCategory();
+      if(!name||name==='미분류')return;
+      ruleChanges.set(name,rule());
+      changeDraft(next);return;
+    }
     if(many&&!Object.keys(settings).length){clearEditor();return;}
     if(!many)settings.note=el('note').value.trim();
     if(manual){
@@ -470,12 +579,17 @@
       }
       Object.assign(settings,{item,amount});
     }
+    if(!el('recur').disabled&&el('recur').checked)ruleChanges.set(assignedCategory(),rule());
     if(indices.length){
       for(const i of indices){
         next[i]={...draft[i],...settings};
+        if(draft[i].autoApplied&&(!sameRule(draft[i],next[i])||categoryOf(next[i])!==categoryOf(draft[i])))
+          next[i].autoApplied=false;
+        if(!many&&editing.autoApplied&&!editing.ruleTouched)next[i].autoApplied=true;
         if(settings.kind&&next[i].stale)next[i].stale=false;
       }
     }else{
+      if(editing.autoApplied&&!editing.ruleTouched)settings.autoApplied=true;
       next.push({source:'manual',id:crypto.randomUUID(),date:saved.month+'-01',...settings});
       categoryFilter=el('filter').value=el('search').value='';
     }
@@ -508,7 +622,13 @@
       selected.clear();drawExpenses();
       el('cost-body').closest('.tbl-wrap').scrollTop=0;
     }
-    else if(d.maClassify!=null)edit([Number(d.maClassify)],true);
+    else if(d.maRule!=null)edit([],'',d.maRule);
+    else if((d.maStop!=null||d.maUndo!=null)&&writable()&&!request){
+      if(d.maStop!=null)ruleChanges.set(d.maStop,null);
+      else ruleChanges.delete(d.maUndo);
+      changeDraft(draft);
+    }
+    else if(d.maClassify!=null)edit([Number(d.maClassify)],'category');
     else if(d.maEdit!=null)edit([Number(d.maEdit)]);
     else switch(button.id){
       case 'ma-refresh': void sync();break;
@@ -517,14 +637,16 @@
       case 'ma-save': void sync(true);break;
       case 'ma-revert':
         if(writable()&&!request&&confirm('저장 전 변경사항을 취소할까요?')){
+          resetRules();
           changeDraft(saved.expenses.slice());
           if(conflict)void sync();
         }break;
       case 'ma-add': edit([]);break;
-      case 'ma-batch': if(selected.size)edit([...selected]);break;
+      case 'ma-add-rule': edit([],'','');break;
+      case 'ma-batch': if(selected.size)edit([...selected],'batch');break;
       case 'ma-category-edit': {
         const visible=Array.from(el('cost-body').querySelectorAll('[data-ma-check]'),b=>+b.dataset.maCheck);
-        if(categoryFilter&&visible.length)edit(visible);
+        if(categoryFilter&&visible.length)edit(visible,'batch');
         break;
       }
       case 'ma-cancel': clearEditor();break;
@@ -555,13 +677,21 @@
   });
   el('edit-category').addEventListener('change',()=>{
     toggleCategoryInput();
+    categoryChanged();
     if(!el('new-category').disabled)el('new-category').focus();
   });
-  el('new-category').addEventListener('input',()=>el('new-category').setCustomValidity(''));
+  el('new-category').addEventListener('input',()=>{
+    el('new-category').setCustomValidity('');
+    categoryChanged();
+  });
+  el('recur').addEventListener('change',updateRecurrence);
   el('kind').addEventListener('change',()=>{
+    editing.ruleTouched=true;
     el('basis').value=recommended[el('kind').value]||'sales';preview();
   });
-  for(const key of ['basis','edit-trader','edit-product'])el(key).addEventListener('change',preview);
+  for(const key of ['basis','edit-trader','edit-product'])el(key).addEventListener('change',()=>{
+    editing.ruleTouched=true;preview();
+  });
   el('amount').addEventListener('input',preview);
   el('edit-form').addEventListener('submit',apply);
   el('editor').addEventListener('cancel',event=>{event.preventDefault();clearEditor();});

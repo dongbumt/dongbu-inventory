@@ -57,7 +57,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 <link rel="stylesheet" href="styles/welstory-deliveries.css?v=20261204">
 <link rel="stylesheet" href="styles/ledgers.css?v=20261112ledger1">
 <link rel="stylesheet" href="styles/management-profit.css?v=20261218profit1">
-<link rel="stylesheet" href="styles/management-allocation.css?v=20261231categories1">
+<link rel="stylesheet" href="styles/management-allocation.css?v=20261231recurring1">
 <link rel="stylesheet" href="styles/daily-production.css?v=20261219day1">
 <link rel="stylesheet" href="styles/label-stock-split.css?v=20261231purposeSelect1">
 <link rel="stylesheet" href="styles/welstory-notes.css?v=20261202">
@@ -3580,6 +3580,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <details class="ma-help">
           <summary>비용을 어떻게 나누나요?</summary>
           <p>카테고리를 누르면 해당 지출만 보입니다. 이 목록 전체에 같은 기준을 지정하거나 필요한 지출만 체크해 설정하세요. 카테고리만 바꾸려면 비용 종류를 그대로 두세요.</p>
+          <p>카테고리 전체를 일괄 설정하면 ‘다음 달부터 자동 적용’이 기본으로 선택됩니다. 다음 달부터 같은 카테고리의 새 지출에 비용 종류와 배분 기준, 거래처·제품을 적용합니다. 금액과 메모는 복사하지 않습니다.</p>
           <p>한 거래처에만 쓴 돈이면 그 거래처를 선택하세요. 특정 제품에만 쓴 돈이면 제품도 지정할 수 있습니다. 둘 다 ‘전체’이면 공통비로 계산합니다.</p>
           <p>공동 배송비는 출고중량에 따라 나눕니다. A에 80kg, B에 20kg을 배송했다면 배송비 10만 원 중 A에 8만 원, B에 2만 원이 들어갑니다.</p>
           <p>판매 수수료와 사무실 비용은 매출액 비율로, 가공 인건비와 공장 비용은 가공제품 출고중량으로 나누는 것을 추천합니다. 가공제품 중량은 실제 작업시간을 대신하는 추정 기준입니다.</p>
@@ -3592,8 +3593,16 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
             <span>이달 전체 지출과 월 비용 합계 · 환불 차감</span>
           </div>
           <div id="ma-categories" role="group" aria-label="카테고리별 지출 조회"></div>
+          <details id="ma-rules">
+            <summary id="ma-rule-summary">다음 달 자동 배분 기준</summary>
+            <div class="ma-row">
+              <span class="ma-guide">배분 저장 후 다음 달부터 적용됩니다. 이미 저장한 지출별 설정은 유지됩니다.</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="ma-add-rule">+ 기준 추가</button>
+            </div>
+            <div id="ma-rule-list"></div>
+          </details>
           <div class="ma-row ma-filters">
-            <select id="ma-filter" aria-label="비용 상태"><option value="">전체 비용</option><option value="review">검토 필요</option><option value="assigned">배분 완료</option><option value="unallocated">배분 불가</option><option value="exclude">계산 제외</option><option value="manual">추가한 월 비용</option></select>
+            <select id="ma-filter" aria-label="비용 상태"><option value="">전체 비용</option><option value="review">검토 필요</option><option value="assigned">배분 완료</option><option value="auto">자동 적용</option><option value="unallocated">배분 불가</option><option value="exclude">계산 제외</option><option value="manual">추가한 월 비용</option></select>
             <input type="search" id="ma-search" aria-label="지출 검색" placeholder="구매처·카테고리·내용 검색">
             <button type="button" class="btn btn-secondary btn-sm" id="ma-category-edit" hidden></button>
             <button type="button" class="btn btn-secondary btn-sm" id="ma-batch" disabled>선택 항목 설정</button>
@@ -3636,6 +3645,10 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <div id="ma-targets" class="ma-pair">
           <label>거래처<select id="ma-edit-trader"></select></label>
           <label>제품<select id="ma-edit-product"></select></label>
+        </div>
+        <div id="ma-recur-wrap" hidden>
+          <label><input id="ma-recur" type="checkbox">다음 달부터 자동 적용</label>
+          <div id="ma-recur-info"></div>
         </div>
         <div id="ma-preview" role="status"></div>
         <label id="ma-note-label">메모(선택)<input id="ma-note" maxlength="1000" placeholder="예) 해당 거래처 전용 배송"></label>
@@ -25831,7 +25844,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="management-profit-core.js?v=20261219cost1"></script>
 <script src="management-profit.js?v=20261218profit1"></script>
 <script src="management-allocation-core.js?v=20261219cost1"></script>
-<script src="management-allocation.js?v=20261231categories1"></script>
+<script src="management-allocation.js?v=20261231recurring1"></script>
 <script src="daily-production-core.js?v=20261219day1"></script>
 <script src="daily-production-sources.js?v=20261219day1"></script>
 <script src="daily-production.js?v=20261219day1"></script>
