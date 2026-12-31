@@ -8342,13 +8342,26 @@ const KOREA_FIXED_HOLIDAYS = {
   '12-25':'성탄절'
 };
 
+// 연도별 공휴일은 실중량조정의 weight-holidays.ts와 같은 날짜를 사용합니다.
 const KOREA_YEAR_HOLIDAYS = {
+  2025: {
+    '2025-01-27':'임시공휴일',
+    '2025-01-28':'설날 연휴',
+    '2025-01-29':'설날',
+    '2025-01-30':'설날 연휴',
+    '2025-03-03':'삼일절 대체공휴일',
+    '2025-05-06':'대체공휴일',
+    '2025-06-03':'대통령선거일',
+    '2025-10-05':'추석 연휴',
+    '2025-10-06':'추석',
+    '2025-10-07':'추석 연휴',
+    '2025-10-08':'추석 대체공휴일'
+  },
   2026: {
     '2026-02-16':'설날 연휴',
     '2026-02-17':'설날',
     '2026-02-18':'설날 연휴',
     '2026-03-02':'삼일절 대체공휴일',
-    '2026-05-01':'근로자의날',
     '2026-05-24':'부처님오신날',
     '2026-05-25':'부처님오신날 대체공휴일',
     '2026-06-03':'지방선거일',
@@ -8357,14 +8370,42 @@ const KOREA_YEAR_HOLIDAYS = {
     '2026-09-25':'추석',
     '2026-09-26':'추석 연휴',
     '2026-10-05':'개천절 대체공휴일'
+  },
+  2027: {
+    '2027-02-06':'설날 연휴',
+    '2027-02-07':'설날',
+    '2027-02-08':'설날 연휴',
+    '2027-02-09':'설날 대체공휴일',
+    '2027-05-03':'근로자의날 대체공휴일',
+    '2027-05-13':'부처님오신날',
+    '2027-07-19':'제헌절 대체공휴일',
+    '2027-08-16':'광복절 대체공휴일',
+    '2027-09-14':'추석 연휴',
+    '2027-09-15':'추석',
+    '2027-09-16':'추석 연휴',
+    '2027-10-04':'개천절 대체공휴일',
+    '2027-10-11':'한글날 대체공휴일',
+    '2027-12-27':'성탄절 대체공휴일'
+  },
+  2028: {
+    '2028-01-26':'설날 연휴',
+    '2028-01-27':'설날',
+    '2028-01-28':'설날 연휴',
+    '2028-04-12':'국회의원선거일',
+    '2028-05-02':'부처님오신날',
+    '2028-10-02':'추석 연휴',
+    '2028-10-03':'개천절·추석',
+    '2028-10-04':'추석 연휴',
+    '2028-10-05':'추석 대체공휴일'
   }
 };
 
 function getKoreanHoliday(date){
-  const fixed = KOREA_FIXED_HOLIDAYS[date.slice(5)];
+  const md = date.slice(5);
   const year = date.slice(0,4);
-  const yearly = KOREA_YEAR_HOLIDAYS[year]?.[date];
-  return yearly || fixed || '';
+  if(year >= '2026' && md === '05-01') return '근로자의날';
+  if(year >= '2026' && md === '07-17') return '제헌절';
+  return KOREA_YEAR_HOLIDAYS[year]?.[date] || KOREA_FIXED_HOLIDAYS[md] || '';
 }
 
 function getDailyProductionInputMap(){
@@ -8400,18 +8441,23 @@ function renderScheduleCalendar(){
   const lastDate = new Date(year, mon, 0).getDate();
   const startDay = first.getDay();
   const prodInputMap = getDailyProductionInputMap();
-  const monthProdInput = Object.entries(prodInputMap)
-    .filter(([date])=>date.startsWith(month))
-    .reduce((sum, [,qty])=>sum + qty, 0);
-  const monthProdDays = Object.entries(prodInputMap)
-    .filter(([date, qty])=>date.startsWith(month) && qty > 0)
-    .length;
-  const avgDailyProdInput = monthProdDays > 0 ? monthProdInput / monthProdDays : 0;
+  // 월 실적은 모두 표시하고, 일평균의 중량과 일수만 평일 생산분으로 한정합니다.
+  const monthProduction = Object.entries(prodInputMap)
+    .filter(([date, qty])=>date.startsWith(month + '-') && qty > 0);
+  const workdayProduction = monthProduction.filter(([date])=>{
+    const weekday = new Date(date).getUTCDay();
+    return weekday >= 1 && weekday <= 5 && !getKoreanHoliday(date);
+  });
+  const sumInput = days => days.reduce((sum, [,qty])=>sum + qty, 0);
+  const monthProdInput = sumInput(monthProduction);
+  const averageText = workdayProduction.length
+    ? `${(sumInput(workdayProduction) / workdayProduction.length).toFixed(2)}KG (주말·공휴일 제외 ${workdayProduction.length}일 기준)`
+    : '— (주말·공휴일 제외 시 생산일 없음)';
   const title = document.getElementById('sch-calendar-title');
   if(title) title.innerHTML = `
     <span style="font-size:22px;font-weight:900;color:#2c3e50;">${year}년 ${mon}월</span>
     ${monthProdInput ? `<span style="font-size:12px;font-weight:800;color:#9a5d00;background:#fff7e6;border:1px solid #f6d7a7;border-radius:999px;padding:4px 10px;">
-      생산일 ${monthProdDays}일 · 생산중량 ${monthProdInput.toFixed(2)}KG · 평균일일생산량 ${avgDailyProdInput.toFixed(2)}KG
+      생산일 ${monthProduction.length}일 · 생산중량 ${monthProdInput.toFixed(2)}KG · 평균일일생산량 ${averageText}
     </span>` : ''}
   `;
 

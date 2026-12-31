@@ -108,7 +108,36 @@ for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm
     assert.equal(await page.locator('.sch-day[data-schedule-date="2026-09-25"] .sch-event').count(),1);
     await page.locator('.sch-day[data-schedule-date="2026-09-25"] .sch-event button').click();
     await page.waitForFunction(()=>!scheduleWritePending);assert.equal(await page.locator('.sch-day[data-schedule-date="2026-09-25"] .sch-event').count(),0);
+    // Same-day entries across both sources count as one day. Keep all production visible.
+    await page.evaluate(()=>{
+      const entry=(date,qty)=>({date,inputs:[{qty}]});
+      EXCEL_PROD=[entry('2026/09/23',40),entry('2026/08/31',900)];
+      userProdEntries=[
+        entry('2026-09-22',0),entry('2026-09-23',60),entry('2026-09-24',300),
+        entry('2026-09-25',400),entry('2026-09-26',500),entry('2026-09-27',600),
+        entry('2026-09-28',150),entry('2026-10-01',900),
+        entry('2027-01-01',300),entry('2027-01-02',400),entry('2027-01-03',500),
+        entry('2027-02-08',300),entry('2027-02-09',400),entry('2027-02-10',120)
+      ];
+      renderScheduleCalendar();
+    });
+    const summary=()=>page.locator('#sch-calendar-title').innerText();
+    assert.match(await summary(),/생산일 6일 · 생산중량 2050\.00KG · 평균일일생산량 125\.00KG .*주말·공휴일 제외 2일 기준/);
+    assert.match(await day('2026-09-24').innerText(),/생산량 300\.00 KG/);
+    assert.match(await day('2026-09-27').innerText(),/생산량 600\.00 KG/);
     await page.screenshot({path:path.join(artifacts,'schedule-calendar.png'),fullPage:true});
+    const showMonth=month=>page.evaluate(value=>{
+      document.getElementById('sch-month').value=value;
+      renderScheduleCalendar();
+    },month);
+    await showMonth('2027-01');
+    assert.match(await summary(),/생산일 3일 · 생산중량 1200\.00KG · 평균일일생산량 —/);
+    await showMonth('2027-02');
+    assert.match(await summary(),/평균일일생산량 120\.00KG .*주말·공휴일 제외 1일 기준/);
+    assert.match(await day('2027-02-09').innerText(),/대체공휴일/);
+    await showMonth('2027-03');
+    assert.doesNotMatch(await summary(),/평균일일생산량|NaN|Infinity/);
+    console.log('PASS: monthly totals and daily details, weekday production average, holidays, substitutes and empty months');
     assert.deepEqual(errors,[]);
     console.log('PASS: real mouse drag, stable ID/text/metadata, adjacent months, same-day no-op, failed/denied saves, pending locks, draft preservation, update rights, button/external/stale drag rejection, session isolation and existing add/delete');
     console.log('Artifacts: '+artifacts);
