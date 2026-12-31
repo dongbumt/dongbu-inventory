@@ -91,18 +91,39 @@
       if(!allowed())status('조회 권한이 없습니다.',true);
     }
   }
+  // Store-specific production instruction, without changing the order or SKU.
+  const melaStoreEnd=/하우스플랜\s*\(\s*의정부\s*\)(?:\s*점)?$/;
+  function melaRed(el){
+    el.style.color='#c62828';el.style.fontWeight='700';
+    el.style.printColorAdjust='exact';
+    return el;
+  }
+  function appendMelaText(el,value){
+    const text=String(value??'');
+    const re=/하우스플랜\s*\(\s*의정부\s*\)(?:\s*점)?(?:\s+\(?[\d,]+(?:\.\d+)?\s*(?:BOX|KG|PAC)\)?)?(?=$|[\s,;/])/gi;
+    let start=0;
+    for(const m of text.matchAll(re)){
+      el.append(text.slice(start,m.index));
+      const mark=melaRed(el.ownerDocument.createElement('strong'));
+      mark.textContent=m[0]+' [멜라스펙]';
+      el.append(mark);start=m.index+m[0].length;
+    }
+    el.append(text.slice(start));
+  }
   function renderAllocations(td,value){
     // The last number belongs to the unit, even when the center has no gate number.
     for(const part of String(value??'').split(/\s*\/\s*/)){
       if(td.hasChildNodes())td.append(' / ');
       const match=part.trim().match(/^(.+?)\s+([\d,]+(?:\.\d+)?)\s*(BOX|KG|PAC)$/i);
-      if(!match){td.append(part);continue;}
+      if(!match){appendMelaText(td,part);continue;}
       const [,center,qty,unit]=match;
       // Let long outlet names wrap; only the quantity and its unit stay together.
       const amount=td.ownerDocument.createElement('strong');
       amount.textContent='('+qty+' '+unit+')';
       amount.style.whiteSpace='nowrap';
-      td.append(center.replace(/\s+(\d+)$/,' $1번')+' ',amount);
+      appendMelaText(td,center.replace(/\s+(\d+)$/,' $1번')+' ');
+      if(melaStoreEnd.test(center.trim()))melaRed(amount);
+      td.append(amount);
     }
   }
   function renderPack(td,value){
@@ -212,7 +233,8 @@
           const li=document.createElement('li'), unit=units[x.unit]||x.unit;
           const qty=x.kind==='added'?'+'+number(x.after)+' '+unit:x.kind==='removed'?number(x.before)+' '+unit+' → 0':number(x.before)+' → '+number(x.after)+' '+unit;
           const weight=x.beforeBoxKg!==x.afterBoxKg&&x.kind==='changed'?' · 박스당 '+kg(x.beforeBoxKg)+' → '+kg(x.afterBoxKg):'';
-          li.append(badge(x.slot,kinds[x.kind]),' '+x.center+' · '+x.store+' / '+x.name+' '+qty+weight+(x.previousSlot==null && x.previousAt?' (새 기준 '+checkTime.format(new Date(x.previousAt))+' 이후 확인)':x.previousSlot!=null && x.previousSlot<x.slot-1?' ('+slotTime(x.previousSlot)+' 이후 확인)':''));
+          li.append(badge(x.slot,kinds[x.kind]));
+          appendMelaText(li,' '+x.center+' · '+x.store+' / '+x.name+' '+qty+weight+(x.previousSlot==null && x.previousAt?' (새 기준 '+checkTime.format(new Date(x.previousAt))+' 이후 확인)':x.previousSlot!=null && x.previousSlot<x.slot-1?' ('+slotTime(x.previousSlot)+' 이후 확인)':''));
           ul.append(li);
         }
         group.append(ul);
@@ -247,7 +269,8 @@
           e.kind==='removed'?number(e.before)+' '+unit+' → 0':
           number(e.before)+' → '+number(e.after)+' '+unit;
         const weight=e.beforeBoxKg!==e.afterBoxKg&&e.kind==='changed'?' · 박스당 '+kg(e.beforeBoxKg)+' → '+kg(e.afterBoxKg):'';
-        li.append(historyBadge(round.checkedAt,kinds[e.kind]||'변경'),' '+e.center+' · '+e.store+' / '+e.name+' '+qty+weight);
+        li.append(historyBadge(round.checkedAt,kinds[e.kind]||'변경'));
+        appendMelaText(li,' '+e.center+' · '+e.store+' / '+e.name+' '+qty+weight);
         ul.append(li);
         const k=e.name+'|'+e.unit,marks=byName.get(k)||{};
         if(!marks[e.kind])marks[e.kind]=round.checkedAt;
@@ -286,7 +309,8 @@
     const delta=document.createDocumentFragment();
     for(const x of changes){
       const item=document.createElement('li');
-      item.append(historyBadge(s.observedAt,'추가'),' '+x.center+' · '+x.store+' / '+x.name+' +'+number(x.qty)+' '+(units[x.unit]||x.unit)+(x.unit!=='KG'&&x.kg!=null?' (+'+kg(x.kg)+')':''));
+      item.append(historyBadge(s.observedAt,'추가'));
+      appendMelaText(item,' '+x.center+' · '+x.store+' / '+x.name+' +'+number(x.qty)+' '+(units[x.unit]||x.unit)+(x.unit!=='KG'&&x.kg!=null?' (+'+kg(x.kg)+')':''));
       delta.append(item);
     }
     field('added').replaceChildren(delta);field('delta').hidden=!changes.length;
