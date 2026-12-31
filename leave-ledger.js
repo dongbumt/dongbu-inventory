@@ -179,5 +179,29 @@
     const amount=unresolved?null:items.reduce((n,t)=>n+Math.max(0,t.delta),additional);
     return {view,terms,extra,days,paid,review,amount,items};
   }
-  return {start,end,monthDate,fiscalGrant,termsAt,price,usage,calculate,summary,payments,retirement};
+  // Only expired lots are settled here. Historical payments must still be outstanding today.
+  function batchPlan(employees,records,deductions,expiryYear,payDate,today){
+    const groups=[],review=[];
+    for(const emp of employees){
+      if(!emp.hireDate || emp.hireDate>payDate || emp.resignDate)continue;
+      const asOf=summary(emp,records,deductions,payDate);
+      const current=payDate<today ? summary(emp,records,deductions,today) : asOf;
+      const live=payments(emp,current);
+      const items=[];
+      for(const p of payments(emp,asOf)){
+        if(year(p.expires)!==expiryYear || p.expires>=payDate || p.delta===0)continue;
+        const now=live.find(r=>r.key===p.key);
+        if(now?.delta===0)continue;
+        if(asOf.conflict || current.conflict || !Number.isSafeInteger(p.delta) || p.delta<=0 ||
+           !now || now.delta!==p.delta || now.left!==p.left || now.paid.length!==p.paid.length){
+          review.push(emp.name);
+          continue;
+        }
+        items.push(p);
+      }
+      if(items.length)groups.push({id:emp.id,name:emp.name,items,total:items.reduce((n,p)=>n+p.delta,0)});
+    }
+    return {groups,review:[...new Set(review)]};
+  }
+  return {start,end,monthDate,fiscalGrant,termsAt,price,usage,calculate,summary,payments,retirement,batchPlan};
 });

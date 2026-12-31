@@ -72,9 +72,12 @@ window.LeaveUI = (function(L){
     if(!closed) return true;
     toast(closed+'년 마감 내역이 있습니다. 마감 해제 후 변경하세요.');return false;
   }
+  function auditEntry(label,before,after){
+    return {at:new Date().toISOString(),by:window.DBMTAuth?.auditIdentity()?.userName||'',label,before,after};
+  }
   function journal(e,label,before,after){
     const book=e.leaveBook ||= {};
-    (book.history ||= []).push({at:new Date().toISOString(),by:window.DBMTAuth?.auditIdentity()?.userName||'',label,before,after});
+    (book.history ||= []).push(auditEntry(label,before,after));
   }
   function changedRecord(key,old,row){
     const item=row || old;
@@ -150,6 +153,7 @@ window.LeaveUI = (function(L){
   function renderPay(){
     const pane=el('leave-pay');
     pane.hidden=!can('view');
+    el('lp-batch-open').hidden=pane.hidden || !can('update');
     const tbody=el('leave-pay-body');
     tbody.replaceChildren();
     if(pane.hidden)return;
@@ -321,8 +325,121 @@ window.LeaveUI = (function(L){
   function termsAtFirstExpiry(e,t){
     return !L.payments(e,ledger(e,today())).some(p=>p.expires>='2026-01-01' && p.due<t.from && p.target===null);
   }
+  const batchDialog=()=>el('lp-batch');
+  const batchAllowed=()=>can('view') && can('update');
+  const batchSource=()=>({employees,leaveRecs,leaveDeductRecs});
+  const batchChecks=()=>Array.from(el('lp-batch-list').querySelectorAll('input:checked'));
+  let batch=null;
+  function batchTotals(){
+    if(!batch)return;
+    const checked=batchChecks();
+    const selected=checked.map(c=>batch.groups[+c.value]);
+    const total=selected.reduce((sum,g)=>sum+g.total,0);
+    const count=selected.reduce((sum,g)=>sum+g.items.length,0);
+    const all=el('lp-batch-all');
+    all.checked=!!selected.length && selected.length===batch.groups.length;
+    all.indeterminate=!!selected.length && !all.checked;
+    all.disabled=saving || !batch.groups.length;
+    el('lp-batch-count').textContent=selected.length+'명 · '+count+'건';
+    el('lp-batch-total').textContent=won(total);
+    el('lp-batch-save').disabled=saving || !selected.length || batch.day>today() || !batchAllowed();
+    return {selected,total,count};
+  }
+  function drawBatch(){
+    const year=+el('lp-batch-year').value, day=el('lp-batch-date').value;
+    const valid=day && el('lp-batch-date').validity.valid;
+    const {groups,review}=valid ? L.batchPlan([...employees].sort(compareEmployeePosition),
+      leaveRecs,leaveDeductRecs,year,day,today()) : {groups:[],review:[]};
+    batch={groups,day,year,source:JSON.stringify(batchSource()),asOf:today()};
+    el('lp-batch-list').innerHTML=groups.map((g,i)=>{
+      const rows=g.items.map(p=>'<span class="lp-batch-line"><span>'+p.expires+' 만료 · '+paidName(p)+
+        ' '+fmt(p.left)+'일'+(p.amount?' (잔액)':'')+'</span>'+(g.items.length>1?'<span>'+won(p.delta)+'</span>':'')+'</span>').join('');
+      return '<label><input type="checkbox" checked value="'+i+'" aria-label="'+htmlEscape(g.name)+'">'+
+        '<span><strong>'+htmlEscape(g.name)+'</strong><b>'+won(g.total)+'</b>'+rows+'</span></label>';
+    }).join('') || '<p>'+(valid?'지급일 전에 만료된 미지급 건이 없습니다.':'지급일을 확인하세요.')+'</p>';
+    const notes=[];
+    if(day>today())notes.push('미리보기 · 지급일 전에는 저장할 수 없습니다.');
+    if(review.length)notes.push('개별 확인 필요: '+review.join(', '));
+    el('lp-batch-note').textContent=notes.join(' ');
+    batchTotals();
+  }
+  function openBatch(){
+    if(saving || !batchAllowed())return;
+    const year=activeYear(), sel=el('lp-batch-year');
+    const selected=Math.min(year,Math.max(2026,Number(selectedDate().slice(0,4))));
+    const yearEnd=today()===L.end(selected);
+    sel.replaceChildren();
+    for(let y=year;y>=2026;y--)sel.add(new Option(y+'년',y));
+    sel.value=selected;
+    el('lp-batch-date').value=yearEnd ? (selected+1)+'-01-05' : today();
+    if(selected===year && year>2026 && today().slice(5,7)==='01')sel.value=year-1;
+    drawBatch();
+    batchDialog().showModal();
+  }
+  function closeBatch(){
+    batch=null;
+    batchDialog().close();
+    el('lp-batch-list').replaceChildren();
+    for(const id of ['note','count','total'])el('lp-batch-'+id).textContent='';
+  }
+  async function saveBatch(){
+    if(saving || !batch || !batchDialog().open || !batchAllowed())return;
+    const {day,year,source,asOf}=batch, {selected,total,count}=batchTotals();
+    if(!day || day>today() || !selected.length)return;
+    if(day!==el('lp-batch-date').value || year!==+el('lp-batch-year').value ||
+       asOf!==today() || source!==JSON.stringify(batchSource())){
+      drawBatch();
+      el('lp-batch-note').textContent='자료가 변경되었습니다. 대상을 다시 확인하세요.';
+      return;
+    }
+    if(!confirm(day+' · '+year+'년 만료분\n'+selected.length+'명 '+count+'건 · 세전 '+won(total)+
+        '\n실제 지급을 마친 내역만 기록하실까요?\n계좌 이체는 실행되지 않습니다.'))return;
+    const token=getSupabasePassword();
+    if(!token || !batchAllowed()){el('lp-batch-note').textContent='로그인 상태와 지급 기록 권한을 확인하세요.';return;}
+    const changes=selected.map(g=>{
+      const entries=g.items.map(p=>({id:hrId(),key:p.key,date:day,expires:p.expires,amount:p.delta,
+        type:'정산',memo:'연차수당 일괄 지급',days:p.left,terms:p.terms}));
+      const audit=auditEntry(day+' 일괄 지급 기록 ('+year+'년 만료분 '+entries.length+'건)',
+        '미지급 '+won(g.total),'지급 '+won(g.total));
+      return {id:g.id,entries,audit};
+    });
+    saving=true;
+    const modal=batchDialog();
+    modal.querySelectorAll('button,input,select').forEach(x=>x.disabled=true);
+    el('lp-batch-note').textContent='지급 기록 저장 중…';
+    let committed=false;
+    try{
+      const result=await sbRpc('dbmt_erp_record_leave_batch',{
+        p_token:token,p_expected:JSON.parse(source),p_changes:changes,p_date:day,p_year:year
+      });
+      if(!result?.ok || result.count!==count)throw new Error();
+      committed=true;
+      if(token!==getSupabasePassword() || !batchAllowed() || source!==JSON.stringify(batchSource())){
+        closeBatch();
+        toast('저장 완료 · 새로고침하여 최신 내역을 확인하세요.');return;
+      }
+      for(const change of changes){
+        const book=employee(change.id).leaveBook;
+        (book.payments ||= []).push(...change.entries);
+        (book.history ||= []).push(change.audit);
+      }
+      cacheLeaveBatch(count,day);
+      closeBatch();
+      renderEmployees();renderLeaves();
+      toast('연차수당 '+selected.length+'명 '+count+'건 지급 기록을 저장했습니다.');
+    }catch(err){
+      closeBatch();
+      toast(err.code==='P0001' ? err.message :
+        (committed?'서버 저장 완료':'저장 결과 확인 필요')+' · 새로고침 후 지급 이력을 확인하세요.');
+    }finally{
+      saving=false;
+      modal.querySelectorAll('button,input,select').forEach(x=>x.disabled=false);
+      el('lp-batch-save').disabled=true;
+    }
+  }
   function sessionChanged(){
     if(!el('leave-pay'))return;
+    closeBatch();
     if(dialog().open)dialog().close();
     el('lp-detail').replaceChildren();
     el('leave-pay-body').replaceChildren();
@@ -331,6 +448,17 @@ window.LeaveUI = (function(L){
     if(can('view') && el('p-leaves').classList.contains('active') && el('lv-asof').value)renderPay();
   }
   function init(){
+    el('lp-batch-open').addEventListener('click',openBatch);
+    el('lp-batch-cancel').addEventListener('click',closeBatch);
+    batchDialog().addEventListener('cancel',ev=>{ev.preventDefault();if(!saving)closeBatch();});
+    el('lp-batch-date').addEventListener('change',drawBatch);
+    el('lp-batch-year').addEventListener('change',drawBatch);
+    el('lp-batch-list').addEventListener('change',batchTotals);
+    el('lp-batch-all').addEventListener('change',ev=>{
+      el('lp-batch-list').querySelectorAll('input').forEach(c=>c.checked=ev.target.checked);
+      batchTotals();
+    });
+    el('lp-batch-save').addEventListener('click',saveBatch);
     el('leave-pay-body').addEventListener('click',ev=>{
       const b=ev.target.closest('[data-emp]');
       if(b) open(b.dataset.emp,selectedDate());

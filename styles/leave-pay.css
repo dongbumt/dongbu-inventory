@@ -33,3 +33,40 @@
 .lp-dates .lv-retired-filter{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
 #lv-include-retired{width:15px;height:15px;padding:0;margin:0;cursor:pointer}
 #lp-dialog .btn:focus-visible{outline:2px solid #666}
+#leave-pay .lp-pay-head{flex-wrap:wrap;gap:8px}
+.lp-pay-head #lp-when{margin-right:auto}
+#lp-batch-open[hidden]{display:none}
+#lp-batch{
+  width:min(520px,96vw);max-width:96vw;max-height:90dvh;margin:auto;padding:20px;
+  border:0;border-radius:8px;box-shadow:0 8px 32px #0002;color:var(--text);
+  font-size:13px;font-variant-numeric:tabular-nums;
+}
+#lp-batch[open]{display:flex;flex-direction:column}
+#lp-batch::backdrop{background:#1118}
+#lp-batch h3{margin:0 0 6px;font-size:17px}
+#lp-batch .lp-fields{margin-bottom:16px}
+#lp-batch .lp-fields label{flex:1;min-width:0}
+#lp-batch .lp-fields :is(select,input){height:36px;margin-top:4px;box-sizing:border-box;min-width:0}
+#lp-batch input[type=checkbox]{width:16px;height:16px;flex:none;cursor:pointer;margin:0;accent-color:var(--blue)}
+.lp-batch-head,.lp-batch-foot,.lp-batch-head label,#lp-batch-list label{display:flex;align-items:center;gap:10px}
+.lp-batch-head{padding:9px 8px;justify-content:space-between;background:#f5f6f7;border-block:1px solid var(--border);font-size:12px}
+#lp-batch-list{overflow-y:auto;min-height:52px}
+#lp-batch-list label{cursor:pointer;padding:12px 8px;border-bottom:1px solid var(--border)}
+#lp-batch-list label:hover{background:#f8f9fa}
+#lp-batch-list label>span{flex:1;min-width:0;display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px}
+#lp-batch-list strong{font-size:14px;overflow-wrap:anywhere}
+#lp-batch-list b{font-size:15px}
+.lp-batch-line{grid-column:1/-1;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;font-size:12px;color:#56606c}
+#lp-batch-list p{padding:18px 4px;text-align:center}
+#lp-batch-note:not(:empty){margin-top:10px;font-size:12px;color:#73500e;line-height:1.5}
+.lp-batch-foot{margin-top:14px;flex-wrap:wrap;gap:8px}
+.lp-batch-foot>div{display:grid;gap:2px;margin-right:auto}
+.lp-batch-foot strong{font-size:18px}
+@media(max-width:460px){
+  #lp-batch{padding:14px}
+  #lp-batch .lp-fields label:last-child{flex:1.35}
+  #lp-batch .lp-fields input{padding-inline:4px}
+  .lp-batch-foot>div{flex-basis:100%;display:flex;justify-content:space-between;align-items:center}
+  .lp-batch-foot button{justify-content:center;flex:1;white-space:nowrap}
+  .lp-batch-foot #lp-batch-save{flex:2}
+}

@@ -120,6 +120,99 @@ async function checkAttendanceRoster(page){
   console.log('Attendance roster, position and hire-date order, selected-year retirees and active-only controls passed');
 }
 
+async function checkBatch(page){
+  const fixture=['2024-02-01','2024-05-01','2023-03-01','2025-12-03','2026-07-09']
+    .map((hireDate,i)=>({name:'테스트'+i,id:'batch'+i,hireDate,position:'사원',
+      leaveBook:{rates:[{from:'2026-01-01',rate:12000,hours:8},{from:jan,rate:15000,hours:8}]}}));
+  const payDay='2027-01-05';
+  const plan=(staff=fixture,day=payDay)=>L.batchPlan(staff,[],[],2026,day,payDay);
+  const due=plan().groups;
+  assert.equal(due.length,4);
+  assert.equal(due.flatMap(g=>g.items).length,5);
+  assert.equal(plan(fixture,dec).groups.length,1,'No advances on the expiry date');
+  const sample=structuredClone(fixture[0]);
+  const item=due[0].items[0];
+  sample.leaveBook.payments=[{key:item.key,amount:60000,date:'2027-01-02'}];
+  assert.equal(plan([sample]).groups[0].total,item.target-60000);
+  assert.equal(plan([sample],jan).groups.length,0,'A later payment requires review');
+  assert.equal(plan([{...sample,resignDate:dec}]).groups.length,0);
+  assert.deepEqual(plan([{...sample,leaveBook:{}}]).review,[sample.name]);
+  const sum=due.reduce((n,g)=>n+g.total,0);
+  const money=n=>n.toLocaleString('ko-KR')+'원';
+  await page.clock.setFixedTime(new Date(dec+'T12:00:00+09:00'));
+  await page.evaluate(rows=>{
+    employees=rows;leaveRecs=[];leaveDeductRecs=[];
+    window.DBMTAuth.getSessionToken=()=> 'fixture';
+    window.calls=[];
+    window.sbRpc=async (name,body)=>{
+      window.calls.push({name,body});
+      if(window.failBatch)throw new Error('test failure');
+      return {ok:true,count:body.p_changes.flatMap(g=>g.entries).length};
+    };
+    window.confirm=()=>window.approved;
+    renderEmployees();renderLeaves();
+  },fixture);
+  const ui=s=>page.locator('#lp-batch-'+s);
+  const open=()=>ui('open').click({timeout:4000});
+  const calls=()=>page.evaluate(()=>window.calls.length);
+  await open();
+  assert.equal(await ui('date').inputValue(),payDay);
+  assert.equal(await ui('count').innerText(),'4명 · 5건');
+  assert.equal(await ui('total').innerText(),money(sum));
+  assert.equal(await ui('save').isDisabled(),true);
+  assert.equal(await calls(),0);
+  await ui('cancel').click();
+  await page.clock.setFixedTime(new Date(payDay+'T12:00:00+09:00'));
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await open();
+  assert.equal(await ui('year').inputValue(),'2026');
+  await ui('year').selectOption('2027');
+  assert.equal(await ui('save').isDisabled(),true);
+  await ui('year').selectOption('2026');
+  await ui('all').uncheck();
+  assert.equal(await ui('save').isDisabled(),true);
+  await ui('list').getByLabel('테스트3').check();
+  assert.equal(await ui('count').innerText(),'1명 · 2건');
+  assert.equal(await ui('total').innerText(),money(due[3].total));
+  await ui('all').check();
+  await ui('save').click();
+  assert.equal(await calls(),0,'Declining confirmation must not save');
+  await page.evaluate(()=>{window.approved=true;employees[0].name='이름 변경';});
+  await ui('save').click();
+  assert.equal(await calls(),0,'A stale preview cannot save');
+  await page.evaluate(()=>window.failBatch=true);
+  await ui('save').click();
+  assert.equal(await calls(),1);
+  assert.equal(await page.evaluate(()=>employees.some(e=>e.leaveBook.payments)),false);
+  await page.evaluate(()=>window.failBatch=false);
+  await open();
+  for(const width of [1440,375]){
+    await page.setViewportSize({width,height:width===375?760:940});
+    const modal=page.locator('#lp-batch');
+    assert(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+    if(process.env.LEAVE_TEST_SHOTS)await modal.screenshot({path:path.join(process.env.LEAVE_TEST_SHOTS,'batch-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1440,height:940});
+  await ui('save').click();
+  const saved=await page.evaluate(()=>({call:window.calls.at(-1),rows:employees}));
+  assert.equal(await calls(),2);
+  assert.equal(saved.call.name,'dbmt_erp_record_leave_batch');
+  assert.equal(saved.call.body.p_date,payDay);
+  assert.equal(saved.call.body.p_changes.length,4);
+  const checks=saved.rows.flatMap(e=>e.leaveBook.payments||[]);
+  assert.equal(checks.length,5);
+  assert(checks.every(p=>p.terms.rate===12000 && p.date===payDay && p.type==='정산'));
+  assert.equal(checks.reduce((s,p)=>s+p.amount,0),sum);
+  assert.equal(plan(saved.rows).groups.length,0);
+  assert.deepEqual(saved.rows[4],fixture[4]);
+  await open();
+  assert.equal(await ui('save').isDisabled(),true);
+  await ui('cancel').click();
+  await page.evaluate(()=>{window.DBMTAuth.can=(menu,action)=>action==='view';renderLeaves();});
+  assert.equal(await ui('open').isVisible(),false);
+  console.log('Batch preview, expiry dates, selection, stale data, permissions, failure and payment history passed');
+}
+
 async function browserTest(){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({channel:process.env.TEST_BROWSER||'msedge',headless:true});
@@ -213,6 +306,7 @@ async function browserTest(){
     assert.equal(await page.evaluate(()=>document.getElementById('rs-leavepay').readOnly),true);
     await page.evaluate(()=>closeResignModal());
     await checkAttendanceRoster(page);
+    await checkBatch(page);
     await page.evaluate(()=>{window.DBMTAuth.can=()=>false;LeaveUI.sessionChanged()});
     assert.equal(await page.locator('#leave-pay-body tr').count(),0);
     assert.deepEqual(errors,[]);

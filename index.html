@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>동부엠티 ERP 시스템</title>
 <link rel="icon" type="image/x-icon" href="assets/company-erp.ico">
-<script src="leave-ledger.js?v=20261230half1"></script>
-<link rel="stylesheet" href="styles/leave-pay.css?v=20261230attendance1">
+<script src="leave-ledger.js?v=20261231batch1"></script>
+<link rel="stylesheet" href="styles/leave-pay.css?v=20261231batch1">
 <script src="stock-locations.js?v=20261201"></script>
 <script src="stock-ledger.js?v=20261230movenote1"></script>
 <script src="ledger-model.js?v=20261223merge1"></script>
@@ -3104,7 +3104,11 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
   </div>
   <div class="card" id="leave-pay" hidden>
-    <div class="section-header"><div class="card-title"><div class="ct-bar" style="background:#666"></div>연차수당 정산</div><span id="lp-when"></span></div>
+    <div class="section-header lp-pay-head">
+      <div class="card-title"><div class="ct-bar" style="background:#666"></div>연차수당 정산</div>
+      <span id="lp-when"></span>
+      <button type="button" class="btn btn-sm btn-primary" id="lp-batch-open" hidden>연차수당 일괄 지급처리</button>
+    </div>
     <div id="lp-total"></div>
     <div class="tbl-wrap">
       <table><thead><tr><th>직원</th><th>발생분</th><th>사용기한</th><th>미사용</th><th>통상시급 × 소정시간</th>
@@ -3113,6 +3117,24 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       </table>
     </div>
     <dialog id="lp-dialog" aria-label="연차수당 상세"><div id="lp-detail"></div></dialog>
+    <dialog id="lp-batch" aria-labelledby="lp-batch-title">
+      <h3 id="lp-batch-title">연차수당 일괄 지급처리</h3>
+      <div class="lp-fields">
+        <label>만료 연도<select id="lp-batch-year"></select></label>
+        <label>지급일<input id="lp-batch-date" type="date" required></label>
+      </div>
+      <div class="lp-batch-head">
+        <label><input type="checkbox" id="lp-batch-all"> 전체 선택</label>
+        <span>지급액 (세전)</span>
+      </div>
+      <div id="lp-batch-list"></div>
+      <div id="lp-batch-note" role="status"></div>
+      <div class="lp-batch-foot">
+        <div aria-live="polite"><span id="lp-batch-count"></span><strong id="lp-batch-total"></strong></div>
+        <button type="button" class="btn btn-secondary" id="lp-batch-cancel">닫기</button>
+        <button type="button" class="btn btn-primary" id="lp-batch-save" disabled>일괄 지급 기록</button>
+      </div>
+    </dialog>
   </div>
 
 </div>
@@ -19976,6 +19998,17 @@ function saveHR(){
   localStorage.setItem('dbmt_leave_deductions', JSON.stringify(leaveDeductRecs));
   return gsSaveAppData();
 }
+// The batch RPC already committed employees. Do not resubmit unrelated local edits.
+function cacheLeaveBatch(count,day){
+  cacheAppDataValue('employees',APP_DATA_REGISTRY.employees,employees);
+  if(dataChangeAppDataSigs){
+    const sig=gsHashText(gsStableStringify(employees));
+    dataChangeAppDataSigs.employees=sig;
+    dataChangeAppDataMeta.employees={sig,count:employees.length};
+  }
+  recordDataChange({menu:'직원정보',action:'수정',target:'연차수당',
+    summary:day+' 연차수당 일괄 지급 기록 '+count+'건'});
+}
 function hrId(){ return Date.now() + Math.random().toString(36).slice(2,6); }
 
 // ── 직원정보 ─────────────────────────────────────────────
@@ -25796,7 +25829,7 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="pda-receipt-split.js?v=20261221pdaprices1"></script>
 <script src="pda-transfer-note.js?v=20261230movenote1"></script>
 <script src="transaction-inline-trader.js?v=20261231rawtrader1"></script>
-<script src="leave-pay.js?v=20261230half1"></script>
+<script src="leave-pay.js?v=20261231batch1"></script>
 <script src="m02-auth.js?v=20261231dispatchdates1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
