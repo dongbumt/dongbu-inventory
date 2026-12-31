@@ -86,6 +86,7 @@ async function sbRpc(name,body){
     }
     const label=i=>page.locator('input[data-label-id="label'+i+'"]');
     const purpose=spec=>page.locator('#label-split-purposes button[data-use-spec="'+spec+'"]');
+    const purposeText=async spec=>(await purpose(spec).textContent()).replace(/\s+/g,' ').trim();
     async function open(count=5){await page.locator('.label-split-open').click();await page.waitForFunction(n=>document.querySelectorAll('#label-split-labels input').length===n,count)}
     const splitCalls=()=>page.evaluate(()=>rpcCalls.filter(call=>call.name==='dbmt_erp_split_label_stock'));
 
@@ -133,7 +134,8 @@ async function sbRpc(name,body){
     });
     await open(90);
     const ribs=purpose('갈비'),expectedIds=[0,1,3,4,6,7,9,10,12,13].map(i=>'label'+i);
-    assert.match(await ribs.innerText(),/갈비[\s\S]*10\s*박스/);
+    assert.equal(await purposeText('갈비'),'갈비 10박스 95KG');
+    assert.equal(await purposeText('제육'),'제육 75박스 747.36KG');
     await ribs.click();
     assert.equal(await ribs.getAttribute('aria-pressed'),'true');
     assert.deepEqual(await page.locator('#label-split-labels input:checked').evaluateAll(nodes=>nodes.map(n=>n.dataset.labelId)),expectedIds);
@@ -230,12 +232,13 @@ async function sbRpc(name,body){
     assert.ok(await page.locator('#label-split-select-all').isChecked());
     assert.ok(await batch('batchA').isDisabled());
     assert.ok(await purpose('제육').isDisabled());
-    assert.match(await purpose('갈비').innerText(),/1박스/);
+    assert.equal(await purposeText('갈비'),'갈비 1박스 20KG');
     assert.equal(await purpose('갈비').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'1 박스');
     assert.ok(await page.locator('#label-split-save').isEnabled());
     await page.evaluate(()=>{Object.assign(fixtureData.labels[4],{selectable:false,pdaState:'split',lockReason:'분할완료'});return DBMTLabelStockSplit.refresh()});
     assert.ok(await purpose('갈비').isDisabled());
+    assert.equal(await purposeText('갈비'),'갈비 0박스 0KG');
     assert.equal(await purpose('갈비').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#label-split-selected-boxes').innerText(),'0 박스');
     assert.ok(await page.locator('#label-split-select-all').isDisabled());

@@ -7,7 +7,8 @@
   const can=()=>Boolean(window.DBMTAuth?.isPersonal() && DBMTAuth.can('production','view') && DBMTAuth.can('production','update'));
   const token=()=>window.DBMTAuth?.getSessionToken()||'';
   const kg=value=>Number(value||0).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2})+' KG';
-  const sum=rows=>Math.round(rows.reduce((total,row)=>total+Number(row.weight),0)*100)/100;
+  const roundKg=value=>Math.round(value*100)/100;
+  const sum=rows=>roundKg(rows.reduce((total,row)=>total+Number(row.weight),0));
   const attemptKey=()=>JSON.stringify([state.token,state.productionId,state.stockRowId]);
   const labels=()=>state.data?.labels||[];
   function selectable(row){
@@ -45,13 +46,14 @@
     labels().forEach(row=>{
       const id=String(row.batchId || row.printedAt || row.id);
       if(!batches.has(id))batches.set(id,{printedAt:row.printedAt,total:0,ids:[],specs:new Set()});
-      if(!purposes.has(row.useSpec))purposes.set(row.useSpec,{total:0,ids:[]});
+      if(!purposes.has(row.useSpec))purposes.set(row.useSpec,{total:0,ids:[],weight:0});
       const batch=batches.get(id),purpose=purposes.get(row.useSpec);
       batch.specs.add(row.useSpec);
       batch.total++;purpose.total++;
       if(selectable(row)){
         batch.ids.push(row.id);
         purpose.ids.push(row.id);
+        purpose.weight+=Number(row.weight);
       }
     });
   }
@@ -125,9 +127,10 @@
     buildGroups();
     const showPurposes=labels().some(label=>label.useSpec);
     el('purpose-toolbar').hidden=!showPurposes;
-    el('purposes').innerHTML=showPurposes?[...purposes].map(([spec,{ids,total}])=>{
+    el('purposes').innerHTML=showPurposes?[...purposes].map(([spec,{ids,total,weight}])=>{
       const name=esc(spec || '용도 미지정');
-      return `<button type="button" class="btn btn-secondary btn-sm" data-use-spec="${esc(spec)}" title="${name} 전체 ${total}박스 중 분할 가능한 ${ids.length}박스 선택 또는 해제"><strong>${name}</strong> ${ids.length}박스</button>`;
+      const amount=`${ids.length}박스 ${roundKg(weight).toLocaleString('ko-KR')}KG`;
+      return `<button type="button" class="btn btn-secondary btn-sm" data-use-spec="${esc(spec)}" title="${name} 전체 ${total}박스 중 분할 가능한 ${amount} 선택 또는 해제"><strong>${name}</strong> ${amount}</button>`;
     }).join(''):'';
     el('batches').innerHTML=[...batches].map(([id,{printedAt,total,ids,specs}])=>{
       const text=ids.length===total || !state.data.canSplit?`${total}박스`:`${ids.length}/${total}박스 가능`;
