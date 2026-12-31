@@ -320,3 +320,119 @@ begin
   end;
 end;
 $pda$;
+
+-- Correct scanned raw shipment customers using the same checked RPC as the list.
+-- Reuse the repriced one-box sale above and scan a separate two-box group.
+do $raw_partner$
+declare
+  tok text:=gen_random_uuid()::text; buyer uuid:=gen_random_uuid(); partner uuid; rid uuid;
+  code text; item jsonb; scans jsonb; mode text; saved jsonb; singles jsonb; grouped jsonb;
+  edits jsonb; invalid jsonb; originals jsonb; rev text; packages jsonb; events jsonb; ledger jsonb;
+  ignored text[]:=array['trader','traderId','businessPartnerId'];
+begin
+  select role_id into strict rid from public.erp_users where login_id='costqa';
+  insert into public.erp_user_sessions(token_hash,user_id,expires_at)
+    select encode(extensions.digest(tok,'sha256'),'hex'),id,now()+interval '10 minutes' from public.erp_users where login_id='costqa';
+  select id into strict partner from public.business_partners b where b.code='PQTEST';
+  insert into public.business_partners(id,code,name,trade_type,active) values
+    (buyer,'PQBUY','QA 신규매출','매출',true),
+    (gen_random_uuid(),'PQIN','QA 매입전용','매입',true),
+    (gen_random_uuid(),'PQOFF','QA 미사용','매출',false);
+  insert into public.prices(id,product,origin,trader,price,raw)
+    values('qa-other-price','QA PDA 원료','국내산','QA 신규매출',9900,'{}');
+  select jsonb_build_array(raw) into strict singles from public.transactions where type='출고' and raw ? '_pdaRawRequestId';
+
+  set local role anon;
+  foreach mode in array array['inbound','outbound'] loop
+    scans:='[]';
+    foreach code in array array['07607600224004601707000003','07607600224004601598000004'] loop
+      item:=public.dbmt_pda_raw_lookup(tok,code,null)->'item';
+      scans:=scans||jsonb_build_array(jsonb_build_object('barcode',item->'code','revision',item->'revision',
+        'rule',item->'ruleKey','labelWeight',item->'weight','checked',true));
+    end loop;
+    saved:=public.dbmt_pda_raw_commit(tok,gen_random_uuid(),mode,'가공장',partner,'2026-12-11',
+      scans,'raw-qa','QA-GROUP',null,case mode when 'inbound' then 3600 else 7200 end,'QA');
+    assert saved->>'ok'='true',saved::text;
+  end loop;
+  reset role;
+  select jsonb_agg(raw order by id) into grouped from public.transactions where type='출고' and lot='QA-GROUP';
+  assert jsonb_array_length(grouped)=2 and grouped#>>'{0,_pdaRawRequestId}'=grouped#>>'{1,_pdaRawRequestId}',grouped::text;
+  select jsonb_agg(to_jsonb(p) order by id) into packages from pda_private.raw_packages p;
+  select jsonb_agg(to_jsonb(e) order by batch_id,package_id) into events from pda_private.raw_events e;
+  select jsonb_agg(to_jsonb(t)-array['trader','business_partner_id','raw'] order by id) into ledger from public.transactions t;
+
+  select jsonb_agg(r||'{"trader":"QA 신규매출"}') into edits from jsonb_array_elements(grouped) r;
+  set local role anon;
+  rev:=public.dbmt_erp_check_inventory(tok,'transactions',null)->>'revision';
+  saved:=public.dbmt_erp_save_transactions_checked(tok,edits,'[]','stale');
+  assert saved->>'code'='inventory_changed',saved::text;
+  reset role;
+  update public.erp_role_permissions set can_update=false where role_id=rid and menu_code='transactions';
+  begin
+    set local role anon;
+    saved:=public.dbmt_erp_save_transactions_checked(tok,edits,'[]',rev);
+    assert saved->>'code'='permission_denied',saved::text;
+  exception when raise_exception then
+    if strpos(sqlerrm,'권한')=0 then raise;end if;
+  end;
+  reset role;
+  update public.erp_role_permissions set can_update=true where role_id=rid and menu_code='transactions';
+
+  -- The legacy path without a revision must not acquire the new permission.
+  begin
+    set local role anon;
+    perform public.dbmt_erp_save_transactions(tok,edits,'[]');
+    assert false,'Unchecked shipment correction succeeded';
+  exception when raise_exception then null;
+  end;
+  reset role;
+
+  -- Reject invalid buyers, mixed scans and changes to any other field in a group.
+  for invalid in
+    select jsonb_build_array((grouped->0)||jsonb_build_object('trader',name))
+      from unnest(array['QA 매입전용','QA 미사용','QA 미등록']) name
+    union all select edits||jsonb_build_array((singles->0)||'{"trader":"QA 신규매출"}')
+    union all select edits||edits
+    union all select jsonb_set(edits,'{1}',(edits->1)||value) from jsonb_array_elements('[
+      {"weight":7},{"_pdaCode":"changed"},{"stockRowId":"raw-b"},{"stockUnitPrice":1},
+      {"price":1,"amount":1},{"traderId":"invalid"},{"businessPartnerId":"invalid"},{"note":"changed"}
+    ]')
+  loop
+    begin
+      set local role anon;
+      perform public.dbmt_erp_save_transactions_checked(tok,invalid,'[]',rev);
+      assert false,'Unexpected success changing scanned shipment';
+    exception when raise_exception then null;
+    end;
+    reset role;
+    assert (select jsonb_agg(raw order by id) from public.transactions where type='출고' and lot='QA-GROUP')=grouped,
+      'Rejected edit changed the scanned shipment';
+  end loop;
+
+  foreach originals in array array[singles,grouped] loop
+    -- The bootstrap runs in a single rolled-back transaction. Simulate a new
+    -- writer so the real inventory trigger publishes a new revision per save.
+    update pda_private.inventory_revision set last_writer=null where singleton;
+    select jsonb_agg(r||'{"trader":"QA 신규매출"}') into edits from jsonb_array_elements(originals) r;
+    set local role anon;
+    rev:=public.dbmt_erp_check_inventory(tok,'transactions',null)->>'revision';
+    saved:=public.dbmt_erp_save_transactions_checked(tok,edits,'[]',rev);
+    reset role;
+    assert saved->>'ok'='true' and jsonb_array_length(saved->'updatedPdaShipments')=jsonb_array_length(originals),saved::text;
+    assert pda_private.erp_inventory_revision()::bigint=rev::bigint+1,'Expected one inventory revision per save';
+    assert (select count(*)=jsonb_array_length(originals) from pda_private.inventory_changes c
+      join jsonb_array_elements(originals) r on c.row_id=r->>'id'
+      where c.kind='transactions' and c.revision=rev::bigint+1),'Missing incremental update';
+    assert (select count(*)=jsonb_array_length(originals) from jsonb_array_elements(originals) r
+      join public.transactions t on t.id=r->>'id'
+      where t.trader='QA 신규매출' and t.business_partner_id=buyer and t.raw->>'trader'=t.trader
+        and t.raw->>'traderId'=buyer::text and t.raw->>'businessPartnerId'=buyer::text
+        and t.raw-ignored=r-ignored and (saved->'updatedPdaShipments') @> jsonb_build_array(t.raw)),
+      'Corrected trader mismatch or a protected field changed';
+  end loop;
+  assert (select jsonb_agg(to_jsonb(t)-array['trader','business_partner_id','raw'] order by id)
+    from public.transactions t)=ledger,'Shipment price, cost, quantity or movement changed';
+  assert (select jsonb_agg(to_jsonb(p) order by id) from pda_private.raw_packages p)=packages,'Raw boxes changed';
+  assert (select jsonb_agg(to_jsonb(e) order by batch_id,package_id) from pda_private.raw_events e)=events,'Scan events changed';
+end;
+$raw_partner$;

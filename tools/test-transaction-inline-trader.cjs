@@ -30,12 +30,13 @@ async function setup(page){
         const corrected=structuredClone(args.p_rows);
         for(const row of corrected){
           if(row._pdaRequestId||row._pdaRawRequestId)row.traderId=traderInfoMap[row.trader].id;
-          if(row._pdaRawRequestId)row._pdaRawEditRevision++;
+          if(row._pdaRawRequestId&&row.type==='출고')row.businessPartnerId=row.traderId;
+          if(row._pdaRawRequestId&&row.type==='입고')row._pdaRawEditRevision++;
         }
         qa.rows=qa.rows.map(row=>corrected.find(r=>r.id===row.id)||row);
         qa.revision++;
-        return {ok:true,updatedRawReceipts:corrected.filter(row=>row._pdaRawRequestId),
-          updatedPdaShipments:corrected.filter(row=>row._pdaRequestId)};
+        return {ok:true,updatedRawReceipts:corrected.filter(row=>row._pdaRawRequestId&&row.type==='입고'),
+          updatedPdaShipments:corrected.filter(row=>row._pdaRequestId||(row._pdaRawRequestId&&row.type==='출고'))};
       }
       if(name==='dbmt_erp_append_change_logs')return {ok:true};
       return rpc(name,args,options);
@@ -150,17 +151,64 @@ async function exercise(page){
   await page.waitForFunction(()=>qa.messages.some(message=>message.includes('거래내역이 변경되었습니다')));
   assert.equal((await writes()).length,5,'No overwrites after concurrent changes');
   assert.equal((await rows()).find(row=>row.id==='out').note,'다른 사용자가 변경한 비고');
+  const raw=await page.evaluate(async()=>{
+    const boxes=[15.98,11.25,9.31].map((weight,i)=>({
+      id:'raw-'+i,type:'출고',date:'2026-12-01',product:'가상 원료육',origin:'호주산',lot:'QA-LOT',
+      trader:i?'원료육 묶음':'원료육 단일',traderId:'old',businessPartnerId:'old',weight,boxCount:1,price:5000,amount:Math.round(weight*5000),
+      stockUnitPrice:4500,stockRowId:i?'stock-b':'stock-a',stockLocation:'가공장',note:'보존',_isUser:true,
+      _pdaRawRequestId:'scan-qa',_pdaRawPackageId:'raw-pack-'+i,_pdaAction:'ship',_pdaCode:'barcode-'+i,
+      _barcodeCalculatedWeight:weight
+    }));
+    qa.rows.push(...boxes);
+    qa.revision++;
+    await DBMTInventorySync.check();
+    renderTransactions();
+    return boxes;
+  });
+  await find('원료육 단일','신규');
+  await checkOptions(['신규 매출처','신규 공통']);
+  raw[0]._serverAudit=await page.evaluate(()=>{
+    qa.revision++;
+    return qa.rows.find(r=>r.id==='raw-0')._serverAudit={savedAt:'after-note-edit'};
+  });
+  await results.filter({hasText:'신규 공통'}).click();
+  await checkWrite(5,{...raw[0],trader:'신규 공통'});
+  const rawRows=list=>list.filter(row=>row._pdaRawRequestId==='scan-qa').sort((a,b)=>a.id.localeCompare(b.id));
+  raw[0]={...raw[0],trader:'신규 공통',traderId:'both',businessPartnerId:'both'};
+  assert.deepEqual(rawRows(await rows()),raw,'Only the selected raw shipment changes');
+  await find('원료육 묶음','신규 매출처');
+  assert.match(await page.locator('#txn-trader-editor').innerText(),/2박스 전체/);
+  await search.press('Enter');
+  await page.waitForFunction(()=>qa.writes.length===7&&!transactionWritePending);
+  const grouped=(await writes())[6];
+  assert(grouped.p_revision && !grouped.p_delete_ids.length);
+  assert.deepEqual(rawRows(grouped.p_rows),raw.slice(1).map(row=>({...row,trader:'신규 매출처'})));
+  const expectedRaw=raw.map((row,i)=>i?{...row,trader:'신규 매출처',traderId:'new',businessPartnerId:'new'}:row);
+  assert.deepEqual(rawRows(await rows()),expectedRaw,'Retain every raw barcode, stock source, weight, price, amount and cost');
+  assert.deepEqual(rawRows(await page.evaluate(()=>transactions)),expectedRaw,'In-memory ledger uses returned trader IDs');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dbmt_user_transactions')),null,'Server-managed rows are not cached on disk');
+  const group=page.locator('#t-body tr').filter({hasText:'가상 원료육'}).filter({hasText:'신규 매출처'});
+  await group.locator('.txn-col-trader button').click();
+  await search.fill('신규 공통');
+  await page.evaluate(()=>{
+    qa.messages=[];
+    qa.rows.find(r=>r.id==='raw-1').note='다른 박스 수정';
+    qa.revision++;
+  });
+  await search.press('Enter');
+  await page.waitForFunction(()=>qa.messages.some(message=>message.includes('거래내역이 변경되었습니다')));
+  assert.equal((await writes()).length,7,'A changed box prevents overwriting the entire group');
   await page.evaluate(()=>{
     const sale=userTransactions.find(row=>row.id==='out');
     userTransactions.push(
-      {...sale,id:'raw',trader:'원료육 스캔',_pdaRawRequestId:'raw-scan',_pdaRawPackageId:'raw-pack',_pdaAction:'ship'},
+      {...sale,id:'raw',trader:'박스 정보 누락',_pdaRawRequestId:'raw-scan',_pdaAction:'ship'},
       {...sale,id:'returned',trader:'제품 반입',type:'입고',_pdaRequestId:'return',_pdaLabelId:'returned',_pdaAction:'return'},
       {...sale,id:'move',trader:'내부 이동',type:'재고이동'}
     );
     transactions=[...userTransactions];
     renderTransactions();
   });
-  for(const name of ['원료육 스캔','제품 반입','내부 이동']){
+  for(const name of ['박스 정보 누락','제품 반입','내부 이동']){
     assert.equal(await cell(name).count(),1);
     assert.equal(await button(name).count(),0);
   }
@@ -175,7 +223,8 @@ async function exercise(page){
     renderTransactions();
   });
   assert.equal(await page.evaluate(()=>DBMTAuth.can('transactions','update')),false);
-  await cell(shipment.trader).waitFor();
+  await cell(shipment.trader).first().waitFor();
+  assert.equal(await cell(shipment.trader).count(),3,'Manual and both raw shipments are still visible');
   assert.equal(await page.locator('#t-body .txn-col-trader button:visible:enabled').count(),0,'Read-only users cannot change traders');
   assert.deepEqual(await page.evaluate(()=>qa.unexpected),[]);
 }
@@ -191,7 +240,7 @@ async function exercise(page){
     try{
       await exercise(page);
       assert.deepEqual(errors,[]);
-      console.log('PASS: inline trader search, click and keyboard saves, preserved values, PDA groups, cancellation, conflict and permissions');
+      console.log('PASS: inline trader search, click and keyboard saves, single and grouped PDA raw shipments, preserved values, cancellation, conflict and permissions');
     }catch(error){
       console.error(errors,await page.evaluate(()=>qa.messages));
       throw error;

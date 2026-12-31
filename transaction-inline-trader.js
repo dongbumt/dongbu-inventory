@@ -7,7 +7,8 @@
 
   function editable(row){
     if(!row?._isUser || !row.id || row._prodId || row._receiptUseRows || row._isProdOut || row._isProdUse) return false;
-    if(row._pdaRawRequestId) return DBMTPdaTransactionSummary.isRawReceipt(row);
+    if(row._pdaRawRequestId) return DBMTPdaTransactionSummary.isRawReceipt(row) ||
+      (row.type==='출고' && row._pdaAction==='ship' && !!row._pdaRawPackageId);
     if(row._pdaRequestId) return row.type==='출고' && !!row._pdaLabelId;
     return ['입고','출고','사용','생산입고'].includes(row.type) && !row._pdaAction && !row._manualSplitLabels;
   }
@@ -39,6 +40,13 @@
     return DBMTAuth.can('transactions','view') && DBMTAuth.can('transactions','update') && DBMTAuth.getSessionToken();
   }
 
+  // A raw note/price save gets its server audit stamp on the next sync. Check
+  // every business field and continue with the refreshed original, stamp included.
+  function fingerprint(row){
+    return DBMTInventorySync.fingerprint(row._pdaRawRequestId && row._pdaAction==='ship'
+      ? {...row,_serverAudit:undefined} : row);
+  }
+
   function open(button,id){
     const token=session();
     if(!token || saving) return;
@@ -46,7 +54,7 @@
     try{rows=originals(id);}catch(error){toast(error.message);return;}
     const first=rows[0];
     if(button.textContent!==(first.trader || '거래처 선택')){toast(changed);return;}
-    const snapshots=new Map(rows.map(row=>[String(row.id),DBMTInventorySync.fingerprint(row)]));
+    const snapshots=new Map(rows.map(row=>[String(row.id),fingerprint(row)]));
     const candidates=getTxnTraderSearchRows(first.type);
     const boxes=DBMTPdaTransactionSummary.countBoxes(rows);
     const editor=document.createElement('div');
@@ -170,7 +178,7 @@
       if(token!==session() || inventoryRevision===false) return;
       if(!inventoryRevision || localStorage.getItem(SUPABASE_ENABLED_KEY)!=='1') throw Error('서버 연결을 확인하고 다시 시도해주세요.');
       const rows=originals(id);
-      if(rows.length!==snapshots.size || rows.some(row=>snapshots.get(String(row.id))!==DBMTInventorySync.fingerprint(row))) throw Error(changed);
+      if(rows.length!==snapshots.size || rows.some(row=>snapshots.get(String(row.id))!==fingerprint(row))) throw Error(changed);
       const partner=getTxnTraderSearchRows(rows[0].type).find(row=>row.name===selected.name && row.info.id===selected.info.id);
       if(!partner) throw Error('거래처 정보를 다시 확인해주세요.');
       const updates=rows.map(row=>{
