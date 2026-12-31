@@ -23,18 +23,24 @@ async function exercise(page){
   const narrow=await width();
   await page.setViewportSize({width:1920,height:1080});
   assert(await width()>narrow+300,'The entry form should use the available width above 1440px');
-  for(const w of [390,1280,1366,1920]){
+  for(const w of [320,390,768,1024,1280,1366,1680,1920]){
     await page.setViewportSize({width:w,height:900});
     const layout=await q('.txn-list-filters').evaluate(bar=>{
       const controls=[...bar.querySelectorAll('input,select,button')].map(el=>el.getBoundingClientRect());
+      const header=bar.closest('.txn-list-header');
       return {
         visible:controls.filter(rect=>rect.width>0).length,
         lines:new Set(controls.map(rect=>Math.round(rect.top+rect.height/2))).size,
-        scroll:bar.scrollWidth>bar.clientWidth
+        separate:bar.querySelector('.txn-query-dates').getBoundingClientRect().bottom<=
+          bar.querySelector('.txn-query-details').getBoundingClientRect().top,
+        scroll:[header,bar,...bar.querySelectorAll('div,button')].some(el=>el.scrollWidth>el.clientWidth)
       };
     });
-    assert.deepEqual(layout,{visible:15,lines:1,scroll:w===390},w+'px transaction queries and output');
-    if(w===390)continue;
+    assert.equal(layout.visible,15,w+'px transaction controls');
+    assert(layout.separate,w+'px separate date and detail rows');
+    assert(!layout.scroll,w+'px query toolbar overflow');
+    if(w>=1024)assert.equal(layout.lines,2,w+'px transaction queries and output');
+    if(w<1280)continue;
     for(const type of ['출고','재고이동','입고']){
       await q('#t-type').selectOption(type);
       const card=await q('#txn-entry-card').boundingBox();
@@ -108,6 +114,6 @@ async function exercise(page){
     await loadErp(page);
     await exercise(page);
     assert.deepEqual(errors,[]);
-    console.log('PASS: compact transaction entry, single-row filters, mode switching and draft retention');
+    console.log('PASS: compact transaction entry, two-row filters without horizontal scroll, mode switching and draft retention');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

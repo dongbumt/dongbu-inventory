@@ -1073,41 +1073,31 @@
     .production-board-viewer-actions{width:100%;justify-content:flex-start;}
     .production-board-preview-shell{min-height:260px;padding:5px;}
   }
-  /* 거래 목록: 구분과 거래처를 포함한 조회 조건을 한 줄로 유지한다. */
+  /* 거래 목록: 날짜 조회와 상세 조건·출력을 두 줄로 분리한다. */
   .txn-list-card{padding:12px 16px;}
   .txn-list-header{container-type:inline-size;display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;margin-bottom:7px;}
-  .txn-list-filters{display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:thin;
-    padding:3px;white-space:nowrap;font-size:12px;color:#666;}
-  .txn-list-filters>:first-child{margin-left:auto;}
-  .txn-list-filters :is(.btn,input,select){height:30px;flex-shrink:0;font-size:inherit;padding:4px 7px;}
-  .txn-list-filters .btn{display:block;transition-property:background-color,border-color;}
-  .txn-list-filters input[type=date]{width:124px;}
-  .txn-list-filters input:not([type=date]){flex:0 1 145px;min-width:104px;}
-  .txn-list-filters select{width:104px;}
-  @container(max-width:1640px){
-    .txn-list-filters{grid-column:1/-1;grid-row:2;gap:4px;}
+  .txn-list-filters{display:grid;gap:6px;min-width:0;font-size:12px;color:#666;white-space:nowrap;}
+  .txn-query-dates,.txn-query-details,.txn-query-group{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0;}
+  .txn-query-dates{gap:10px;}
+  .txn-list-filters :is(.btn,input,select){height:30px;font-size:inherit;padding:4px 8px;min-width:0;}
+  .txn-query-group:not(:has(input)){flex:none;}
+  .txn-list-filters .btn{flex:none;transition-property:background-color,border-color;}
+  .txn-query-dates input{width:130px;}
+  .txn-query-details input{width:150px;}
+  .txn-query-details select{width:122px;}
+  @container(max-width:1010px){
+    .txn-list-filters{grid-column:1/-1;}
+  }
+  @container(max-width:875px){
+    .txn-query-dates label{display:none;}
+    .txn-query-dates input{width:118px;}
     .txn-list-filters :is(.btn,input,select){padding-inline:5px;}
-    .txn-list-filters input[type=date]{width:120px;}
   }
-  @container(max-width:1390px){
-    .txn-list-filters{gap:3px;font-size:11px;}
-    .txn-list-filters :is(.btn,input,select){padding-inline:4px;}
-    .txn-list-filters input[type=date]{width:110px;}
-    .txn-list-filters select{width:82px;}
-    .txn-list-filters input:not([type=date]){min-width:86px;}
-  }
-  @container(max-width:1210px){
-    .txn-list-filters{gap:2px;}
-    .txn-list-filters label{display:none;}
-    .txn-list-filters .btn{padding-inline:3px;letter-spacing:-.4px;}
-    .txn-list-filters select{width:72px;}
-    .txn-list-filters input:not([type=date]){min-width:80px;}
-  }
-  @container(max-width:1080px){
-    .txn-list-filters .btn span{display:none;}
-    .txn-list-filters input{padding-inline:2px;}
-    .txn-list-filters input[type=date]{width:106px;}
-    .txn-list-filters input:not([type=date]){min-width:73px;}
+  @container(max-width:740px){
+    .txn-query-dates,.txn-query-dates .txn-query-group{flex-wrap:wrap;gap:6px;justify-content:flex-start;}
+    .txn-query-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+    .txn-query-details :is(input,select){width:100%;}
+    .txn-query-details .txn-query-group{grid-column:1/-1;}
   }
 
   /* 생산일보 목록: 조회와 출력은 한 줄에 두고 좁은 화면에서는 이 줄만 스크롤한다. */
