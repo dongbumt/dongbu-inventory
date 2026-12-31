@@ -240,6 +240,8 @@
     ['#p-daily-production button','management_profit','view'],
     ['#p-welstory-catalog [data-action="close"]','welstory_management','view'],
     ['#p-welstory-catalog [data-action="remove-memo"]','welstory_management','update'],
+    // +1일, +2일, +3일은 출고일 조회 버튼이므로 '+'로 시작하는 등록 버튼과 구분한다.
+    ['#p-welstory-dispatch button[data-wsr-offset]','welstory_management','view'],
     ['#p-customer-ledger [data-ledger-choose],#p-customer-ledger .ledger-row-button','customer_ledger','view'],
     ['#p-product-ledger [data-ledger-choose],#p-product-ledger .ledger-row-button','product_ledger','view'],
     ['#doc-request-email-btn','document_check','apiSend'],
