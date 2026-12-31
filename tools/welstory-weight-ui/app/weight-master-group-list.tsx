@@ -208,6 +208,7 @@ export function WeightMasterGroupList({
                                 <div className="product-cell">
                                   <strong>{master.siteCode || "—"}</strong>
                                   <span>{master.siteName}</span>
+                                  {master.holidayCc && <small>주말·공휴일 추가 참조 · {master.holidayCc.name}</small>}
                                   {matchedSiteIds?.has(master.id) && <small>검색 일치</small>}
                                 </div>
                               </td>

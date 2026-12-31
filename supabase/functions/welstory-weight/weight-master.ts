@@ -3,11 +3,13 @@ import {
   normalizeWeightCc,
   suggestedWeightSubject,
   type WeightCcFields,
+  type WeightCcRecipient,
   weightCcRecipients,
   weightCenters,
   WeightError,
   type WeightInput,
 } from "./weight-adjustment.ts";
+import { isWeightHoliday } from "./weight-holidays.ts";
 export type WeightMasterInput = WeightCcFields & {
   centerCode: string;
   siteCode: string;
@@ -19,11 +21,22 @@ export type WeightMasterInput = WeightCcFields & {
 };
 export type WeightMaster = WeightMasterInput & {
   id: string;
+  holidayCc?: WeightCcRecipient;
   version: number;
   active: number;
   created_at: string;
   updated_at: string;
 };
+// The ERP arrival date is the customer delivery date. Keep the saved master
+// unchanged when changing dates or displaying several dispatch groups.
+export function weightMasterForDate(master: WeightMaster, date: string): WeightMaster {
+  const extra = master.holidayCc;
+  if (!extra) return master;
+  const address = extra.address.trim().toLowerCase();
+  const ccRecipients = weightCcRecipients(master).filter((r) => r.address.trim().toLowerCase() !== address);
+  if (isWeightHoliday(date)) ccRecipients.push(extra);
+  return { ...master, ...normalizeWeightCc({ ccRecipients }, master.recipient) };
+}
 export function hasWeightMasterLocation(master: Pick<WeightMasterInput, "centerCode" | "siteCode">) {
   return Object.hasOwn(weightCenters, master.centerCode) && Boolean(master.siteCode.trim());
 }
@@ -83,12 +96,13 @@ export function applyWeightMasters(input: WeightInput, masters: WeightMaster[]):
   let recipient = "", recipientName = "", cc = "", ccName = "";
   let ccRecipients: WeightInput["ccRecipients"];
   const items = input.items.map((item, index) => {
-    const master = masters.find((m) => m.id === item.masterId);
-    if (!master) {
+    const source = masters.find((m) => m.id === item.masterId);
+    if (!source) {
       throw new WeightError(
         `${index + 1}번째 품목의 기준정보가 삭제되었거나 찾을 수 없습니다. 등록된 기준정보를 다시 선택해주세요.`,
       );
     }
+    const master = weightMasterForDate(source, item.date);
     if (!hasWeightMasterLocation(master)) {
       throw new WeightError(`${index + 1}번째 품목의 센터와 사업장 코드를 완성한 뒤 다시 선택해주세요.`);
     }

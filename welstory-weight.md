@@ -11,6 +11,12 @@
 
 미리보기와 발송 메일의 센터 열에는 `E700 오산센터`처럼 코드와 센터명이 함께 표시됩니다. 이전 전송이력도 같은 형식으로 조회할 수 있습니다. 이미 발송한 메일의 원문은 유지됩니다.
 
+## 배송일별 추가 참조
+
+기준정보에 **주말·공휴일 추가 참조**가 표시된 사업장은 입고일(고객 배송일)이 토요일·일요일·공휴일·대체공휴일이면 지정한 담당자가 자동으로 참조에 추가됩니다. 기본 수신인과 상시 참조인은 그대로 유지됩니다. 출고요청서에서 불러올 때도 같은 기준으로 묶습니다. 날짜를 바꾼 뒤 품목별 참조인이 달라지면 메일을 나눠 작성하세요.
+
+서버는 `welstory_private.weight_holiday_cc`에서 사업장 코드와 기본 수신인 주소가 모두 일치하는 규칙을 적용합니다. 담당자 변경 시에는 해당 규칙도 확인하세요. 새 임시공휴일이 지정되거나 2029년 이후 변동 공휴일이 발표되면 `weight-holidays.ts`를 갱신하고 화면과 서버를 함께 배포합니다.
+
 ## 전송이력 검색
 
 **입고일**은 메일에 적힌 품목별 입고일입니다. 하루만 찾으려면 시작일과 종료일에 같은 날짜를 넣으세요. 한쪽만 입력하면 그날부터 또는 그날까지 검색합니다.
@@ -44,5 +50,6 @@
 - `tools/welstory-weight-ui/lib/weight-mail-center.ts`는 외부 발송 함수 `send-weight-adjustment`의 `lib/weight-mail-center.ts`와 동일하게 유지합니다. 발송 함수의 `lib/weight-adjustment.ts`에서 `weightMailTable`과 `weightMailText` 첫 열을 모두 `weightMailCenter(i.centerCode, weightCenters)`로 표시합니다. 저장·검증과 중복 발송 확인에는 원래 코드를 사용합니다.
 - `tools/welstory-weight-ui`에서 `npm ci` 후 `npm run build`로 루트의 `welstory-weight-ui.js`를 다시 생성합니다. 서버와 공유하는 입력 검증 코드가 변경되면 웹 번들도 재생성합니다.
 - `node tools/test-welstory-weight-ui.cjs`, `node tools/test-welstory-weight-menu.cjs`로 가상 메일과 화면을 검증합니다. `DBMT_WEIGHT_WEB_BASE`에 배포 경로를 설정하면 메뉴 검증에서 배포된 정적 파일을 사용합니다.
+- `node --test tools/test-weight-holidays.cjs`로 달력을 확인하고, 로컬 PostgreSQL에서 `tools/check-weight-holiday-cc.ts`로 날짜별 참조와 발송 직전 재검증을 확인합니다.
 - Deno와 운영망에서 분리한 로컬 PostgreSQL에서 `tools/check-welstory-weight-db.ts`, `tools/check-welstory-weight-endpoint.ts`를 실행합니다. 두 파일 상단의 로컬 환경 설정을 따릅니다. 발송 검증은 모의 메일 서버를 사용합니다.
 - 자동 입력은 `node tools/test-welstory-weight-dispatch.cjs`와 로컬 PostgreSQL용 `tools/check-welstory-weight-dispatch.ts`로 검증합니다. 요청서 수집과 기존 추가 발주 표시 보존은 `tools/test-welstory-dispatch-snapshot.py` 및 로컬 DB의 `tools/test-welstory-dispatch-weight-fields.sql`로 확인합니다.

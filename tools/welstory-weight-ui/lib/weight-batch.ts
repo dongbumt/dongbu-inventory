@@ -1,10 +1,11 @@
 import type { WeightItem } from "./weight-adjustment";
-import { sameWeightRecipients, type WeightMaster } from "./weight-master";
+import { sameWeightRecipients, weightMasterForDate, type WeightMaster } from "./weight-master";
 
 export type WeightMasterGroup = { id: string; master: WeightMaster; masters: WeightMaster[] };
-export function weightMasterGroups(masters: WeightMaster[]) {
+export function weightMasterGroups(masters: WeightMaster[], date = "") {
   const groups: WeightMasterGroup[] = [];
-  for (const master of masters.filter((m) => m.active)) {
+  for (const source of masters.filter((m) => m.active)) {
+    const master = weightMasterForDate(source, date);
     const group = groups.find((g) => sameWeightRecipients(g.master, master));
     if (group) group.masters.push(master);
     else groups.push({ id: master.id, master, masters: [master] });
@@ -43,7 +44,7 @@ export function appendWeightBatch(
   const selected = [...new Set(ids)].map((id) => {
     const master = masters.find((m) => m.id === id && m.active);
     if (!master) throw new Error("선택한 기준정보가 삭제되거나 사용중지되었습니다. 새로고침해주세요.");
-    return master;
+    return weightMasterForDate(master, date);
   });
   const kept = items.filter((i) => !isEmptyWeightItem(i));
   if (kept.some((i) => i.date !== date))
@@ -54,7 +55,7 @@ export function appendWeightBatch(
   }
   for (const item of kept.filter((i) => i.masterId)) {
     const existing = masters.find((m) => m.id === item.masterId && m.active);
-    if (!existing || !sameWeightRecipients(existing, selected[0]))
+    if (!existing || !sameWeightRecipients(weightMasterForDate(existing, date), selected[0]))
       throw new Error("작성 중인 품목의 수신·참조인이 다릅니다. 다른 CRM에게 보낼 내용은 ‘새 요청’으로 작성해주세요.");
   }
   const newMasters = selected.filter((m) => !kept.some((i) => i.masterId === m.id));

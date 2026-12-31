@@ -50,7 +50,7 @@
     if(root.DBMTWelstoryWeightUI?.mount)return Promise.resolve();
     if(!bundle)bundle=new Promise((resolve,reject)=>{
       const script=document.createElement('script');
-      script.src='welstory-weight-ui.js?v=20261230mailcenter1';
+      script.src='welstory-weight-ui.js?v=20261231holidaycc1';
       script.onload=()=>root.DBMTWelstoryWeightUI?.mount ? resolve() : reject();
       script.onerror=()=>reject();
       document.head.append(script);

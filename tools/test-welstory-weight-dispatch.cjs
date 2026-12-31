@@ -20,6 +20,7 @@ const masters = Array.from({ length: 8 }, (_, i) => ({
   recipientName: "시험담당",
   recipient: "test@example.invalid",
   ccName: "참조팀",
+  ...(i === 7 ? { holidayCc: { name: "휴일담당", address: "holiday@example.invalid" } } : {}),
   cc: i === 6 ? "other@example.invalid" : "cc@example.invalid",
 }));
 const rows = masters.map((m, i) => ({
@@ -176,7 +177,10 @@ async function test() {
     assert.equal(await dialog.getByRole("checkbox").count(), 1);
     await group.selectOption("2");
     assert((await group.locator("option:checked").innerText()).includes("2026-12-25"));
+    for (const address of ["cc@example.invalid", "holiday@example.invalid"])
+      assert((await group.locator("option:checked").innerText()).includes(address));
     await group.selectOption("0");
+    assert(!(await group.locator("option:checked").innerText()).includes("holiday@example.invalid"));
     await click("전체 해제");
     assert(await button("선택한 0건 불러오기").isDisabled());
     await click("신규 전체 선택");

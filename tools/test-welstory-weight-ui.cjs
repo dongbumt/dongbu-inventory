@@ -47,6 +47,7 @@ async function test() {
   const masters = ["가상점A", "가상점B", "가상점C", "중지점"].map((siteName, index) => ({
     ...contacts,
     id: randomUUID(),
+    ...(index === 0 ? { holidayCc: { name: "휴일담당", address: "holiday@example.invalid" } } : {}),
     ...(index === 2 ? { ccRecipients: [], cc: "", ccName: "" } : {}),
     version: 1,
     centerCode: index === 1 ? "E700" : "E100",
@@ -215,6 +216,18 @@ async function test() {
       await page.setViewportSize({ width: 1330, height: 920 });
     };
     await mount();
+    await input("공통 입고일").fill("2027-01-01");
+    await input("CRM 품목 그룹").selectOption(masters[0].id);
+    await click("추가 가능한 품목 전체 선택");
+    await click("선택한 1개 품목을 한 메일에 담기");
+    for (const [date, holiday] of [["2027-01-01", true], ["2027-01-04", false], ["2027-01-03", true]]) {
+      await input("공통 입고일").fill(date);
+      const cc = await page.locator(".weight-preview .weight-envelope").innerText();
+      assert(cc.includes("cc@example.invalid") && cc.includes("cc2@example.invalid"));
+      assert.equal(cc.split("holiday@example.invalid").length - 1, holiday ? 1 : 0);
+    }
+    await mount();
+    await input("공통 입고일").fill("2026-12-24");
     assert.equal(await page.locator(".weight-master-picker option").count(), 4);
     await input("CRM 품목 그룹").selectOption(masters[0].id);
     await click("추가 가능한 품목 전체 선택");
@@ -231,6 +244,13 @@ async function test() {
       ["E100 용인센터", "E700 오산센터"]);
     for (const part of ["2026.12.24", "가상 발신자 소개", "추가 0.35 KG", "차감 0.20 KG", "cc2@example.invalid"])
       assert(preview.includes(part), part);
+    await input("공통 입고일").fill("2026-12-25");
+    await page.locator(".weight-preview [role=alert]").waitFor();
+    for (const name of ["초안 저장", "2개 품목 한 메일로 발송"])
+      assert(await page.getByRole("button", { name, exact: true }).isDisabled());
+    await input("공통 입고일").fill("2026-12-24");
+    assert.equal(await page.locator(".weight-preview [role=alert]").count(), 0);
+    console.log("PASS: holiday CC changes with delivery date, fixed CC retained, mixed recipients blocked");
     await input("CRM 품목 그룹").selectOption(masters[2].id);
     assert(await page.getByRole("button", { name: "추가 가능한 품목 전체 선택" }).isDisabled());
     await input("CRM 품목 그룹").selectOption(masters[0].id);

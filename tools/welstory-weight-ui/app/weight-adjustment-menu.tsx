@@ -15,7 +15,7 @@ import {
   type WeightInput,
   type WeightItem,
 } from "../lib/weight-adjustment";
-import { applyWeightMasters, sameWeightRecipients, type WeightMaster } from "../lib/weight-master";
+import { applyWeightMasters, sameWeightRecipients, weightMasterForDate, type WeightMaster } from "../lib/weight-master";
 import { weightOpenLabel } from "../lib/weight-open-tracking";
 import { weightMailCenter } from "../lib/weight-mail-center";
 import { WeightMasterSettings } from "./weight-master-settings";
@@ -94,12 +94,32 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
   const [managing, setManaging] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [input, setInput] = useState<WeightInput | null>(null);
+  const [draftInput, setInput] = useState<WeightInput | null>(null);
   const [document, setDocument] = useState<WeightDocument | null>(null);
   const [selected, setSelected] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [view, setView] = useState<"compose" | "settings" | "history">("compose");
   const [masters, setMasters] = useState<WeightMaster[]>([]);
+  // Resolve dated contacts for editable drafts and history copies, keeping sent mail untouched.
+  const imported = !!draftInput?.items.some((row) => !!row.dispatchShipDate);
+  const importReadOnly = imported && !canImport;
+  const locked = importReadOnly || !!(document && ["sent", "sending", "unknown"].includes(document.status));
+  const targets = canEdit && !locked && draftInput ? draftInput.items.flatMap((item) => {
+    const source = masters.find((m) => m.active && m.id === item.masterId);
+    return source ? [weightMasterForDate(source, item.date)] : [];
+  }) : [];
+  const first = targets[0];
+  const mixedRecipients = targets.some((target) => !sameWeightRecipients(first, target));
+  const hasHolidayCc = targets.some((m) =>
+    m.holidayCc && weightCcRecipients(m).some((r) => r.address === m.holidayCc?.address.toLowerCase()));
+  const input = draftInput && first ? {
+    ...draftInput,
+    recipientName: first.recipientName,
+    recipient: first.recipient,
+    ccName: first.ccName || "",
+    cc: first.cc || "",
+    ccRecipients: first.ccRecipients,
+  } : draftInput;
   const [dirty, setDirty] = useState(false);
   const [drafts, setDrafts] = useState<WeightDocument[]>([]);
   const [history, setHistory] = useState<WeightAttempt[]>([]);
@@ -177,22 +197,10 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
       setError(summary + " 목록은 새로고침 후 확인해주세요.");
     }
   }
-  function update(patch: Partial<WeightInput>) {
-    setInput((prev) => (prev ? { ...prev, ...patch } : prev));
-    setDirty(true);
-  }
   function updateItems(items: WeightItem[]) {
     if (!input) return;
-    const first = masters.find((m) => m.id === items[0].masterId);
-    update({
-      items,
-      subject: suggestedWeightSubject(items),
-      recipientName: first?.recipientName || "",
-      recipient: first?.recipient || "",
-      ccName: first?.ccName || "",
-      cc: first?.cc || "",
-      ccRecipients: first?.ccRecipients,
-    });
+    setInput({ items, subject: suggestedWeightSubject(items), recipientName: "", recipient: "" });
+    setDirty(true);
     setSelected((prev) => Math.min(prev, items.length - 1));
   }
   function editItem(patch: Partial<WeightItem>) {
@@ -264,17 +272,18 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
   }
   function pickMaster(id: string) {
     if (!input) return;
-    const master = masters.find((m) => m.id === id && m.active);
-    if (!master) return;
+    const source = masters.find((m) => m.id === id && m.active);
+    if (!source) return;
+    const old = input.items[selected];
+    const master = weightMasterForDate(source, old.date);
     const other = input.items.find((row, n) => n !== selected && row.masterId);
     const otherMaster = masters.find((m) => m.id === other?.masterId);
-    if (otherMaster && !sameWeightRecipients(otherMaster, master)) {
+    if (other && otherMaster && !sameWeightRecipients(weightMasterForDate(otherMaster, other.date), master)) {
       setError(
         "수신인과 참조인의 이름·이메일이 같은 품목만 함께 작성할 수 있습니다. 다른 수신·참조 정보는 새 요청으로 작성해주세요.",
       );
       return;
     }
-    const old = input.items[selected];
     editItem({
       masterId: master.id,
       masterVersion: master.version,
@@ -331,9 +340,6 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
       </section>
     );
   const item = input.items[selected];
-  const imported = input.items.some((row) => !!row.dispatchShipDate);
-  const importReadOnly = imported && !canImport;
-  const locked = importReadOnly || !!(document && ["sent", "sending", "unknown"].includes(document.status));
   const receiving = input.recipientName
     ? `${input.recipientName} <${input.recipient || "이메일 미입력"}>`
     : input.recipient || "담당자 이메일 미입력";
@@ -645,14 +651,24 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
               <span className="title-bar" />
               <div>
                 <h3>03 · 메일 미리보기</h3>
-                <p>{input.items.length}개 품목이 아래 표에 함께 담겨 메일 1통으로 발송됩니다.</p>
+                {mixedRecipients ? (
+                  <p className="weight-message" role="alert">
+                    선택한 입고일에는 품목별 수신·참조인이 다릅니다. 연락처가 다른 품목은 빼고 새 요청으로 작성해 주세요.
+                  </p>
+                ) : (
+                  <p>{input.items.length}개 품목이 아래 표에 함께 담겨 메일 1통으로 발송됩니다.</p>
+                )}
               </div>
             </div>
             <dl className="weight-envelope">
               <dt>받는 사람</dt>
               <dd>{receiving}</dd>
               <dt>참조 (CC)</dt>
-              <dd>{weightCcSummary(input)}</dd>
+              <dd>
+                {mixedRecipients ? "품목별 참조인 확인 필요" : weightCcSummary(input)}
+                {!mixedRecipients && hasHolidayCc &&
+                  <small> · 주말·공휴일 배송분 추가 참조 적용</small>}
+              </dd>
               <dt>제목</dt>
               <dd>{input.subject || "제목 미입력"}</dd>
             </dl>
@@ -681,7 +697,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
                 </button>
                 <button
                   className="btn secondary"
-                  disabled={!canEdit || !!busy || locked}
+                  disabled={!canEdit || !!busy || locked || mixedRecipients}
                   onClick={() =>
                     void perform("저장", async () => {
                       await save();
@@ -693,7 +709,7 @@ export function WeightAdjustmentMenu({ request: post, canEdit, canImport, canSen
                 </button>
                 <button
                   className="btn primary"
-                  disabled={!canEdit || !canSend || !!busy || locked || !mail.configured}
+                  disabled={!canEdit || !canSend || !!busy || locked || !mail.configured || mixedRecipients}
                   onClick={() =>
                     void perform("발송", async () => {
                       applyWeightMasters(normalizeWeightInput(input, true), masters);

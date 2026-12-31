@@ -9,7 +9,7 @@ import {
   weightStatusLabels,
   type WeightItem,
 } from "../lib/weight-adjustment";
-import { sameWeightRecipients, type WeightMaster } from "../lib/weight-master";
+import { sameWeightRecipients, weightMasterForDate, type WeightMaster } from "../lib/weight-master";
 
 export type DispatchRow = {
   masterId: string;
@@ -40,9 +40,10 @@ function groupRows(result: DispatchResult) {
   const groups: DispatchGroup[] = [];
   const masters = new Map(result.masters.map((m) => [m.id, m]));
   for (const row of result.rows) {
-    const master = masters.get(row.masterId);
-    if (!master || !master.active || master.version !== row.masterVersion)
+    const source = masters.get(row.masterId);
+    if (!source || !source.active || source.version !== row.masterVersion)
       throw new Error("기준정보가 변경되었습니다. 출고요청서를 다시 조회해주세요.");
+    const master = weightMasterForDate(source, row.date);
     let group = groups.find((g) => g.date === row.date && sameWeightRecipients(g.master, master));
     if (!group) {
       group = { date: row.date, master, rows: [] };

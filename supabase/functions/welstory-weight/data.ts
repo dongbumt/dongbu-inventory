@@ -41,6 +41,8 @@ type Stored = Contacts & {
   updated_at: Date;
 };
 type MasterRow = Stored & {
+  holiday_cc?: string | null;
+  holiday_cc_name?: string | null;
   center_code: string;
   site_code: string;
   site_name: string;
@@ -85,6 +87,9 @@ function contacts(r: Stored) {
 function readMaster(r: MasterRow): WeightMaster {
   return {
     ...contacts(r),
+    ...(r.holiday_cc && r.holiday_cc_name
+      ? { holidayCc: { name: r.holiday_cc_name, address: r.holiday_cc } }
+      : {}),
     centerCode: r.center_code,
     siteCode: r.site_code,
     siteName: r.site_name,
@@ -123,8 +128,10 @@ function masterValues(m: WeightMasterInput) {
   };
 }
 export async function masters(sql: Tx) {
-  const rows = await sql<MasterRow[]>`select * from welstory_private.weight_masters
-    order by active desc, center_code, site_name, item_code, id`;
+  const rows = await sql<MasterRow[]>`select m.*, h.cc as holiday_cc, h.cc_name as holiday_cc_name
+    from welstory_private.weight_masters m
+    left join welstory_private.weight_holiday_cc h on h.site_code=m.site_code and h.recipient=m.recipient
+    order by m.active desc, m.center_code, m.site_name, m.item_code, m.id`;
   return rows.map(readMaster);
 }
 async function insertMasters(sql: Tx, rows: WeightMasterInput[]) {

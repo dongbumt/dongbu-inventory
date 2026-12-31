@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   weightAdjustmentLabel,
   weightCcSummary,
@@ -9,7 +9,7 @@ import {
   type WeightItem,
 } from "../lib/weight-adjustment";
 import { appendWeightBatch, commonWeightDate, isEmptyWeightItem, weightMasterGroups } from "../lib/weight-batch";
-import { sameWeightRecipients, type WeightMaster } from "../lib/weight-master";
+import type { WeightMaster } from "../lib/weight-master";
 import { WeightKgInput } from "./weight-kg-input";
 
 export function WeightBatchEditor({
@@ -28,17 +28,22 @@ export function WeightBatchEditor({
   const [groupId, setGroupId] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const groups = weightMasterGroups(masters);
-  const currentMaster = masters.find((m) => m.id === input.items.find((i) => i.masterId)?.masterId);
-  const group =
-    groups.find((g) => g.id === groupId) ??
-    groups.find((g) => currentMaster && sameWeightRecipients(g.master, currentMaster));
   const date = commonWeightDate(input.items);
+  const groups = weightMasterGroups(masters, date);
+  const currentId = input.items.find((i) => i.masterId)?.masterId;
+  const currentGroup = groups.find((g) => g.masters.some((m) => m.id === currentId));
+  const group = groups.find((g) => g.id === groupId) ?? currentGroup;
+  // The same CRM may cover different sets of sites on weekdays and holidays.
+  useEffect(() => {
+    setGroupId("");
+    setSelectedIds([]);
+    setError("");
+  }, [date]);
   const imported = input.items.find((i) => i.dispatchShipDate);
   const included = new Set(input.items.map((i) => i.masterId));
   const available = group?.masters.filter((m) => !included.has(m.id)) ?? [];
   const capacity = 100 - input.items.filter((i) => !isEmptyWeightItem(i)).length;
-  const incompatible = !!(currentMaster && group && !sameWeightRecipients(currentMaster, group.master));
+  const incompatible = !!(currentGroup && group && currentGroup !== group);
   const changeItem = (index: number, patch: Partial<WeightItem>) =>
     onChange(input.items.map((i, n) => (n === index ? { ...i, ...patch } : i)));
   function add() {
