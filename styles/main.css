@@ -575,17 +575,16 @@
   #txn-single-form .form-row{gap:7px;margin:0;align-items:start;}
   #txn-single-form .form-group{gap:3px;min-width:0;}
   #txn-single-form :is(input,select,.btn){height:30px;min-width:0;padding:4px 7px;font-size:12px;}
-  #txn-single-form .btn-row{margin-top:8px;gap:6px;}
-  #txn-single-form .btn-row .btn{padding-inline:12px;}
+  #txn-single-form .btn-row{margin:0;gap:6px;flex-wrap:nowrap;}
+  #txn-single-form .btn-row .btn{flex:none;padding-inline:12px;transition-property:background-color,color,border-color;}
+  #t-note{flex:1;}
   #t-primary-row{grid-template-columns:150px 110px auto minmax(140px,1fr) minmax(225px,2fr);}
   #t-stock-location-wrap{width:155px;}
   #t-move-location-wrap{width:330px;}
-  #txn-single-form .txn-detail-row{display:flex;flex-wrap:wrap;margin-top:7px;}
+  #txn-single-form .txn-detail-row{display:flex;margin-top:7px;}
   .txn-detail-row>.form-group{flex:1 1 96px;}
-  .txn-detail-row>.form-group:last-child{flex-basis:127px;}
-  .txn-detail-row>.txn-lot-field{flex-basis:152px;}
-  .txn-inbound-primary-row + .txn-detail-row>.txn-lot-field{flex-basis:200px;}
-  .txn-detail-row>.form-group:has(#t-box-count){flex-basis:112px;}
+  .txn-detail-row>.txn-note-field{flex:1.5 1 245px;}
+  .txn-lot-control{display:flex;align-items:center;gap:5px;}
   .txn-detail-row>.t-proddate{flex:0 0 130px;}
   #txn-single-form .txn-managed-product-field{min-width:0;}
   #t-product-managed-wrap{align-items:flex-start;gap:6px;flex-wrap:wrap;}
@@ -595,9 +594,16 @@
   #t-product-managed-meta strong{flex:none;}
   #t-product-managed-meta span{font-size:12px;}
   #txn-single-form :is(#lot-match-area,#t-edit-banner,#t-save-status){margin-top:7px;}
-  @container(min-width:940px){
-    #txn-single-form>.btn-row{position:absolute;right:16px;top:4px;margin:0;}
-    .txn-entry-modes:has([data-txn-mode="single"][aria-pressed="true"]){padding-right:310px;}
+  @container(min-width:970px){
+    #t-save-price-wrap{position:absolute;right:16px;top:4px;}
+    .txn-entry-modes:has([data-txn-mode="single"][aria-pressed="true"]){padding-right:120px;}
+    /* 입력칸 너비와 별도로 이력 조회 버튼과 박스수 안내 문구의 공간을 확보한다. */
+    .txn-detail-row>:is(.txn-lot-field,.form-group:has(#t-box-count)){flex:none;}
+    #t-meatwatch-status{contain:inline-size;overflow-wrap:anywhere;}
+    #t-lot{width:max(120px,9.5cqi + 10px);}
+    #t-box-count{width:max(66px,7cqi - 10px);}
+    .txn-inbound-primary-row + .txn-detail-row #t-lot{width:calc(11cqi + 50px);}
+    .txn-inbound-primary-row + .txn-detail-row #t-box-count{width:calc(8cqi - 4px);}
   }
   @container(min-width:970px) and (max-width:1315px){
     #t-product-managed-wrap{flex-wrap:nowrap;}
@@ -606,10 +612,21 @@
   @container(max-width:969px){
     #t-primary-row{grid-template-columns:145px 105px repeat(2,minmax(0,1fr));}
     #t-primary-row :is(#t-stock-location-wrap,#t-move-location-wrap,.t-trader,#t-product-wrap){grid-column:span 2;width:auto;}
-    #txn-single-form .txn-detail-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}
+    #txn-single-form .txn-detail-row{display:grid;grid-template-columns:1fr 1.2fr 1fr minmax(230px,1.7fr);}
+    #txn-single-form .txn-inbound-primary-row + .txn-detail-row{grid-template-columns:repeat(4,minmax(0,1fr));}
+    .txn-inbound-primary-row + .txn-detail-row :is(.txn-lot-field,.txn-note-field){grid-column:span 2;}
+    .txn-lot-control{flex-wrap:wrap;}
+    #t-lot{flex:0 1 max(120px,16.5cqi - 3px);}
+    #t-box-count{width:max(66px,12.5cqi - 3px);}
+    #t-save-price-wrap:not([hidden]){display:block;margin-top:7px;text-align:right;}
   }
   @container(max-width:690px){
-    #t-primary-row,#txn-single-form .txn-detail-row{grid-template-columns:repeat(2,minmax(0,1fr));}
+    #t-primary-row,#txn-single-form .txn-detail-row,
+    #txn-single-form .txn-inbound-primary-row + .txn-detail-row{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .txn-detail-row>.txn-note-field{grid-column:1/-1;}
+    #t-lot{flex-basis:max(120px,33cqi - 2px);}
+    #t-box-count{width:max(66px,25cqi - 2px);}
+    #txn-single-form .btn-row .btn{padding-inline:8px;}
     #t-primary-row #t-trader-results{width:100%;}
     #txn-single-form :is(input,select,.btn){height:32px;}
     #t-product-managed-meta{grid-template-columns:1fr 1fr;}

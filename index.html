@@ -43,7 +43,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20270101txnform">
+<link rel="stylesheet" href="styles/main.css?v=20270101txnactions">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -960,7 +960,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <option value="">-- 원산지 선택 --</option>
         </select>
         <!-- 출고: 자동채움(읽기전용) -->
-        <input id="t-origin-display" placeholder="품목 선택 시 자동표시" style="display:none;background:#f0f8ff;color:var(--blue);font-weight:600;" readonly>
+        <input id="t-origin-display" placeholder="자동표시" title="품목 선택 시 자동표시" style="display:none;background:#f0f8ff;color:var(--blue);font-weight:600;" readonly>
         <datalist id="origin-list"></datalist>
       </div>
       <div class="form-group" id="t-storage-managed-wrap" style="display:none;">
@@ -972,8 +972,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         </select>
       </div>
       <div class="form-group txn-lot-field"><label for="t-lot">이력번호</label>
-        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-          <input id="t-lot" placeholder="LOT번호 (출고 시 아래 목록 선택)" oninput="if(!this.hasAttribute('data-pda-receipt'))clearTxnStockSelection();window.clearMeatwatchLookupResult?.({removeNote:!this.hasAttribute('data-pda-receipt')});window.updateMeatwatchLookupState?.()" style="min-width:0;flex:1 1 110px;">
+        <div class="txn-lot-control">
+          <input id="t-lot" placeholder="LOT번호" title="출고 시 재고 목록에서 선택" oninput="if(!this.hasAttribute('data-pda-receipt'))clearTxnStockSelection();window.clearMeatwatchLookupResult?.({removeNote:!this.hasAttribute('data-pda-receipt')});window.updateMeatwatchLookupState?.()">
           <button type="button" id="t-meatwatch-lookup-btn" class="btn btn-secondary btn-sm" onclick="lookupImportedMeatExpiry()" style="display:none;white-space:nowrap;padding:6px 8px;">가공일 조회</button>
         </div>
         <input type="hidden" id="t-meatwatch-process-begin">
@@ -1004,7 +1004,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <label>금액 (자동계산)</label>
         <input type="text" id="t-amount-preview" readonly style="background:#f8f9fa;color:#555;cursor:not-allowed;">
       </div>
-      <div class="form-group"><label>비고</label><input id="t-note" placeholder="비고"></div>
+      <div class="form-group txn-note-field">
+        <label for="t-note">비고</label>
+        <div class="btn-row">
+          <input id="t-note" placeholder="비고">
+          <button id="t-add-btn" class="btn btn-primary" onclick="addTransaction()">저장</button>
+          <button class="btn btn-secondary" onclick="clearTransactionForm()">초기화</button>
+        </div>
+      </div>
     </div>
     <!-- 출고 시 재고 매칭 -->
     <div id="lot-match-area" style="display:none;margin-bottom:10px;">
@@ -1015,11 +1022,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
       ✏️ <strong>수정 모드</strong> — 내용을 수정한 후 [수정 저장] 버튼을 누르세요.
     </div>
     <div id="t-save-status" style="display:none;background:#eafaf1;border:1px solid #abebc6;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:12px;color:#1e8449;font-weight:700;"></div>
-    <div class="btn-row">
-      <button id="t-add-btn" class="btn btn-primary" onclick="addTransaction()">저장</button>
-      <span id="t-save-price-wrap" hidden><button id="t-save-price-btn" type="button" class="btn btn-secondary" onclick="saveOutboundPrices('single')" title="현재 품목·원산지·거래처의 출고 단가를 단가표에 저장">단가표에 저장</button></span>
-      <button class="btn btn-secondary" onclick="clearTransactionForm()">초기화</button>
-    </div>
+    <span id="t-save-price-wrap" hidden><button id="t-save-price-btn" type="button" class="btn btn-secondary" onclick="saveOutboundPrices('single')" title="현재 품목·원산지·거래처의 출고 단가를 단가표에 저장">단가표에 저장</button></span>
     <div id="t-price-save-status" role="status" style="font-size:12px;color:#555;margin-top:8px;" hidden></div>
     <datalist id="product-list"></datalist>
     <datalist id="trader-list">

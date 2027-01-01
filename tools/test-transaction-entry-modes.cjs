@@ -21,6 +21,13 @@ async function exercise(page){
   const width=async()=>Math.round((await q('#t-primary-row').boundingBox()).width);
   const newTypes=['입고','출고','재고이동'];
   const typeOptions=()=>q('#t-type option').evaluateAll(options=>options.map(o=>o.value));
+  async function checkActions(label){
+    const [note,save,reset]=await q('.txn-note-field :is(input,button)').evaluateAll(
+      nodes=>nodes.map(el=>el.getBoundingClientRect().toJSON()));
+    assert(note.width>60&&note.right<=save.left&&save.right<=reset.left,label+' note, save and reset order');
+    assert.equal(note.top,save.top,label+' save aligned with note');
+    assert.equal(note.top,reset.top,label+' reset aligned with note');
+  }
   await check('single');
   assert.deepEqual(await typeOptions(),newTypes);
   assert.equal(await q('#t-add-btn').innerText(),'저장');
@@ -54,6 +61,14 @@ async function exercise(page){
           first:fields('#t-primary-row'),second:fields('.txn-detail-row')};
       });
       assert(!form.overflow,label+' form fits the card');
+      await checkActions(label);
+      assert.equal(await q('#t-save-price-btn').isVisible(),type==='출고',label+' outbound price button');
+      if(w===1920){
+        const [lot,boxes]=await q('#t-lot,#t-box-count').evaluateAll(inputs=>inputs.map(el=>el.offsetWidth));
+        const [oldLot,oldBoxes]=type==='입고'?[349,261]:[253,213];
+        assert(Math.abs(lot/oldLot-2/3)<0.04,label+' LOT width');
+        assert(Math.abs(boxes/oldBoxes-1/2)<0.04,label+' box count width');
+      }
       const location=({출고:'출고지',재고이동:'이동'})[type]||'지점';
       const stock=type!=='입고';
       assert.deepEqual(form.first.map(f=>f.label),['날짜','구분',location,'거래처',stock?'재고 품목':'품목명'],label);
@@ -86,6 +101,7 @@ async function exercise(page){
   await page.evaluate(()=>{loadTxnToForm('legacy-사용');loadTxnToForm('qa-receipt');});
   assert.deepEqual(await typeOptions(),newTypes);
   assert.match(await q('#t-add-btn').innerText(),/수정 저장/);
+  await checkActions('edit');
   await reset.click();
   assert.equal(await q('#t-add-btn').innerText(),'저장');
   await q('#t-type').focus();
