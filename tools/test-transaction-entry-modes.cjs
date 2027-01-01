@@ -19,7 +19,10 @@ async function exercise(page){
     await check(mode);
   }
   const width=async()=>Math.round((await q('#t-primary-row').boundingBox()).width);
+  const newTypes=['입고','출고','재고이동'];
+  const typeOptions=()=>q('#t-type option').evaluateAll(options=>options.map(o=>o.value));
   await check('single');
+  assert.deepEqual(await typeOptions(),newTypes);
   assert.equal(await q('#t-add-btn').innerText(),'저장');
   const narrow=await width();
   await page.setViewportSize({width:1920,height:1080});
@@ -41,7 +44,7 @@ async function exercise(page){
     assert(layout.separate,w+'px separate date and detail rows');
     assert(!layout.scroll,w+'px query toolbar overflow');
     if(w>=1024)assert.equal(layout.lines,2,w+'px transaction queries and output');
-    for(const type of ['출고','재고이동','사용','생산입고','입고']){
+    for(const type of ['출고','재고이동','입고']){
       await q('#t-type').selectOption(type);
       const label=w+'px '+type;
       const form=await q('#txn-entry-card').evaluate(card=>{
@@ -51,8 +54,8 @@ async function exercise(page){
           first:fields('#t-primary-row'),second:fields('.txn-detail-row')};
       });
       assert(!form.overflow,label+' form fits the card');
-      const location=({출고:'출고지',사용:'사용지',재고이동:'이동'})[type]||'지점';
-      const stock=['출고','재고이동','사용'].includes(type);
+      const location=({출고:'출고지',재고이동:'이동'})[type]||'지점';
+      const stock=type!=='입고';
       assert.deepEqual(form.first.map(f=>f.label),['날짜','구분',location,'거래처',stock?'재고 품목':'품목명'],label);
       assert.deepEqual(form.second.map(f=>f.label),[...(type==='입고'?[]:['원산지']),'이력번호',...(stock?['생산일']:[]),
         type==='출고'?'박스수(공란 시 유지)':'박스수(선택)','중량(KG)','단가 (원/KG)','금액 (자동계산)','비고'],label);
@@ -64,9 +67,25 @@ async function exercise(page){
       }
     }
   }
-  await page.evaluate(()=>loadTxnToForm('qa-receipt'));
-  assert.match(await q('#t-add-btn').innerText(),/수정 저장/);
   const reset=q('#txn-single-form').getByRole('button',{name:'초기화',exact:true});
+  await page.evaluate(()=>{
+    const receipt=userTransactions.find(row=>row.id==='qa-receipt');
+    for(const type of ['사용','생산입고']){
+      userTransactions.push({...receipt,id:'legacy-'+type,type,weight:1});
+    }
+  });
+  for(const type of ['사용','생산입고']){
+    await page.evaluate(type=>loadTxnToForm('legacy-'+type),type);
+    assert.equal(await q('#t-type').inputValue(),type);
+    assert.deepEqual(await typeOptions(),[...newTypes,type]);
+    assert.equal(await q(type==='사용'?'#t-stock-search':'#t-product-input').isVisible(),true);
+  }
+  await reset.click();
+  assert.equal(await q('#t-type').inputValue(),'입고');
+  assert.deepEqual(await typeOptions(),newTypes);
+  await page.evaluate(()=>{loadTxnToForm('legacy-사용');loadTxnToForm('qa-receipt');});
+  assert.deepEqual(await typeOptions(),newTypes);
+  assert.match(await q('#t-add-btn').innerText(),/수정 저장/);
   await reset.click();
   assert.equal(await q('#t-add-btn').innerText(),'저장');
   await q('#t-type').focus();

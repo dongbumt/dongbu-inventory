@@ -415,15 +415,21 @@ async function testTransactionFlows(page, artifacts) {
   assert.equal(saved[2][0].welstorySpecId,'food-rib');
   assert.equal(saved[2][0].weight, 5);
   assert.equal(saved[2][0].boxCount, 1);
-  await page.evaluate(() => {
-    document.getElementById('t-type').value = '사용';
+  await page.evaluate(usage => {
+    // This isolated save harness starts after loading an existing usage for editing.
+    userTransactions.push(usage);
+    transactions=[...EXCEL_TRANSACTIONS,...userTransactions];
+    invalidateStockMap();
+    _editTxnId=usage.id;
+    document.getElementById('t-type').add(new Option(usage.type,usage.type,false,true));
     selectTxnStock(bulkOutboundStockOptions().find(item => item.stockRowId === 'action-B' && item.stockLocation === '가공장').key);
     document.getElementById('t-weight').value = '2';
     document.getElementById('t-box-count').value = '1';
-  });
+  }, consume('action-B',1,'사용',{id:'existing-use',boxCount:1}));
   await page.evaluate(() => addTransaction());
   saved = await page.evaluate(() => savedTransactionCalls);
   assert.equal(saved.length, 4);
+  assert.equal(saved[3].id, 'existing-use');
   assert.equal(saved[3].type, '사용');
   assert.equal(saved[3].stockRowId, 'action-B');
   assert.equal(saved[3].stockNote, '일반 / 5mm');

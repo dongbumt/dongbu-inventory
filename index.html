@@ -887,8 +887,6 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <select id="t-type" onchange="clearMeatwatchLookupResult({removeNote:true});updateTransactionForm()">
           <option value="입고">입고</option>
           <option value="출고">출고</option>
-          <option value="사용">사용</option>
-          <option value="생산입고">생산입고</option>
           <option value="재고이동">재고이동</option>
         </select>
       </div>
@@ -11394,7 +11392,10 @@ function clearTransactionForm(options={}){
   const amountEl = document.getElementById('t-amount-preview');
   if(amountEl) amountEl.value='';
   const typeEl = document.getElementById('t-type');
-  if(resetType && typeEl) typeEl.value='입고';
+  if(typeEl){
+    if(resetType || typeEl.selectedOptions[0]?.hasAttribute('data-edit-only')) typeEl.value='입고';
+    typeEl.querySelector('option[data-edit-only]')?.remove();
+  }
   updateTransactionForm();
   if(typeof clearMeatwatchLookupResult === 'function') clearMeatwatchLookupResult();
 }
@@ -12930,8 +12931,15 @@ function loadTxnToForm(id){
   globalThis.DBMTInventorySync?.watchEdit('single',t);
   showTransactionSaveStatus('');
 
-  // 구분 먼저 설정 후 폼 모드 전환
-  document.getElementById('t-type').value = t.type||'입고';
+  // 기존 사용·생산입고 거래를 수정할 때만 원래 구분을 표시한다.
+  const typeEl = document.getElementById('t-type');
+  typeEl.querySelector('option[data-edit-only]')?.remove();
+  if(t.type==='사용' || t.type==='생산입고'){
+    const option = new Option(t.type, t.type);
+    option.dataset.editOnly = '';
+    typeEl.add(option);
+  }
+  typeEl.value = t.type||'입고';
   document.getElementById('t-date').value = t.date||'';
   updateTransactionForm();
 
