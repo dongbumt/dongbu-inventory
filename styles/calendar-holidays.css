@@ -1,0 +1,54 @@
+#sch-holiday-manage[hidden],#lv-holiday-manage[hidden]{display:none}
+#calendar-holiday-dialog{
+  margin:auto;padding:20px;border:0;border-radius:10px;
+  width:min(560px,95vw);max-width:95vw;max-height:90dvh;overflow:auto;
+  box-sizing:border-box;box-shadow:0 10px 36px #0003;color:var(--text);
+  font:inherit;font-size:13px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+#calendar-holiday-dialog::backdrop{background:#1118}
+#calendar-holiday-dialog h2{margin:0;font-size:17px}
+#calendar-holiday-dialog h3{margin:16px 0 6px;font-size:13px}
+#calendar-holiday-dialog .ch-bar,#calendar-holiday-dialog .ch-actions{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+}
+#calendar-holiday-dialog .ch-bar{justify-content:space-between}
+#calendar-holiday-dialog .ch-note{margin:8px 0;color:#596473;font-size:12px}
+#calendar-holiday-dialog .ch-sync{
+  margin:0 0 14px;padding:8px 0;border-block:1px solid var(--border);color:#53606c;font-size:12px;
+}
+#calendar-holiday-dialog .ch-fields{
+  display:grid;grid-template-columns:155px minmax(0,1fr);gap:10px;
+}
+#calendar-holiday-dialog .ch-fields label{font-size:12px;font-weight:700;min-width:0}
+#calendar-holiday-dialog .ch-fields input{
+  display:block;box-sizing:border-box;min-width:0;padding:7px 8px;height:36px;margin-top:4px;
+}
+#calendar-holiday-dialog dl{
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;
+  background:#f5f6f7;border-radius:6px;margin:12px 0;padding:10px 12px;
+}
+#calendar-holiday-dialog dt,#calendar-holiday-count{color:#596473;font-size:12px;font-weight:400}
+#calendar-holiday-dialog dd{margin:0}
+#calendar-holiday-current{font-weight:700}
+#calendar-holiday-dialog .btn{white-space:nowrap}
+#calendar-holiday-dialog button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#calendar-holiday-message{margin:0;font-size:12px;font-weight:700}
+#calendar-holiday-dialog .ch-error{color:#b42318}
+#calendar-holiday-overrides{
+  max-height:185px;overflow-y:auto;border-top:1px solid var(--border);padding-top:5px;
+  font-size:12px;color:#596473;
+}
+#calendar-holiday-overrides button{
+  width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;
+  gap:10px;text-align:left;align-items:center;padding:8px 6px;
+  font:inherit;color:var(--text);background:white;border:0;border-bottom:1px solid var(--border);cursor:pointer;
+}
+#calendar-holiday-overrides button:hover{background:#f5f6f7}
+#calendar-holiday-overrides button span:last-child{color:var(--blue);font-weight:700}
+@media(max-width:430px){
+  #calendar-holiday-dialog{padding:14px}
+  #calendar-holiday-dialog .ch-fields{grid-template-columns:minmax(0,1fr)}
+  #calendar-holiday-dialog .ch-actions .btn{padding:8px 7px;font-size:12px}
+  #calendar-holiday-overrides button{gap:6px;padding-inline:2px}
+}

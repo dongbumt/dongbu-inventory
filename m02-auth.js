@@ -342,6 +342,7 @@
   function getSessionToken(){ return isPersonal() ? sessionToken() : ''; }
 
   function notifyPermissionSurfaces(){
+    window.DBMTCalendarHolidays?.sessionChanged();
     window.LeaveUI?.sessionChanged();
     window.DBMTBulkTransfer?.sessionChanged();
     if(document.getElementById('p-transactions')?.classList.contains('active')) window.renderTransactions?.();

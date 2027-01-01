@@ -8520,6 +8520,10 @@ function calendarHolidaysForYear(year){
   return holidays;
 }
 
+function effectiveCalendarHolidays(year){
+  return window.DBMTCalendarHolidays?.forYear(year) ?? calendarHolidaysForYear(year);
+}
+
 function getDailyProductionInputMap(){
   const map = {};
   const entries = [...EXCEL_PROD, ...userProdEntries];
@@ -8536,6 +8540,7 @@ function getDailyProductionInputMap(){
 function renderScheduleCalendar(){
   const cal = document.getElementById('sch-calendar');
   if(!cal) return;
+  window.DBMTCalendarHolidays?.ensure();
   applySchedulePermissionState();
   const canCreateSchedule = schedulePersonalCan('create');
   const canDeleteSchedule = schedulePersonalCan('delete');
@@ -8554,7 +8559,7 @@ function renderScheduleCalendar(){
   const startDay = first.getDay();
   const prodInputMap = getDailyProductionInputMap();
   // 연말·연초의 인접 월 날짜도 해당 날짜의 연도로 조회한다.
-  const holidayForDate = date => calendarHolidaysForYear(Number(date.slice(0,4))).get(date);
+  const holidayForDate = date => effectiveCalendarHolidays(Number(date.slice(0,4))).get(date);
   // 월 실적은 모두 표시하고, 일평균의 중량과 일수만 평일 생산분으로 한정합니다.
   const monthProduction = Object.entries(prodInputMap)
     .filter(([date, qty])=>date.startsWith(month + '-') && qty > 0);
@@ -20662,10 +20667,11 @@ function lvCalNext(){
 
 function renderLeaveCalendar(){
   const el = document.getElementById('leave-calendar'); if(!el) return;
+  window.DBMTCalendarHolidays?.ensure();
   const monEl = document.getElementById('lv-cal-month');
   const ym = monEl?.value || localMonthString();
   const [y,m] = ym.split('-').map(Number);
-  const holidays = calendarHolidaysForYear(y);
+  const holidays = effectiveCalendarHolidays(y);
 
   const firstDay = new Date(y, m-1, 1).getDay(); // 0=일
   const lastDate = new Date(y, m, 0).getDate();
@@ -25936,7 +25942,10 @@ let samsungVendors = JSON.parse(localStorage.getItem('dbmt_samsung_vendors') || 
 <script src="pda-transfer-note.js?v=20261230movenote1"></script>
 <script src="transaction-inline-trader.js?v=20261231rawtrader1"></script>
 <script src="leave-pay.js?v=20261231batch1"></script>
-<script src="m02-auth.js?v=20261231dispatchdates1"></script>
+<link rel="stylesheet" href="styles/calendar-holidays.css?v=20270101sync1">
+<script src="calendar-holidays-ui.js?v=20270101sync1"></script>
+<script src="calendar-holidays.js?v=20270101sync1"></script>
+<script src="m02-auth.js?v=20270101calendar1"></script>
 <link rel="stylesheet" href="styles/sheet-entry.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-transactions.css?v=20261222sheet1">
 <link rel="stylesheet" href="styles/sheet-production.css?v=20261231prodcompact">

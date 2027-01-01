@@ -22,6 +22,7 @@ async function load(page){
     document.addEventListener('DOMContentLoaded',()=>{
       window.sbRpc=async(name,args)=>{
         switch(name){
+          case 'dbmt_erp_read_calendar_holidays':return {ok:true,revision:0,overrides:{},publicDays:{},status:'pending',source:'',lastSuccess:null};
           case 'dbmt_erp_session':
             return {ok:true,user:{id:'qa-viewer',displayName:'가상 조회자'},
               permissions:qa.menus.map(menuCode=>({menuCode,canView:true}))};

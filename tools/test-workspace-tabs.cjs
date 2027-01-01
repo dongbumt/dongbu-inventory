@@ -21,6 +21,7 @@ async function loadErp(page,serveStatic){
       ],prod:[],prices:[{product:'가상 품목',origin:'국내산',price:9000}],appData:{labelProducts:products}};
       window.sbRpc=async(name,args)=>{
         switch(name){
+          case 'dbmt_erp_read_calendar_holidays':return {ok:true,revision:0,overrides:{},publicDays:{},status:'pending',source:'',lastSuccess:null};
           case 'dbmt_erp_session':return {ok:true,user:{id:'qa',displayName:'가상 사용자'},
             permissions:qa.menus.map(menuCode=>({menuCode,canView:true,canCreate:true,canUpdate:true}))};
           case 'dbmt_erp_get_all':

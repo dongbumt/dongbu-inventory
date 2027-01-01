@@ -398,3 +398,14 @@ sb_publishable_40Sg1P9a5KKA-2pXtzXJZA_qSXDqPZg
 ```
 
 Do not store or share the database password in this repository.
+
+## 8. ERP holiday calendar
+
+Apply `20270101130828_calendar_holidays.sql` and deploy the `calendar-holidays` Edge Function.
+The database queues a single-use ticket at 03:15 Asia/Seoul and retries at 06:15 if no recent sync succeeded.
+The queue URL in this migration targets the project above. Set it to the destination project when provisioning another instance.
+
+- The Ministry of Personnel Management (인사혁신처) public notices supply designated temporary holidays without a key.
+- For this year's and next year's additional official holiday data, enable [한국천문연구원 특일 정보](https://www.data.go.kr/data/15012690/openapi.do) and store its approved key in the server's Edge Function secrets as `KASI_SERVICE_KEY`. The next sync will pick it up. Keep the key out of browser code and logs.
+- To check the last attempt, run `select last_attempt, last_success, source, sync_result from erp_calendar_private.snapshot` as a database administrator. To request a new sync, run `select erp_calendar_private.queue_sync()`.
+- Failed upstream requests retain the latest valid data. System administrators can override dates in either calendar with **공휴일 관리**. **자동 적용 복원** clears the override for the selected date.

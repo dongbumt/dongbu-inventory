@@ -60,6 +60,7 @@ async function load(page){
       }
       window.sbRpc=async(name,args)=>{
         switch(name){
+          case 'dbmt_erp_read_calendar_holidays':return {ok:true,revision:0,overrides:{},publicDays:{},status:'pending',source:'',lastSuccess:null};
           case 'dbmt_erp_session':return {ok:true,user:{id:'qa-user',displayName:'테스트 담당자'},permissions:[
             {menuCode:'schedule',canView:true},{menuCode:'management_profit',canView:qa.view,canUpdate:qa.update},
             {menuCode:'expenses',canView:qa.expenses}

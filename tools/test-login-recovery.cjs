@@ -146,6 +146,7 @@ const artifacts=fs.mkdtempSync(path.join(os.tmpdir(),'dbmt-login-recovery-'));
     }
     else if(name==='dbmt_erp_session')result={ok:true,user:fullUser,permissions:fullPermissions};
     else if(name==='dbmt_erp_logout')result={ok:true};
+    else if(name==='dbmt_erp_read_calendar_holidays')result={ok:true,revision:0,overrides:{},publicDays:{},status:'pending',source:'',lastSuccess:null};
     else if(name==='dbmt_erp_get_all'){
      coreRequests.push(request.postDataJSON());
      if(failFullLoad)return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({code:'57014',message:'canceling statement due to statement timeout'})});

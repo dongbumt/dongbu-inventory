@@ -1,5 +1,9 @@
 project_id = "hdwjwtmbsxfjrlvicgnn"
 
+[functions.calendar-holidays]
+# Only a one-time ticket issued by the private cron job can start a sync.
+verify_jwt = false
+
 [functions.send-document-request]
 verify_jwt = false
 
