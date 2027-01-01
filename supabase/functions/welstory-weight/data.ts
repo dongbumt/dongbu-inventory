@@ -128,9 +128,12 @@ function masterValues(m: WeightMasterInput) {
   };
 }
 export async function masters(sql: Tx) {
-  const rows = await sql<MasterRow[]>`select m.*, h.cc as holiday_cc, h.cc_name as holiday_cc_name
+  // '*' covers every site for this recipient. A site override must not duplicate the master.
+  const rows = await sql<MasterRow[]>`select m.*,
+      coalesce(h.cc, g.cc) as holiday_cc, coalesce(h.cc_name, g.cc_name) as holiday_cc_name
     from welstory_private.weight_masters m
     left join welstory_private.weight_holiday_cc h on h.site_code=m.site_code and h.recipient=m.recipient
+    left join welstory_private.weight_holiday_cc g on g.site_code='*' and g.recipient=m.recipient
     order by m.active desc, m.center_code, m.site_name, m.item_code, m.id`;
   return rows.map(readMaster);
 }

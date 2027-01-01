@@ -47,7 +47,8 @@ try {
       return document;
     };
     const reserve = (d: { id: string; version: number }) => act(tx, { action: "begin", id: d.id, version: d.version });
-    for (const date of ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-02-09"]) {
+    const dates = ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-02-09"];
+    for (const date of dates) {
       const expected = date === "2026-12-31" ? [always] : [always, holiday];
       const draft = await save(date, [a, b]);
       assert.equal(draft.recipient, recipient);
@@ -67,11 +68,43 @@ try {
     await tx`delete from welstory_private.weight_holiday_cc where site_code=${siteCode} and recipient=${recipient}`;
     await assert.rejects(reserve(pending), (e) => e instanceof WeightError && e.status === 409);
     assert.equal((await tx`select 1 from welstory_private.weight_mail_attempts where adjustment_id=${pending.id}`).length, 0);
+
+    // Reciprocal defaults apply to existing and newly registered sites by address, not display name.
+    const beforeRule = await save("2027-01-02", [otherSite]);
+    const primary = { name: "Primary", address: recipient };
+    await tx`insert into welstory_private.weight_holiday_cc(site_code,recipient,cc_name,cc)
+      values ('*', ${recipient}, ${holiday.name}, ${holiday.address}),
+             ('*', ${holiday.address}, ${primary.name}, ${primary.address})`;
+    await assert.rejects(reserve(beforeRule), (e) => e instanceof WeightError && e.status === 409);
+    const reverse = await create("E", siteCode, holiday.address);
+    const newSite = await create("F", siteCode + "3", holiday.address);
+    const updated = (await act(tx, { action: "list" })).masters!;
+    for (const m of [a, b, otherSite]) assert.deepEqual(updated.find((row) => row.id === m.id)?.holidayCc, holiday);
+    for (const m of [reverse, newSite]) assert.deepEqual(updated.find((row) => row.id === m.id)?.holidayCc, primary);
+    assert.deepEqual((await save("2027-01-02", [otherCrm])).ccRecipients, [always]);
+    for (const date of dates) {
+      for (const group of [[a, b, otherSite], [reverse, newSite]]) {
+        const extra = group[0].recipient === recipient ? holiday : primary;
+        const expected = date === "2026-12-31" ? [always] : [always, extra];
+        const draft = await save(date, group);
+        assert.equal(draft.recipient, group[0].recipient);
+        assert.deepEqual(draft.ccRecipients, expected);
+        assert.deepEqual((await reserve(draft)).document?.ccRecipients, expected);
+      }
+    }
+    const override = { name: "Site", address: "site@example.invalid" };
+    await tx`insert into welstory_private.weight_holiday_cc(site_code,recipient,cc_name,cc)
+      values (${siteCode}, ${recipient}, ${override.name}, ${override.address})`;
+    const scoped = (await act(tx, { action: "list" })).masters!;
+    assert.equal(scoped.length, updated.length);
+    assert.deepEqual((await save("2027-01-02", [a])).ccRecipients, [always, override]);
+    assert.deepEqual((await save("2027-01-02", [otherSite])).ccRecipients, [always, holiday]);
+    assert.deepEqual((await save("2027-01-02", [reverse])).ccRecipients, [always, primary]);
     throw rollback;
   });
 } catch (error) {
   if (error !== rollback) throw error;
-  console.log("PASS: weekday, holiday, weekend, substitute, scope, mixed recipients, stale draft and snapshots. Rolled back.");
+  console.log("PASS: weekdays, holidays, reciprocal defaults, site overrides, mixed recipients, stale drafts and snapshots. Rolled back.");
 } finally {
   await sql.end();
 }
