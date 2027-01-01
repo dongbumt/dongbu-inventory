@@ -3062,13 +3062,14 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
   <div class="card">
     <div class="card-title"><div class="ct-bar" style="background:#27ae60;"></div>📅 월별 근태 달력</div>
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
-      <input type="month" id="lv-cal-month" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;" onchange="renderLeaveCalendar()">
+      <input type="month" id="lv-cal-month" aria-label="근태 달력 연월" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;" onchange="renderLeaveCalendar()">
       <button class="btn btn-secondary btn-sm" onclick="lvCalPrev()">◀ 이전달</button>
       <button class="btn btn-secondary btn-sm" onclick="lvCalNext()">다음달 ▶</button>
       <button class="btn btn-secondary btn-sm" onclick="lvCalToday()">이번달</button>
     </div>
     <!-- 범례 -->
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;font-size:11px;">
+      <span style="background:#fff4f4;color:#b42318;font-weight:700;border-radius:4px;padding:2px 8px;">공휴일</span>
       <span style="background:#27ae60;color:#fff;border-radius:4px;padding:2px 8px;">연차</span>
       <span style="background:#2ecc71;color:#fff;border-radius:4px;padding:2px 8px;">오전반차</span>
       <span style="background:#f39c12;color:#fff;border-radius:4px;padding:2px 8px;">오후반차</span>
@@ -20552,6 +20553,74 @@ const LV_TYPE_COLOR = {
   '입고알바':'#5e666e',
 };
 
+// 일정관리와 같은 공휴일을 사용하고, 연도별 자료가 없는 해는 근태 달력에서만 보완한다.
+const leaveHolidayCache = new Map();
+function leaveCalendarHolidays(year){
+  if(leaveHolidayCache.has(year)) return leaveHolidayCache.get(year);
+  const holidays = new Map();
+  const dayMs = 86400000;
+  const iso = ms => new Date(ms).toISOString().slice(0,10);
+  const start = Date.UTC(year,0,1), end = Date.UTC(year+1,0,1);
+  for(let ms=start; ms<end; ms+=dayMs){
+    const date = iso(ms);
+    const name = getKoreanHoliday(date);
+    if(name) holidays.set(date,name);
+  }
+  if(year===2025) holidays.set('2025-05-05','어린이날·부처님오신날');
+  if(!KOREA_YEAR_HOLIDAYS[year]){
+    if(year===2023) holidays.set('2023-10-02','임시공휴일');
+    if(year===2024){
+      holidays.set('2024-04-10','국회의원선거일');
+      holidays.set('2024-10-01','임시공휴일');
+    }
+    // 한국 음력의 평달만 사용한다. 윤달은 '4bis'처럼 구분된다.
+    const lunar = new Intl.DateTimeFormat('en-US-u-ca-dangi',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric'});
+    const overlaps = new Set();
+    const festivals = new Set();
+    const weekendSubstitutes = new Set();
+    if(year>=2014) weekendSubstitutes.add('05-05');
+    if(year>=2021) ['08-15','10-03','10-09'].forEach(md=>weekendSubstitutes.add(md));
+    if(year>=2022) weekendSubstitutes.add('03-01');
+    if(year>=2023) weekendSubstitutes.add('12-25');
+    if(year>=2026) weekendSubstitutes.add('05-01').add('07-17');
+    const add = (ms,name,festival=false)=>{
+      const date = iso(ms);
+      if(festival) festivals.add(date);
+      else if(year>=2023) weekendSubstitutes.add(date.slice(5));
+      if(holidays.has(date)){
+        overlaps.add(date);
+        name = holidays.get(date)+'·'+name;
+      }
+      holidays.set(date,name);
+    };
+    if(lunar.resolvedOptions().calendar==='dangi'){
+      for(let ms=start; ms<end; ms+=dayMs){
+        const md = lunar.format(ms);
+        if(md==='4/8') add(ms,'부처님오신날');
+        if(md!=='1/1' && md!=='8/15') continue;
+        const name = md==='1/1'?'설날':'추석';
+        add(ms-dayMs,name+' 연휴',true);
+        add(ms,name,true);
+        add(ms+dayMs,name+' 연휴',true);
+      }
+    }
+    // 관공서의 공휴일에 관한 규정 제3조. 설·추석 연휴는 토요일만 겹치면 대체하지 않는다.
+    for(const date of [...holidays.keys()].sort()){
+      const ms = Date.parse(date);
+      const dow = new Date(ms).getUTCDay();
+      const name = holidays.get(date);
+      const includesSaturday = weekendSubstitutes.has(date.slice(5));
+      if(!includesSaturday && !(year>=2014 && festivals.has(date))) continue;
+      if(dow!==0 && !(includesSaturday && dow===6) && !overlaps.has(date)) continue;
+      let next = ms+dayMs;
+      while([0,6].includes(new Date(next).getUTCDay()) || holidays.has(iso(next))) next+=dayMs;
+      holidays.set(iso(next),name.replace(' 연휴','')+' 대체공휴일');
+    }
+  }
+  leaveHolidayCache.set(year,holidays);
+  return holidays;
+}
+
 function lvCalToday(){
   const t = new Date();
   const ym = t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');
@@ -20564,7 +20633,7 @@ function lvCalToday(){
 }
 function lvCalPrev(){
   const el = document.getElementById('lv-cal-month'); if(!el||!el.value) return;
-  const d = new Date(el.value+'-01');
+  const d = new Date(el.value+'-01T00:00:00');
   d.setMonth(d.getMonth()-1);
   el.value = localMonthString(d);
   const fm = document.getElementById('lv-filter-month');
@@ -20573,7 +20642,7 @@ function lvCalPrev(){
 }
 function lvCalNext(){
   const el = document.getElementById('lv-cal-month'); if(!el||!el.value) return;
-  const d = new Date(el.value+'-01');
+  const d = new Date(el.value+'-01T00:00:00');
   d.setMonth(d.getMonth()+1);
   el.value = localMonthString(d);
   const fm = document.getElementById('lv-filter-month');
@@ -20586,6 +20655,7 @@ function renderLeaveCalendar(){
   const monEl = document.getElementById('lv-cal-month');
   const ym = monEl?.value || localMonthString();
   const [y,m] = ym.split('-').map(Number);
+  const holidays = leaveCalendarHolidays(y);
 
   const firstDay = new Date(y, m-1, 1).getDay(); // 0=일
   const lastDate = new Date(y, m, 0).getDate();
@@ -20624,7 +20694,6 @@ function renderLeaveCalendar(){
   html += `</tr></thead><tbody>`;
 
   let day = 1;
-  let started = false;
   for(let row=0; row<6; row++){
     if(day > lastDate) break;
     html += '<tr>';
@@ -20636,10 +20705,14 @@ function renderLeaveCalendar(){
       } else {
         const dateStr = ym+'-'+String(day).padStart(2,'0');
         const isWeekend = col===0||col===6;
+        const holiday = holidays.get(dateStr);
         const recs = (recMap[dateStr]||[]).sort((a,b)=>compareEmployeePosition(a.emp||{},b.emp||{}));
-        const numColor = col===0?'#e74c3c':col===6?'#2980b9':'#333';
-        html += `<td style="padding:4px;border:1px solid #eee;vertical-align:top;min-height:60px;background:${isWeekend?'#f8f8ff':'#fff'};">
-          <div style="font-size:12px;font-weight:700;color:${numColor};margin-bottom:2px;">${day}</div>
+        const numColor = holiday?'#b42318':col===0?'#e74c3c':col===6?'#2980b9':'#333';
+        html += `<td data-leave-date="${dateStr}" style="padding:4px;border:1px solid #eee;vertical-align:top;min-height:60px;background:${holiday?'#fff4f4':isWeekend?'#f8f8ff':'#fff'};">
+          <div style="display:flex;flex-wrap:wrap;gap:2px 6px;align-items:baseline;font-size:12px;font-weight:700;color:${numColor};margin-bottom:2px;">
+            <span>${day}</span>
+            ${holiday?`<span class="lv-holiday" style="font-size:11px;white-space:normal;overflow-wrap:anywhere;">${htmlEscape(holiday)}</span>`:''}
+          </div>
           ${recs.map(r=>{
             const label = r.label || `${r.name} ${r.type}`;
             return `<div style="background:${LV_TYPE_COLOR[r.type]||'#999'};color:#fff;border-radius:3px;padding:1px 4px;font-size:10px;margin-bottom:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${htmlEscape(r.name)} - ${htmlEscape(r.type)}">${htmlEscape(label)}</div>`;
