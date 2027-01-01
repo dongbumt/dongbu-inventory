@@ -117,7 +117,10 @@ for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm
         entry('2026-09-25',400),entry('2026-09-26',500),entry('2026-09-27',600),
         entry('2026-09-28',150),entry('2026-10-01',900),
         entry('2027-01-01',300),entry('2027-01-02',400),entry('2027-01-03',500),
-        entry('2027-02-08',300),entry('2027-02-09',400),entry('2027-02-10',120)
+        entry('2027-02-08',300),entry('2027-02-09',400),entry('2027-02-10',120),
+        entry('2029-02-01',100),entry('2029-02-13',900),
+        entry('2029-05-07',80),entry('2029-05-21',120),
+        entry('2029-09-21',400),entry('2029-09-24',300),entry('2029-09-25',150)
       ];
       renderScheduleCalendar();
     });
@@ -137,6 +140,24 @@ for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm
     assert.match(await day('2027-02-09').innerText(),/대체공휴일/);
     await showMonth('2027-03');
     assert.doesNotMatch(await summary(),/평균일일생산량|NaN|Infinity/);
+    // Outside the published year table, exclude computed holidays from both sides of the average.
+    await showMonth('2029-02');
+    assert.match(await day('2029-02-13').innerText(),/설날[\s\S]*생산량 900\.00 KG/);
+    assert.match(await summary(),/생산일 2일 · 생산중량 1000\.00KG · 평균일일생산량 100\.00KG .*주말·공휴일 제외 1일 기준/);
+    await showMonth('2029-05');
+    assert.match(await day('2029-05-07').innerText(),/어린이날 대체공휴일/);
+    assert.match(await day('2029-05-21').innerText(),/부처님오신날 대체공휴일/);
+    assert.match(await summary(),/생산일 2일 · 생산중량 200\.00KG · 평균일일생산량 —/);
+    await showMonth('2029-09');
+    assert.match(await day('2029-09-21').innerText(),/추석 연휴/);
+    assert.match(await day('2029-09-24').innerText(),/추석 대체공휴일/);
+    assert.match(await summary(),/생산일 3일 · 생산중량 850\.00KG · 평균일일생산량 150\.00KG .*주말·공휴일 제외 1일 기준/);
+    await showMonth('2029-12');
+    assert.match(await day('2030-01-01').innerText(),/신정/);
+    await showMonth('2024-02');
+    assert.match(await day('2024-02-12').innerText(),/설날 대체공휴일/);
+    await showMonth('2025-05');
+    assert.match(await day('2025-05-05').innerText(),/어린이날·부처님오신날/);
     console.log('PASS: monthly totals and daily details, weekday production average, holidays, substitutes and empty months');
     assert.deepEqual(errors,[]);
     console.log('PASS: real mouse drag, stable ID/text/metadata, adjacent months, same-day no-op, failed/denied saves, pending locks, draft preservation, update rights, button/external/stale drag rejection, session isolation and existing add/delete');

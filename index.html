@@ -8454,6 +8454,74 @@ function getKoreanHoliday(date){
   return KOREA_YEAR_HOLIDAYS[year]?.[date] || KOREA_FIXED_HOLIDAYS[md] || '';
 }
 
+// 일정관리와 근태관리에서 연도별 공휴일을 공유한다. 등록된 연도 자료가 없으면 음력·대체공휴일을 계산한다.
+const calendarHolidayCache = new Map();
+function calendarHolidaysForYear(year){
+  if(calendarHolidayCache.has(year)) return calendarHolidayCache.get(year);
+  const holidays = new Map();
+  const dayMs = 86400000;
+  const iso = ms => new Date(ms).toISOString().slice(0,10);
+  const start = Date.UTC(year,0,1), end = Date.UTC(year+1,0,1);
+  for(let ms=start; ms<end; ms+=dayMs){
+    const date = iso(ms);
+    const name = getKoreanHoliday(date);
+    if(name) holidays.set(date,name);
+  }
+  if(year===2025) holidays.set('2025-05-05','어린이날·부처님오신날');
+  if(!KOREA_YEAR_HOLIDAYS[year]){
+    if(year===2023) holidays.set('2023-10-02','임시공휴일');
+    if(year===2024){
+      holidays.set('2024-04-10','국회의원선거일');
+      holidays.set('2024-10-01','임시공휴일');
+    }
+    // 한국 음력의 평달만 사용한다. 윤달은 '4bis'처럼 구분된다.
+    const lunar = new Intl.DateTimeFormat('en-US-u-ca-dangi',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric'});
+    const overlaps = new Set();
+    const festivals = new Set();
+    const weekendSubstitutes = new Set();
+    if(year>=2014) weekendSubstitutes.add('05-05');
+    if(year>=2021) ['08-15','10-03','10-09'].forEach(md=>weekendSubstitutes.add(md));
+    if(year>=2022) weekendSubstitutes.add('03-01');
+    if(year>=2023) weekendSubstitutes.add('12-25');
+    if(year>=2026) weekendSubstitutes.add('05-01').add('07-17');
+    const add = (ms,name,festival=false)=>{
+      const date = iso(ms);
+      if(festival) festivals.add(date);
+      else if(year>=2023) weekendSubstitutes.add(date.slice(5));
+      if(holidays.has(date)){
+        overlaps.add(date);
+        name = holidays.get(date)+'·'+name;
+      }
+      holidays.set(date,name);
+    };
+    if(lunar.resolvedOptions().calendar==='dangi'){
+      for(let ms=start; ms<end; ms+=dayMs){
+        const md = lunar.format(ms);
+        if(md==='4/8') add(ms,'부처님오신날');
+        if(md!=='1/1' && md!=='8/15') continue;
+        const name = md==='1/1'?'설날':'추석';
+        add(ms-dayMs,name+' 연휴',true);
+        add(ms,name,true);
+        add(ms+dayMs,name+' 연휴',true);
+      }
+    }
+    // 관공서의 공휴일에 관한 규정 제3조. 설·추석 연휴는 토요일만 겹치면 대체하지 않는다.
+    for(const date of [...holidays.keys()].sort()){
+      const ms = Date.parse(date);
+      const dow = new Date(ms).getUTCDay();
+      const name = holidays.get(date);
+      const includesSaturday = weekendSubstitutes.has(date.slice(5));
+      if(!includesSaturday && !(year>=2014 && festivals.has(date))) continue;
+      if(dow!==0 && !(includesSaturday && dow===6) && !overlaps.has(date)) continue;
+      let next = ms+dayMs;
+      while([0,6].includes(new Date(next).getUTCDay()) || holidays.has(iso(next))) next+=dayMs;
+      holidays.set(iso(next),name.replace(' 연휴','')+' 대체공휴일');
+    }
+  }
+  calendarHolidayCache.set(year,holidays);
+  return holidays;
+}
+
 function getDailyProductionInputMap(){
   const map = {};
   const entries = [...EXCEL_PROD, ...userProdEntries];
@@ -8487,12 +8555,14 @@ function renderScheduleCalendar(){
   const lastDate = new Date(year, mon, 0).getDate();
   const startDay = first.getDay();
   const prodInputMap = getDailyProductionInputMap();
+  // 연말·연초의 인접 월 날짜도 해당 날짜의 연도로 조회한다.
+  const holidayForDate = date => calendarHolidaysForYear(Number(date.slice(0,4))).get(date);
   // 월 실적은 모두 표시하고, 일평균의 중량과 일수만 평일 생산분으로 한정합니다.
   const monthProduction = Object.entries(prodInputMap)
     .filter(([date, qty])=>date.startsWith(month + '-') && qty > 0);
   const workdayProduction = monthProduction.filter(([date])=>{
     const weekday = new Date(date).getUTCDay();
-    return weekday >= 1 && weekday <= 5 && !getKoreanHoliday(date);
+    return weekday >= 1 && weekday <= 5 && !holidayForDate(date);
   });
   const sumInput = days => days.reduce((sum, [,qty])=>sum + qty, 0);
   const monthProdInput = sumInput(monthProduction);
@@ -8516,7 +8586,7 @@ function renderScheduleCalendar(){
   const renderCalendarDay = (date, day, isOutsideMonth=false) => {
     const isToday = date === today;
     const weekday = new Date(`${date}T12:00:00`).getDay();
-    const holiday = getKoreanHoliday(date);
+    const holiday = holidayForDate(date);
     const isSunday = weekday === 0;
     const isSaturday = weekday === 6;
     const dayColor = isOutsideMonth ? '#8b949e' : ((isSunday || holiday) ? '#c0392b' : (isSaturday ? '#2980b9' : '#2c3e50'));
@@ -20553,74 +20623,6 @@ const LV_TYPE_COLOR = {
   '입고알바':'#5e666e',
 };
 
-// 일정관리와 같은 공휴일을 사용하고, 연도별 자료가 없는 해는 근태 달력에서만 보완한다.
-const leaveHolidayCache = new Map();
-function leaveCalendarHolidays(year){
-  if(leaveHolidayCache.has(year)) return leaveHolidayCache.get(year);
-  const holidays = new Map();
-  const dayMs = 86400000;
-  const iso = ms => new Date(ms).toISOString().slice(0,10);
-  const start = Date.UTC(year,0,1), end = Date.UTC(year+1,0,1);
-  for(let ms=start; ms<end; ms+=dayMs){
-    const date = iso(ms);
-    const name = getKoreanHoliday(date);
-    if(name) holidays.set(date,name);
-  }
-  if(year===2025) holidays.set('2025-05-05','어린이날·부처님오신날');
-  if(!KOREA_YEAR_HOLIDAYS[year]){
-    if(year===2023) holidays.set('2023-10-02','임시공휴일');
-    if(year===2024){
-      holidays.set('2024-04-10','국회의원선거일');
-      holidays.set('2024-10-01','임시공휴일');
-    }
-    // 한국 음력의 평달만 사용한다. 윤달은 '4bis'처럼 구분된다.
-    const lunar = new Intl.DateTimeFormat('en-US-u-ca-dangi',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric'});
-    const overlaps = new Set();
-    const festivals = new Set();
-    const weekendSubstitutes = new Set();
-    if(year>=2014) weekendSubstitutes.add('05-05');
-    if(year>=2021) ['08-15','10-03','10-09'].forEach(md=>weekendSubstitutes.add(md));
-    if(year>=2022) weekendSubstitutes.add('03-01');
-    if(year>=2023) weekendSubstitutes.add('12-25');
-    if(year>=2026) weekendSubstitutes.add('05-01').add('07-17');
-    const add = (ms,name,festival=false)=>{
-      const date = iso(ms);
-      if(festival) festivals.add(date);
-      else if(year>=2023) weekendSubstitutes.add(date.slice(5));
-      if(holidays.has(date)){
-        overlaps.add(date);
-        name = holidays.get(date)+'·'+name;
-      }
-      holidays.set(date,name);
-    };
-    if(lunar.resolvedOptions().calendar==='dangi'){
-      for(let ms=start; ms<end; ms+=dayMs){
-        const md = lunar.format(ms);
-        if(md==='4/8') add(ms,'부처님오신날');
-        if(md!=='1/1' && md!=='8/15') continue;
-        const name = md==='1/1'?'설날':'추석';
-        add(ms-dayMs,name+' 연휴',true);
-        add(ms,name,true);
-        add(ms+dayMs,name+' 연휴',true);
-      }
-    }
-    // 관공서의 공휴일에 관한 규정 제3조. 설·추석 연휴는 토요일만 겹치면 대체하지 않는다.
-    for(const date of [...holidays.keys()].sort()){
-      const ms = Date.parse(date);
-      const dow = new Date(ms).getUTCDay();
-      const name = holidays.get(date);
-      const includesSaturday = weekendSubstitutes.has(date.slice(5));
-      if(!includesSaturday && !(year>=2014 && festivals.has(date))) continue;
-      if(dow!==0 && !(includesSaturday && dow===6) && !overlaps.has(date)) continue;
-      let next = ms+dayMs;
-      while([0,6].includes(new Date(next).getUTCDay()) || holidays.has(iso(next))) next+=dayMs;
-      holidays.set(iso(next),name.replace(' 연휴','')+' 대체공휴일');
-    }
-  }
-  leaveHolidayCache.set(year,holidays);
-  return holidays;
-}
-
 function lvCalToday(){
   const t = new Date();
   const ym = t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');
@@ -20655,7 +20657,7 @@ function renderLeaveCalendar(){
   const monEl = document.getElementById('lv-cal-month');
   const ym = monEl?.value || localMonthString();
   const [y,m] = ym.split('-').map(Number);
-  const holidays = leaveCalendarHolidays(y);
+  const holidays = calendarHolidaysForYear(y);
 
   const firstDay = new Date(y, m-1, 1).getDay(); // 0=일
   const lastDate = new Date(y, m, 0).getDate();
