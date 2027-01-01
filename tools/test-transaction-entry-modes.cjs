@@ -20,6 +20,7 @@ async function exercise(page){
   }
   const width=async()=>Math.round((await q('#t-primary-row').boundingBox()).width);
   await check('single');
+  assert.equal(await q('#t-add-btn').innerText(),'저장');
   const narrow=await width();
   await page.setViewportSize({width:1920,height:1080});
   assert(await width()>narrow+300,'The entry form should use the available width above 1440px');
@@ -40,19 +41,44 @@ async function exercise(page){
     assert(layout.separate,w+'px separate date and detail rows');
     assert(!layout.scroll,w+'px query toolbar overflow');
     if(w>=1024)assert.equal(layout.lines,2,w+'px transaction queries and output');
-    if(w<1280)continue;
-    for(const type of ['출고','재고이동','입고']){
+    for(const type of ['출고','재고이동','사용','생산입고','입고']){
       await q('#t-type').selectOption(type);
-      const card=await q('#txn-entry-card').boundingBox();
-      assert(card.height<200,w+'px '+type+' compact entry');
-      if(type==='입고')continue;
-      const search=await q('#t-stock-search-wrap button').boundingBox();
-      const origin=await q('#t-origin-display').boundingBox();
-      assert(search.x+search.width<=origin.x,w+'px '+type+' stock picker overlaps origin');
-      const location=await q(type==='재고이동'?'#t-move-to':'#t-stock-location').boundingBox();
-      assert(location.x+location.width<=card.x+card.width,w+'px '+type+' location outside card');
+      const label=w+'px '+type;
+      const form=await q('#txn-entry-card').evaluate(card=>{
+        const fields=selector=>Array.from(card.querySelectorAll(selector+' > .form-group'))
+          .filter(el=>el.offsetWidth).map(el=>({label:el.querySelector('label').innerText,top:el.offsetTop}));
+        return {height:card.offsetHeight,overflow:card.scrollWidth>card.clientWidth,
+          first:fields('#t-primary-row'),second:fields('.txn-detail-row')};
+      });
+      assert(!form.overflow,label+' form fits the card');
+      const location=({출고:'출고지',사용:'사용지',재고이동:'이동'})[type]||'지점';
+      const stock=['출고','재고이동','사용'].includes(type);
+      assert.deepEqual(form.first.map(f=>f.label),['날짜','구분',location,'거래처',stock?'재고 품목':'품목명'],label);
+      assert.deepEqual(form.second.map(f=>f.label),[...(type==='입고'?[]:['원산지']),'이력번호',...(stock?['생산일']:[]),
+        type==='출고'?'박스수(공란 시 유지)':'박스수(선택)','중량(KG)','단가 (원/KG)','금액 (자동계산)','비고'],label);
+      if(w>=1280){
+        assert(form.height<200,label+' compact entry');
+        assert.equal(new Set(form.first.map(f=>f.top)).size,1,label+' first row');
+        assert.equal(new Set(form.second.map(f=>f.top)).size,1,label+' second row');
+        assert(form.first[0].top<form.second[0].top,label+' row order');
+      }
     }
   }
+  await page.evaluate(()=>loadTxnToForm('qa-receipt'));
+  assert.match(await q('#t-add-btn').innerText(),/수정 저장/);
+  const reset=q('#txn-single-form').getByRole('button',{name:'초기화',exact:true});
+  await reset.click();
+  assert.equal(await q('#t-add-btn').innerText(),'저장');
+  await q('#t-type').focus();
+  for(const id of ['t-stock-location','t-trader','t-product-managed']){
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),id);
+  }
+  await q('#t-trader').fill('가상 거래처');
+  await page.evaluate(()=>selectManagedProduct('qa-product'));
+  await page.waitForFunction(()=>document.activeElement.id==='t-lot');
+  assert.equal(await q('#t-trader').inputValue(),'가상 거래처');
+  await reset.click();
   await q('#t-search-trader').fill('미조회 검색어');
   await q('#t-note').fill('개별 거래 초안');
   await q('#t-weight').fill('3.5');

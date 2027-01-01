@@ -43,7 +43,7 @@
 try{sessionStorage.removeItem('dbmt_supabase_session_token');}catch(_){}
 try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
 </script>
-<link rel="stylesheet" href="styles/main.css?v=20261231txnrows">
+<link rel="stylesheet" href="styles/main.css?v=20270101txnform">
 <link rel="stylesheet" href="styles/workspace-tabs.css?v=20261218tabs2">
 <link rel="stylesheet" href="styles/bulk-transfer.css?v=20261201">
 <link rel="stylesheet" href="styles/manual-label.css?v=20261124blend2">
@@ -892,6 +892,37 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <option value="재고이동">재고이동</option>
         </select>
       </div>
+      <div class="form-group" id="t-stock-location-wrap">
+        <label id="t-stock-location-label">지점</label>
+        <select id="t-stock-location" onchange="onTxnLocationChange()">
+          <option value="가공장">가공장</option>
+          <option value="물류창고">물류창고(한국푸드)</option>
+          <option value="물류창고(동부축산)">물류창고(동부축산)</option>
+        </select>
+      </div>
+      <div class="form-group" id="t-move-location-wrap" style="display:none;">
+        <label>이동</label>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="t-move-from" onchange="onTxnLocationChange()" style="flex:1;">
+            <option value="가공장">가공장</option>
+            <option value="물류창고">물류창고(한국푸드)</option>
+            <option value="물류창고(동부축산)">물류창고(동부축산)</option>
+          </select>
+          <span style="font-size:12px;color:#888;">→</span>
+          <select id="t-move-to" style="flex:1;">
+            <option value="물류창고">물류창고(한국푸드)</option>
+            <option value="물류창고(동부축산)">물류창고(동부축산)</option>
+            <option value="가공장">가공장</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group t-trader">
+        <label>거래처</label>
+        <div class="txn-trader-search-wrap">
+          <input id="t-trader" placeholder="거래처 검색" autocomplete="off" aria-autocomplete="list" aria-controls="t-trader-results" aria-expanded="false" oninput="onTxnTraderSearch(true)" onfocus="onTxnTraderSearch(false)" onblur="hideTxnTraderResults()" onkeydown="handleTxnTraderSearchKeydown(event)">
+          <div id="t-trader-results" class="txn-trader-results" role="listbox" style="display:none;"></div>
+        </div>
+      </div>
       <div class="form-group" id="t-product-wrap">
         <label id="t-product-label">품목명</label>
         <!-- 입고: 자유입력 -->
@@ -920,6 +951,8 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
         <input type="hidden" id="t-stock-key">
         <input type="hidden" id="t-stock-price">
       </div>
+    </div>
+    <div class="form-row txn-detail-row">
       <div class="form-group" id="t-origin-wrap">
         <label>원산지</label>
         <!-- 입고: 자유입력 + datalist -->
@@ -939,39 +972,6 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
           <option value="냉동">냉동</option>
           <option value="냉장">냉장</option>
         </select>
-      </div>
-      <div class="form-group" id="t-stock-location-wrap">
-        <label id="t-stock-location-label">지점</label>
-        <select id="t-stock-location" onchange="onTxnLocationChange()">
-          <option value="가공장">가공장</option>
-          <option value="물류창고">물류창고(한국푸드)</option>
-          <option value="물류창고(동부축산)">물류창고(동부축산)</option>
-        </select>
-      </div>
-      <div class="form-group" id="t-move-location-wrap" style="display:none;">
-        <label>이동</label>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <select id="t-move-from" onchange="onTxnLocationChange()" style="flex:1;">
-            <option value="가공장">가공장</option>
-            <option value="물류창고">물류창고(한국푸드)</option>
-            <option value="물류창고(동부축산)">물류창고(동부축산)</option>
-          </select>
-          <span style="font-size:12px;color:#888;">→</span>
-          <select id="t-move-to" style="flex:1;">
-            <option value="물류창고">물류창고(한국푸드)</option>
-            <option value="물류창고(동부축산)">물류창고(동부축산)</option>
-            <option value="가공장">가공장</option>
-          </select>
-        </div>
-      </div>
-    </div>
-    <div class="form-row txn-detail-row">
-      <div class="form-group t-trader">
-        <label>거래처</label>
-        <div class="txn-trader-search-wrap">
-          <input id="t-trader" placeholder="거래처 검색" autocomplete="off" aria-autocomplete="list" aria-controls="t-trader-results" aria-expanded="false" oninput="onTxnTraderSearch(true)" onfocus="onTxnTraderSearch(false)" onblur="hideTxnTraderResults()" onkeydown="handleTxnTraderSearchKeydown(event)">
-          <div id="t-trader-results" class="txn-trader-results" role="listbox" style="display:none;"></div>
-        </div>
       </div>
       <div class="form-group txn-lot-field"><label for="t-lot">이력번호</label>
         <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
@@ -1018,7 +1018,7 @@ try{sessionStorage.removeItem('dbmt_company_master_session');}catch(_){}
     </div>
     <div id="t-save-status" style="display:none;background:#eafaf1;border:1px solid #abebc6;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:12px;color:#1e8449;font-weight:700;"></div>
     <div class="btn-row">
-      <button id="t-add-btn" class="btn btn-primary" onclick="addTransaction()">+ 추가</button>
+      <button id="t-add-btn" class="btn btn-primary" onclick="addTransaction()">저장</button>
       <span id="t-save-price-wrap" hidden><button id="t-save-price-btn" type="button" class="btn btn-secondary" onclick="saveOutboundPrices('single')" title="현재 품목·원산지·거래처의 출고 단가를 단가표에 저장">단가표에 저장</button></span>
       <button class="btn btn-secondary" onclick="clearTransactionForm()">초기화</button>
     </div>
@@ -9191,7 +9191,7 @@ function selectManagedProduct(productId){
   autoFillTxnPrice();
   if(typeof updateMeatwatchLookupState === 'function') updateMeatwatchLookupState();
   closeTxnProductPicker(false);
-  requestAnimationFrame(()=>document.getElementById('t-trader')?.focus());
+  requestAnimationFrame(()=>document.getElementById('t-lot')?.focus());
 }
 
 function onManagedProductChange(){
@@ -9815,7 +9815,7 @@ function confirmTxnStockPicker(){
   }
   selectTxnStock(stock.key);
   closeTxnStockPicker(false);
-  requestAnimationFrame(()=>document.getElementById('t-trader')?.focus());
+  requestAnimationFrame(()=>document.getElementById('t-box-count')?.focus());
 }
 
 function handleTxnStockPickerKeydown(event){
@@ -11320,7 +11320,7 @@ function clearTransactionForm(options={}){
   const banner = document.getElementById('t-edit-banner');
   if(banner) banner.style.display='none';
   const addBtn = document.getElementById('t-add-btn');
-  if(addBtn) addBtn.textContent='+ 추가';
+  if(addBtn) addBtn.textContent='저장';
   const amountEl = document.getElementById('t-amount-preview');
   if(amountEl) amountEl.value='';
   const typeEl = document.getElementById('t-type');
@@ -12118,7 +12118,7 @@ async function confirmBulkOutboundStockGroup(input,selected,group){
     if(input) selectBulkOutboundStock(input,current.key,available,current._workOrderStockRows ? current : null);
     else selectTxnStock(current.key,available);
     closeTxnStockPicker(false);
-    requestAnimationFrame(()=>(input ? input.closest('tr')?.querySelector('.bulk-out-trader') : document.getElementById('t-trader'))?.focus());
+    requestAnimationFrame(()=>(input ? input.closest('tr')?.querySelector('.bulk-out-trader') : document.getElementById('t-box-count'))?.focus());
   }catch(error){
     if(version===txnStockPickerOpenVersion)toast(error.message||'출고 가능한 재고를 확인하지 못했습니다. 다시 선택해주세요.');
   }finally{
